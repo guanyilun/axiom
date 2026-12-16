@@ -1,0 +1,147 @@
+"""A small immutable, typed intermediate representation for linear algebra."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Space:
+    name: str
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError("space name must be a non-empty string")
+
+
+@dataclass(frozen=True)
+class DirectSum(Space):
+    left: Space
+    right: Space
+
+
+@dataclass(frozen=True)
+class Expr:
+    op: str
+    args: tuple[Expr, ...]
+    domain: Space
+    codomain: Space
+    name: str | None = None
+
+    def __post_init__(self):
+        if self.op not in {
+            "var",
+            "id",
+            "zero",
+            "inv",
+            "mul",
+            "add",
+            "sub",
+            "transpose",
+            "columns",
+        }:
+            raise ValueError(f"unknown expression operation: {self.op}")
+
+    def __bool__(self):
+        raise TypeError("symbolic expressions cannot be used as booleans")
+
+    def __matmul__(self, other):
+        if not isinstance(other, Expr):
+            return NotImplemented
+        if self.domain != other.codomain:
+            raise TypeError(
+                f"cannot compose {self} with {other}: {other.codomain} != {self.domain}"
+            )
+        return Expr("mul", (self, other), other.domain, self.codomain)
+
+    def __add__(self, other):
+        return _sum("add", self, other)
+
+    def __sub__(self, other):
+        return _sum("sub", self, other)
+
+    @property
+    def T(self):
+        return Expr("transpose", (self,), self.codomain, self.domain)
+
+    def obligations(self):
+        found = []
+
+        def visit(e):
+            for a in e.args:
+                visit(a)
+            if e.op == "inv" and e.args[0] not in found:
+                found.append(e.args[0])
+
+        visit(self)
+        return tuple(found)
+
+    def __str__(self):
+        if self.op == "var":
+            return self.name or "?"
+        if self.op == "id":
+            return f"I[{self.domain.name}]"
+        if self.op == "zero":
+            return f"0[{self.codomain.name}<-{self.domain.name}]"
+        if self.op == "inv":
+            return f"({self.args[0]})⁻¹"
+        if self.op == "transpose":
+            return f"({self.args[0]})ᵀ"
+        symbols = {"columns": " | ", "mul": " @ ", "add": " + ", "sub": " - "}
+        return "(" + symbols[self.op].join(map(str, self.args)) + ")"
+
+
+def LinearOperator(name: str, domain: Space, codomain: Space) -> Expr:
+    if not isinstance(name, str) or not name:
+        raise ValueError("operator name must be a non-empty string")
+    return Expr("var", (), domain, codomain, name)
+
+
+def identity(space):
+    return Expr("id", (), space, space)
+
+
+def zero(domain, codomain):
+    return Expr("zero", (), domain, codomain)
+
+
+def inv(expr):
+    if not isinstance(expr, Expr):
+        raise TypeError("inv expects an Expr")
+    if expr.domain != expr.codomain:
+        raise TypeError("only endomorphisms can be inverted")
+    return Expr("inv", (expr,), expr.codomain, expr.domain)
+
+
+def solve(A, B):
+    return inv(A) @ B
+
+
+def _sum(op, left, right):
+    if not isinstance(right, Expr):
+        return NotImplemented
+    if (left.domain, left.codomain) != (right.domain, right.codomain):
+        raise TypeError("addition/subtraction requires matching domain and codomain")
+    return Expr(op, (left, right), left.domain, left.codomain)
+
+
+def trace(fn: Callable, *inputs: Expr) -> Expr:
+    if not callable(fn):
+        raise TypeError("trace expects a callable")
+    result = fn(*inputs)
+    if not isinstance(result, Expr):
+        raise TypeError("traced function must return an Expr")
+    return result
+
+
+def columns(a: Expr, b: Expr) -> Expr:
+    """Horizontal concatenation on the ordered direct sum of the input spaces."""
+    if a.codomain != b.codomain:
+        raise TypeError("column blocks require a common output space")
+    return Expr(
+        "columns",
+        (a, b),
+        DirectSum(f"({a.domain.name} ⊕ {b.domain.name})", a.domain, b.domain),
+        a.codomain,
+    )

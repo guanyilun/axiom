@@ -1,0 +1,73 @@
+"""Proof search for the real arithmetic fragment. Lean checks each candidate."""
+
+from .lean import run_lean
+
+IMPORTS = """import Mathlib.LinearAlgebra.Matrix.PosDef
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.Linarith
+"""
+
+
+def _tactic(goal, assumptions, candidates, competitor):
+    # A common certificate of a minimum is a positive multiple of a square.
+    # Try each positive coefficient supplied by the contract. No inference
+    # depends on the heuristic succeeding without Lean checking the identity.
+    if " ≤ " in goal and candidates:
+        lhs, rhs = goal.split(" ≤ ")
+        for i, premise in enumerate(assumptions):
+            if premise.startswith("(0 : ℝ) < "):
+                coefficient = premise.split(" < ")[1]
+                square = f"({competitor} - {candidates[0]}) ^ 2"
+                return f"""apply sub_nonneg.mp
+    have identity : {rhs} - {lhs} = {coefficient} * {square} := by
+      generalize {coefficient} = curvature at h{i} ⊢
+      have nz := ne_of_gt h{i}
+      field_simp [nz]
+      ring
+    rw [identity]
+    exact mul_nonneg (le_of_lt h{i}) (sq_nonneg _)"""
+    if " = " in goal:
+        return "first | assumption | rfl | ring1 | (field_simp <;> ring1) | linarith"
+    return "first | assumption | positivity | linarith | nlinarith"
+
+
+def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()):
+    binders = " ".join(f"(h{i} : {p})" for i, p in enumerate(assumptions))
+    statement = " ∧\n    ".join(f"({g})" for g in goals)
+    params = "(n : ℕ) (" + " ".join(vectors) + " : Fin n → ℝ)" if vectors else ""
+    scalars = [x for x in names if x not in vectors]
+    if scalars:
+        params += f" ({' '.join(scalars)} : ℝ)"
+    rewrites = ""
+    guard_rewrite = "  try rewrite [expansion] at h0" if assumptions else ""
+    # Rewrite outer sums first, before simplifying any nested scalar sums.
+    for old, new in sorted(expansions, key=lambda e: -len(e[0])):
+        rewrites += f"""  have expansion : {old} = {new} := by
+    try simp only [Finset.mul_sum, ← Finset.sum_add_distrib]
+    apply Finset.sum_congr rfl
+    intro i _
+    ring
+{guard_rewrite}
+  try rewrite [expansion]
+  clear expansion
+"""
+        assumptions, goals, candidates = (
+            [v.replace(old, new) for v in seq]
+            for seq in (assumptions, goals, candidates)
+        )
+    steps = "\n".join(
+        "  · " + _tactic(g, assumptions, candidates, names[-1]) for g in goals
+    )
+    source = (
+        IMPORTS
+        + f"""
+set_option maxHeartbeats 2000000 in
+theorem realProof {params} {binders} :
+    {statement} := by
+{rewrites}  repeat' apply And.intro
+{steps}
+#print axioms realProof
+"""
+    )
+    return run_lean(source, "realProof")

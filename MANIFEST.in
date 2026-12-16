@@ -1,0 +1,3 @@
+include lakefile.toml lake-manifest.json lean-toolchain
+prune tests
+include tests/test_contracts.py tests/test_exact.py tests/test_ir.py tests/test_library.py

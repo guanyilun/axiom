@@ -1,0 +1,53 @@
+"""Mathematical contracts, formal verification and exact numerical checks."""
+
+from importlib.metadata import version as _version
+
+from .array_ops import sum
+from .contracts import Contract, Int, Predicate, contract, equal, invertible
+from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
+from .exact import certify_injectivity, check_certificate, evaluate
+from .ir import Expr, LinearOperator, Space, columns, identity, inv, solve, trace, zero
+from .lean import Report, verify
+from .modular import Component, PipelineReport, Session, verified
+from .numerics import Audit, NumericalReport, audit, check_numerics
+
+__version__ = _version("axiom-prototype")
+
+__all__ = [
+    "Audit",
+    "Component",
+    "Contract",
+    "Expr",
+    "Int",
+    "LinearOperator",
+    "Matrix",
+    "NumericalReport",
+    "PipelineReport",
+    "Predicate",
+    "Real",
+    "Report",
+    "Session",
+    "Space",
+    "SymmetricMatrix",
+    "Vector",
+    "__version__",
+    "audit",
+    "certify_injectivity",
+    "check_certificate",
+    "check_numerics",
+    "columns",
+    "contract",
+    "equal",
+    "evaluate",
+    "identity",
+    "implements",
+    "inv",
+    "invertible",
+    "solve",
+    "spec",
+    "sum",
+    "trace",
+    "verified",
+    "verify",
+    "zero",
+]

@@ -1,0 +1,19 @@
+[project]
+name = "axiom-prototype"
+version = "0.1.0"
+description = "Verify mathematical Python programs against specifications with Lean and exact arithmetic"
+readme = "LIBRARY.md"
+requires-python = ">=3.11"
+dependencies = ["sympy>=1.13,<2"]
+
+[project.optional-dependencies]
+numerics = ["numpy>=1.26"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["axiom", "axiom.*"]
+namespaces = false

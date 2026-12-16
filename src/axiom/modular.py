@@ -1,0 +1,295 @@
+"""Modular verification of integer pipelines with shared read-only arguments."""
+
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from functools import wraps
+from inspect import Parameter, signature
+
+from .contracts import Contract, Int, Predicate, contract, integer, walk
+from .lean import Report, run_lean
+
+
+@dataclass(frozen=True)
+class Component:
+    name: str
+    fn: object
+    ensures: object
+    requires: object = None
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    proof: Report
+    reused: bool
+    dependencies: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PipelineReport:
+    steps: tuple[Step, ...]
+
+    @property
+    def status(self):
+        if self.steps[-1].proof.status != "PROVED":
+            return "UNKNOWN"
+        if any(s.proof.status != "PROVED" for s in self.steps[:-1]):
+            return "CONDITIONAL"
+        return "PROVED"
+
+
+def _signature(component, inputs, result):
+    # Trace each specification once on independent variables. Use that same
+    # relation for both the implementation theorem and every call site.
+    spec = contract(
+        lambda *xs: xs[-1],
+        *inputs,
+        result,
+        requires=(lambda *xs: component.requires(*xs[:-1]))
+        if component.requires is not None
+        else None,
+        ensures=lambda *xs: component.ensures(*xs[:-1]),
+    )
+    for p in spec.requires + spec.ensures:
+        if any(
+            not isinstance(x, (Int, Predicate)) and type(x) is not int for x in walk(p)
+        ):
+            raise TypeError("modular verification currently supports integers only")
+    if any(result in walk(p) for p in spec.requires):
+        raise ValueError("precondition cannot refer to the result")
+    return spec
+
+
+def _substitute(node, bindings):
+    """Simultaneous substitution. Actual arguments may share names with formals."""
+    if isinstance(node, Predicate):
+        return Predicate(node.op, tuple(_substitute(x, bindings) for x in node.args))
+    if isinstance(node, Int):
+        if not node.args:
+            return bindings.get(node, node)
+        return Int(node.name, tuple(_substitute(x, bindings) for x in node.args))
+    return node
+
+
+def _validate(value, scope):
+    integer(value)
+    for term in walk(value):
+        if isinstance(term, Int) and not term.args and term not in scope:
+            raise ValueError(f"undeclared input {term.name}")
+
+
+def _implementation(inputs, result, spec, output):
+    _validate(output, inputs)
+    goals = tuple(_substitute(p, {result: output}) for p in spec.ensures)
+    return Contract(inputs, output, spec.requires, (), goals).lean()
+
+
+@dataclass(frozen=True)
+class _Call:
+    callee: object
+    args: tuple
+    output: Int
+
+
+_calls = ContextVar("axiom_calls", default=None)
+
+
+def verified(fn=None, *, requires=None, ensures=None):
+    """Attach a contract. Calls behave normally outside a Session verification."""
+
+    def decorate(body):
+        sig = signature(body)
+        if not sig.parameters or any(
+            p.kind not in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+            for p in sig.parameters.values()
+        ):
+            raise TypeError("expected fixed positional parameters")
+
+        @wraps(body)
+        def wrapped(*args, **kwargs):
+            calls = _calls.get()
+            if calls is None:
+                return body(*args, **kwargs)
+            bound = sig.bind(*args, **kwargs)
+            bound.apply_defaults()
+            output = Int(f"$call{len(calls)}")
+            calls.append(_Call(wrapped, tuple(bound.arguments.values()), output))
+            return output
+
+        wrapped.__axiom__ = Component(body.__name__, body, ensures, requires)
+        return wrapped
+
+    return decorate if fn is None else decorate(fn)
+
+
+def _composition(inputs, result, calls, target, output):
+    names = {x: f"x{i}" for i, x in enumerate(inputs)}
+
+    def emit(x):
+        if type(x) is int:
+            return f"({x} : Int)"
+        if isinstance(x, Int) and not x.args:
+            return names[x]
+        op = x.op if isinstance(x, Predicate) else x.name
+        if op not in {"+", "-", "%", "=", "≤", "<"} or len(x.args) != 2:
+            raise TypeError("unsupported integer expression")
+        return f"({emit(x.args[0])} {op} {emit(x.args[1])})"
+
+    binders = " ".join(f"({name} : Int)" for name in names.values())
+    parts = [f"{emit(p)} →" for p in target.requires]
+    for i, (spec, args, actual_result) in enumerate(calls):
+        for arg in args:
+            _validate(arg, names)
+        bindings = dict(zip(spec.inputs, (*args, actual_result), strict=True))
+        # No fact about this call is available when establishing its domain.
+        parts.extend(f"{emit(_substitute(p, bindings))} ∧" for p in spec.requires)
+        names[actual_result] = f"r{i}"
+        parts.append(f"∀ r{i} : Int,")
+        parts.extend(f"{emit(_substitute(p, bindings))} →" for p in spec.ensures)
+    _validate(output, names)
+    parts.append(
+        " ∧ ".join(emit(_substitute(p, {result: output})) for p in target.ensures)
+    )
+    # Parenthesize the continuation so the next implication never captures
+    # a preceding conjunction (and no later fact can justify an earlier call).
+    goal = parts.pop()
+    for part in reversed(parts):
+        goal = f"{part} (\n    {goal})"
+    return f"""import Std
+
+theorem pipeline {binders} :
+    {goal} := by
+  repeat' first | (intro) | apply And.intro
+  all_goals omega
+#print axioms pipeline
+"""
+
+
+class Session:
+    """Keep successful Lean checks in memory for the life of this session."""
+
+    def __init__(self):
+        self._proved = {}
+
+    def _check(self, name, source, dependencies=()):
+        reused = source in self._proved
+        if not reused:
+            proof = run_lean(source, "pipeline" if dependencies else "program")
+            if proof.status == "PROVED":
+                self._proved[source] = proof
+        else:
+            proof = self._proved[source]
+        return Step(name, proof, reused, dependencies)
+
+    def verify(self, components, *inputs, requires=None, ensures=None):
+        if hasattr(components, "__axiom_impl__"):
+            from .equivalence import verify_equivalence
+
+            if requires is not None or ensures is not None:
+                raise TypeError("supply the contract on @ax.implements")
+            return verify_equivalence(
+                components, inputs, components.__axiom_impl__, self._proved
+            )
+        if hasattr(components, "__axiom__"):
+            return self._nested(components, inputs, requires, ensures)
+        if ensures is None:
+            raise TypeError("supply the pipeline postcondition")
+        components = tuple(components)
+        if (
+            not components
+            or not inputs
+            or not all(isinstance(x, Int) and not x.args for x in inputs)
+        ):
+            raise TypeError("expected components and named integer inputs")
+        names = tuple(c.name for c in components)
+        if len(set(names)) != len(names) or "pipeline" in names:
+            raise ValueError("use distinct component names other than pipeline")
+        if any(x.name.startswith("$") for x in inputs):
+            raise ValueError("reserved input name")
+        result = Int("$result")
+        target = _signature(
+            Component("pipeline", None, ensures, requires), inputs, result
+        )
+        specs = [_signature(c, inputs, result) for c in components]
+        steps = []
+        calls = []
+        current = inputs[0]
+        for c, spec in zip(components, specs, strict=True):
+            out = Int(f"$call{len(calls)}")
+            calls.append((spec, (current, *inputs[1:]), out))
+            current = out
+            source = (
+                None
+                if c.fn is None
+                else _implementation(inputs, result, spec, c.fn(*inputs))
+            )
+            if source is None:
+                steps.append(
+                    Step(
+                        c.name,
+                        Report("ASSUMED", "", "No implementation supplied"),
+                        False,
+                    )
+                )
+            else:
+                steps.append(self._check(c.name, source))
+        steps.append(
+            self._check(
+                "pipeline", _composition(inputs, result, calls, target, current), names
+            )
+        )
+        return PipelineReport(tuple(steps))
+
+    def _nested(self, root, inputs, requires, ensures):
+        """Retrace the reachable graph. Cache only independently checked theorems."""
+        steps, specs, active = [], {}, set()
+        labels = {}
+        result = Int("$result")
+
+        def visit(fn):
+            if fn in active:
+                raise ValueError("recursive @verified calls need an induction proof")
+            if fn in specs:
+                return specs[fn]
+            active.add(fn)
+            component = fn.__axiom__
+            params = tuple(signature(component.fn).parameters)
+            args = tuple(Int(p) for p in params)
+            if fn is root:
+                args = inputs or args
+                if len(args) != len(params) or not all(
+                    isinstance(x, Int) and not x.args and not x.name.startswith("$")
+                    for x in args
+                ):
+                    raise TypeError("expected one named integer per parameter")
+                if requires is not None:
+                    component = replace(component, requires=requires)
+                if ensures is not None:
+                    component = replace(component, ensures=ensures)
+            if component.ensures is None:
+                raise ValueError(f"{component.name} needs a postcondition")
+            spec = _signature(component, args, result)
+            calls = []
+            token = _calls.set(calls)
+            try:
+                output = component.fn(*args)
+            finally:
+                _calls.reset(token)
+            resolved = [(visit(c.callee), c.args, c.output) for c in calls]
+            dependencies = tuple(dict.fromkeys(labels[c.callee] for c in calls))
+            source = (
+                _composition(args, result, resolved, spec, output)
+                if calls
+                else _implementation(args, result, spec, output)
+            )
+            label = component.name
+            if label in labels.values():
+                label = f"{label}#{len(labels) + 1}"
+            labels[fn] = label
+            steps.append(self._check(label, source, dependencies))
+            active.remove(fn)
+            specs[fn] = spec
+            return spec
+
+        visit(root)
+        return PipelineReport(tuple(steps))
