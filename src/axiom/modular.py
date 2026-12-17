@@ -8,6 +8,7 @@ from inspect import Parameter, signature
 from .contracts import Contract, Int, Predicate, contract, integer, walk
 from .ir import Expr
 from .lean import Report, describe, run_lean
+from .libraries import LeanTheorem, environment
 from .terms import substitute
 
 
@@ -18,6 +19,7 @@ class Component:
     ensures: object
     requires: object = None
     external: bool = False
+    proof: LeanTheorem | None = None
 
 
 @dataclass(frozen=True)
@@ -116,12 +118,15 @@ def verified(fn=None, *, requires=None, ensures=None):
     return decorate if fn is None else decorate(fn)
 
 
-def primitive(*, ensures, requires=None):
-    """Declare an external operator model whose call-site law is assumed."""
+def primitive(*, ensures, requires=None, proof=None):
+    """Declare an operator model with an assumed or theorem-backed law."""
+
+    if proof is not None and not isinstance(proof, LeanTheorem):
+        raise TypeError("use library.theorem(name) for proof")
 
     def decorate(model):
         wrapped = verified(model, requires=requires, ensures=ensures)
-        wrapped.__axiom__ = replace(wrapped.__axiom__, external=True)
+        wrapped.__axiom__ = replace(wrapped.__axiom__, external=True, proof=proof)
         return wrapped
 
     return decorate
@@ -203,6 +208,15 @@ class Session:
     def _verify_operators(self, proofs):
         from .artifacts import Artifacts
 
+        bindings = [p.binding for p in proofs if p.binding is not None]
+        if bindings:
+            env = environment([b.library for b in bindings], [b.name for b in bindings])
+            # Re-elaborate against the current transitive imports on every call.
+            artifacts = Artifacts(env)
+            try:
+                return replace(artifacts.verify(proofs), environment=env)
+            finally:
+                artifacts.close()
         if len(proofs) == 1:
             step = self._check(proofs[0].name, proofs[0].target.lean())
             return describe(proofs[0].target, replace(step.proof, reused=step.reused))

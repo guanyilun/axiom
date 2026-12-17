@@ -34,6 +34,7 @@ from .ir import (
     zero,
 )
 from .lean import Obligation, Report, verify
+from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
 from .operator_calls import ExternalLaw
@@ -55,6 +56,9 @@ __all__ = [
     "Finding",
     "Int",
     "Kernel",
+    "LeanEnvironment",
+    "LeanLibrary",
+    "LeanTheorem",
     "LinearOperator",
     "Matrix",
     "NumericalReport",

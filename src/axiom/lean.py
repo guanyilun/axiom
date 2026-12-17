@@ -1,8 +1,7 @@
-"""Translate a contract to a closed theorem. Only generated names enter Lean."""
+"""Translate a contract to a closed theorem. External names are validated before emission."""
 
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -10,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from .contracts import Contract, Int, contract, walk
 from .ir import ONE, DirectSum, Expr, Scalar
+from .libraries import LeanEnvironment, environment, lake_executable
 from .operator_calls import ExternalLaw
 
 
@@ -33,7 +33,7 @@ def _lean_project() -> Path:
     return project
 
 
-def translate(c, *, applications=(), derived=()):
+def translate(c, *, applications=(), derived=(), hints=()):
     lemmas = {}
     declarations = []
     for step in applications:
@@ -44,9 +44,10 @@ def translate(c, *, applications=(), derived=()):
             lemmas[key] = (label, dims)
             declarations.append(declaration)
     imports, theorem, _ = _declaration(
-        c, "program", replay=applications, lemmas=lemmas, derived=derived
+        c, "program", replay=applications, lemmas=lemmas, derived=derived, hints=hints
     )
-    theorem = "".join(declarations) + theorem
+    checks = "".join(f"#check @_root_.{hint}\n" for hint in hints)
+    theorem = checks + "".join(declarations) + theorem
     return f"{imports}\n\n{theorem}#print axioms program\n"
 
 
@@ -72,6 +73,8 @@ def _declaration(
     definition=False,
     witness=None,
     laws=(),
+    binding=None,
+    hints=(),
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -292,6 +295,11 @@ def _declaration(
         )
 
     tactic = automation(len(rewrites))
+    if hints:
+        choices = " | ".join(
+            f"(solve | apply _root_.{hint} <;> assumption)" for hint in hints
+        )
+        tactic = f"first | {choices} | ({tactic})"
     links = [
         f"  have h{i} : {statement} := by {automation(count)}\n"
         for i, statement, count in pending
@@ -395,6 +403,9 @@ def _declaration(
             finish += f"  exact {reverse}\n"
         else:
             finish += f"  refine Eq.trans ?_ ({reverse})\n  {tactic}\n"
+    if binding is not None:
+        # Bind the full conclusion, including conjunctions. No automation fallback.
+        finish = f"  apply _root_.{binding.name} <;> assumption\n"
     theorem = f"""theorem {name} {binders} :
     {statement} := by
 {"".join(links)}{finish}"""
@@ -442,6 +453,7 @@ class Report:
     reused: bool = False
     obligations: tuple[Obligation, ...] = ()
     external_laws: tuple[ExternalLaw, ...] = ()
+    environment: LeanEnvironment | None = None
     _contract: Contract | None = field(default=None, repr=False, compare=False)
     _derived: tuple = field(default=(), repr=False, compare=False)
 
@@ -460,24 +472,40 @@ def describe(c, report, *, derived=()):
         status = report.status
         if status == "UNKNOWN" and len(goals) > 1:
             single = replace(c, defined=(), ensures=(goal,))
-            status = run_lean(translate(single, derived=derived), "program").status
+            status = _run_contract(
+                single, derived=derived, env=report.environment
+            ).status
         items.append(Obligation(kind, goal, c.requires, status))
     return replace(report, obligations=tuple(items), _contract=c, _derived=derived)
 
 
-def check_contract(c, *, applications=(), derived=()):
-    source = translate(c, applications=applications, derived=derived)
-    return describe(c, run_lean(source, "program"), derived=derived)
+def _run_contract(c, *, applications=(), derived=(), env=None):
+    source = translate(
+        c, applications=applications, derived=derived, hints=env.theorems if env else ()
+    )
+    if env is None:
+        return run_lean(source, "program")
+    return replace(
+        run_lean(env.prelude + source, "program", project=env.project), environment=env
+    )
 
 
-def run_lean(source, theorem, *, folder=None, module=None):
+def check_contract(c, *, applications=(), derived=(), env=None):
+    return describe(
+        c,
+        _run_contract(c, applications=applications, derived=derived, env=env),
+        derived=derived,
+    )
+
+
+def run_lean(source, theorem, *, folder=None, module=None, project=None):
     if folder is None:
         with TemporaryDirectory() as temp:
-            return run_lean(source, theorem, folder=Path(temp), module=module)
-    project = _lean_project()
-    lake = shutil.which("lake") or Path.home() / ".elan/bin/lake"
-    if not Path(lake).is_file():
-        raise RuntimeError("Install elan and prepare the Lean dependencies")
+            return run_lean(
+                source, theorem, folder=Path(temp), module=module, project=project
+            )
+    project = project or _lean_project()
+    lake = lake_executable()
     path = folder / f"{module or 'Program'}.lean"
     path.write_text(source)
     cmd = [lake, "env", "lean", "-R", folder]
@@ -513,15 +541,33 @@ def run_lean(source, theorem, *, folder=None, module=None):
     return Report("UNKNOWN", source, notes)
 
 
-def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
+def verify(
+    fn,
+    *inputs,
+    ensures=None,
+    requires=None,
+    against=None,
+    forall=(),
+    libraries=(),
+    lemmas=(),
+):
     """Check a mathematical reference or a predicate contract."""
     from .capture import Program
     from .rewrites import Theorem
 
+    if (libraries or lemmas) and (
+        against is not None or hasattr(fn, "__axiom_impl__") or hasattr(fn, "__axiom__")
+    ):
+        raise TypeError(
+            "use lemma hints on a direct contract or bind a primitive with proof="
+        )
+    env = environment(libraries, lemmas)
     if isinstance(fn, Program):
         if inputs or against is not None or ensures is None:
             raise TypeError("use verify(program, ensures=...)")
-        return check_contract(fn.property(ensures, requires=requires, forall=forall))
+        return check_contract(
+            fn.property(ensures, requires=requires, forall=forall), env=env
+        )
     if isinstance(fn, Contract):
         if (
             inputs
@@ -533,12 +579,12 @@ def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
             raise TypeError(
                 "a captured property already binds its inputs and conditions"
             )
-        return check_contract(fn)
+        return check_contract(fn, env=env)
 
     if isinstance(fn, Theorem):
         if any(x is not None for x in (requires, ensures, against)) or forall:
             raise TypeError("the theorem declares its own statement")
-        return check_contract(fn.statement(*inputs))
+        return check_contract(fn.statement(*inputs), env=env)
     if against is not None or hasattr(fn, "__axiom_impl__"):
         from .equivalence import verify_equivalence
 
@@ -557,4 +603,4 @@ def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
     if ensures is None:
         raise TypeError("supply a postcondition")
     c = contract(fn, *inputs, ensures=ensures, requires=requires, forall=forall)
-    return check_contract(c)
+    return check_contract(c, env=env)

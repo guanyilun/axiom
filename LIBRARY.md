@@ -86,6 +86,7 @@ enables optional tests. Normal verification calls do not need that flag.
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
 | Capture and query a program | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
 | Discover and refine properties | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |
+| Import and bind Lean theorems | `LeanLibrary`, `LeanTheorem`, `LeanEnvironment`, `Report.environment` |
 | Declare external operator contracts | `primitive`, `ExternalLaw`, `Report.external_laws` |
 | Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |
 | Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
@@ -763,6 +764,131 @@ An application to an actual transform library needs separate evidence for
 the sampling, quadrature, band limit and numerical accuracy of that
 implementation. Axiom does not establish the consistency of user-supplied
 laws. A contradictory hypothesis can make the theorem vacuous.
+
+## Use an external Lean library
+
+Choose a **trusted** Lake project containing mathlib and your compiled
+modules. Its configuration and imported Lean code can execute during a check.
+Build and review dependencies yourself. Axiom does not download, rebuild
+or translate third-party libraries. One verification uses one project,
+including its dependency graph and compatible Lean toolchain.
+
+### Try the bundled theorems
+
+After the [Lean setup](#lean-setup), run these commands from the checkout
+in the same shell. They compile the [example module](examples/lean/AxiomExamples/TransformLaws.lean)
+into a separate directory and add it to Lean's module search path.
+
+```sh
+mkdir -p .lake/example-modules/AxiomExamples
+lake env lean -R examples/lean \
+  -o .lake/example-modules/AxiomExamples/TransformLaws.olean \
+  examples/lean/AxiomExamples/TransformLaws.lean
+export LEAN_PATH="$PWD/.lake/example-modules${LEAN_PATH:+:$LEAN_PATH}"
+python -m examples.lean_binding
+python -m examples.project_out
+```
+
+For your own library, run `lake build` on the relevant target in your
+trusted project and supply its directory and module names to `LeanLibrary`.
+A module name selects the file to import. A theorem name selects a Lean
+declaration within the imported environment. Their namespaces may differ.
+
+### Require a particular theorem
+
+```python
+import os
+import axiom as ax
+from examples.transform_contracts import S, B, c
+
+library = ax.LeanLibrary(
+    project=os.environ["AXIOM_LEAN_PROJECT"],
+    imports=["AxiomExamples.TransformLaws"],
+)
+
+def orthonormal(S):
+    return ax.equal(S.T @ S, ax.identity(S.domain))
+
+@ax.primitive(
+    requires=lambda S, c: orthonormal(S),
+    ensures=lambda S, c, result: ax.equal(result, c),
+    proof=library.theorem("TransformLaws.recover"),
+)
+def recover(S, c):
+    return S.T @ (S @ c)
+
+@ax.verified(
+    requires=lambda S, B, c: orthonormal(S),
+    ensures=lambda S, B, c, result: ax.equal(result, S @ (B @ c)),
+)
+def reconstruct(S, B, c):
+    return S @ recover(S, B @ c)
+
+report = ax.verify(reconstruct, S, B, c)
+assert report.status == "PROVED"
+assert not report.external_laws
+print(report.environment)
+```
+
+Axiom generates a theorem for the full primitive contract. Lean applies
+the named declaration and must close its remaining goals by assumption.
+A missing theorem, incompatible conclusion or undischarged premise leaves
+the proof `UNKNOWN`. There is no fallback to an assumed law. Omitting
+`proof=` retains the [conditional behavior](#external-operator-contracts).
+Other unbound primitives in a mixed pipeline still appear in
+`report.external_laws`. For a library using different definitions, write
+a Lean wrapper lemma matching the generated statement, including the
+matrix spaces, transposes and hypotheses. The current binding language
+accepts plain dotted ASCII identifiers.
+
+### Suggest lemmas for a direct proof
+
+```python
+from examples.project_out import program, orthogonal, orthonormal_rows
+
+report = ax.verify(
+    program, requires=orthonormal_rows, ensures=orthogonal,
+    libraries=[library], lemmas=["TransformLaws.project_out"],
+)
+assert report.status == "PROVED"
+```
+
+Direct predicate contracts, captured programs and `@ax.theorem` declarations
+accept these keywords. Lean checks that each hint resolves and tries the
+hints on individual goals before built-in automation. A proof can succeed
+without using a hint. Use `proof=` on a primitive to require a particular
+application. For nested operator calls, bindings determine the imports.
+Source-backed array equivalence does not accept external hints.
+
+In a Python environment with sotodlib and NumPy, you can also compare the
+installed implementation with the exact real model. This optional check
+uses two samples and one row with entries from `{-1, 0, 1}`. It compares
+the output formula for every case, including nonorthonormal modes. The
+orthogonality theorem separately requires orthonormal rows.
+
+```python
+from examples.project_out import compare_numpy
+from sotodlib.mapmaking.utils import project_out
+
+assert compare_numpy(project_out) == 81
+```
+
+### Inspect and replay the evidence
+
+`report.environment` records the project path, declared toolchain pin, Lake
+manifest hash when present, requested theorem names and SHA-256 hashes of
+directly imported `.olean` files. Keep the project revision and the full
+build environment with these details. The hashes alone do not identify all
+transitive dependencies. Rebuild changed modules before verification.
+Axiom uses the compiled files currently visible to Lake. It rechecks
+externally bound pipelines on each call, including within a session.
+
+For a successful report, write `report.source` to `Replay.lean` and run
+`lake env lean Replay.lean` in the same project with the same imports
+available. Inspect the final `#print axioms program`. Axiom accepts only
+`propext`, `Classical.choice` and `Quot.sound` as foundational axioms.
+A proof depending on `sorryAx` or another axiom fails this check.
+A missing project or unbuilt import raises a setup error before verification.
 
 ## Develop and build
 

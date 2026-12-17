@@ -5,6 +5,11 @@ ask whether a property holds, and inspect a Lean proof or a checked
 counterexample. For supported programs, compile a numerical kernel with JAX
 and compare its output with exact rational arithmetic.
 
+Axiom is a research prototype. Pilot it alongside your existing tests.
+Review the generated statement, its assumptions and the numerical cases
+before relying on a result. The Python translation and JAX lowering remain
+trusted.
+
 ## Start here
 
 Use Python 3.11 or later. From a checkout, run `uv sync` and activate the
@@ -44,6 +49,7 @@ package. The last also needs JAX.
 | What can I prove about a new algorithm? | [Program capture](LIBRARY.md#capture-a-program) and [property discovery](LIBRARY.md#discover-properties-and-sufficient-conditions) |
 | Can a model suggest a conjecture or a proof step? | [Conjectures](LIBRARY.md#check-model-generated-conjectures) and [intermediate facts](LIBRARY.md#propose-intermediate-facts) |
 | Which assumptions does a pipeline rely on? | [External operator contracts](LIBRARY.md#external-operator-contracts) and [report statuses](LIBRARY.md#read-a-result) |
+| Can I use a theorem from my own Lean project? | [Library imports and proof binding](LIBRARY.md#use-an-external-lean-library) |
 | Can I reuse a proof after changing a helper? | [Incremental verification](#reuse-a-caller-proof-after-a-solver-edit) |
 | Can I speed up a program without losing accuracy on my cases? | [Rewrite rules](#teach-axiom-an-equality), [JAX execution](#compile-verified-programs-with-jax) and [audits](#audit-numerical-accuracy) |
 
@@ -86,6 +92,27 @@ reconstruction pipeline. With [external operator contracts](LIBRARY.md#external-
 Lean checks the composition under a stated analysis–synthesis round-trip
 law on the filtered coefficients. The pipeline reports `CONDITIONAL` and
 lists the exact assumption in `report.external_laws`.
+
+## Use a theorem from your own library
+
+The [theorem-backed example](examples/lean_binding.py) specializes the
+transform pair to synthesis by `S` and analysis by its transpose. Under
+`S.T @ S = I`, an [external Lean theorem](examples/lean/AxiomExamples/TransformLaws.lean)
+proves recovery of the input coefficients. Axiom checks the theorem against
+the primitive's contract and checks that the caller supplies the premise.
+The linked pipeline reports `PROVED` under that premise.
+
+The [projection pilot](examples/project_out.py) models the real column-vector
+case of `sotodlib.mapmaking.utils.project_out`. Does subtracting
+`V.T @ (V @ d)` remove the modes? For `d = [1, 0]` and a single row
+`V = [[1, 1]]`, the residual is `[0, -1]`. Its inner product with the
+row is −1. Lean checks this counterexample and, using a separate library
+lemma, proves orthogonality for every real input when `V @ V.T = I`.
+This result covers the mathematical model. It leaves the NumPy implementation,
+complex inputs and numerical error for separate checks.
+
+Follow the [build and replay instructions](LIBRARY.md#use-an-external-lean-library)
+to run both examples.
 
 ## Teach Axiom an equality
 

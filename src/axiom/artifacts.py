@@ -10,7 +10,8 @@ from .modular import Step
 
 
 class Artifacts:
-    def __init__(self):
+    def __init__(self, env=None):
+        self.env = env
         self.temp = TemporaryDirectory(prefix="axiom-lean-")
         self.folder = Path(self.temp.name)
         self.proved = {}
@@ -20,7 +21,8 @@ class Artifacts:
 
     def compile(self, body, imports=(), *, library=False):
         prelude = "".join(f"import {m}\n" for m in dict.fromkeys(imports))
-        key = f"{_lean_project()}\n{prelude}{body}"
+        project = self.env.project if self.env else _lean_project()
+        key = f"{project}\n{prelude}{body}"
         module = "Ax" + sha256(key.encode()).hexdigest()
         if module in self.proved and (self.folder / f"{module}.olean").is_file():
             return module, replace(self.proved[module], reused=True)
@@ -35,14 +37,16 @@ class Artifacts:
                 + body.replace("theorem checked ", f"theorem {theorem} ", 1)
             )
         source += f"\n#print axioms {theorem}\n"
-        report = run_lean(source, theorem, folder=self.folder, module=module)
+        report = run_lean(
+            source, theorem, folder=self.folder, module=module, project=project
+        )
         if report.status == "PROVED":
             self.proved[module] = report
         return module, report
 
     def verify(self, proofs):
         steps, modules, dimensions, declarations, dependencies = [], [], [], [], []
-        library = matrix_library()
+        library = (self.env.prelude if self.env else "") + matrix_library()
         base, report = self.compile(library, library=True)
         if report.status != "PROVED":
             return report
@@ -85,6 +89,7 @@ class Artifacts:
                 proofs,
                 composition=composition,
                 laws=proof.laws,
+                binding=proof.binding,
             )
             dimensions.append(dims)
             display = body.replace("theorem checked ", f"theorem {label} ", 1)

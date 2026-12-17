@@ -5,6 +5,7 @@ from inspect import signature
 
 from .contracts import Contract, contract, invertible, walk
 from .ir import Expr, LinearOperator, Scalar, _partial_operations, scalar
+from .libraries import LeanTheorem
 from .terms import substitute
 
 
@@ -43,6 +44,7 @@ class Proof:
     guarantees: tuple
     external: bool
     laws: tuple[ExternalLaw, ...]
+    binding: LeanTheorem | None
 
 
 def trace_graph(root, inputs, requires, ensures, forall, context):
@@ -187,9 +189,14 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
                 _partial_operations.reset(partial_token)
         active.remove(fn)
         if component.external:
+            if fn is root:
+                raise TypeError("verify an operator pipeline that calls the primitive")
             if partial or concrete.defined:
                 raise ValueError("primitive models and laws must be total")
-            laws[ExternalLaw(component.name, concrete.requires, concrete.ensures)] = 0
+            if component.proof is None:
+                laws[
+                    ExternalLaw(component.name, concrete.requires, concrete.ensures)
+                ] = 0
         proofs.append(
             Proof(
                 component.name,
@@ -198,8 +205,9 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
                 abstract,
                 result,
                 guarantees,
-                component.external,
+                component.external and component.proof is None,
                 tuple(laws),
+                component.proof,
             )
         )
         return len(proofs) - 1

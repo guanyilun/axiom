@@ -55,10 +55,21 @@ orthogonality experiment. Future work includes branching refinement search,
 weaker bounds and Lean certificates of satisfiability.
 Nested operator pipelines support external laws through `@ax.primitive`.
 Keep each law as a call-site hypothesis in the linked Lean theorem and
-surface it in `report.external_laws`. The primitive is ASSUMED and dependent
+surface it in `report.external_laws`. An unbound primitive is ASSUMED and dependent
 helpers are CONDITIONAL. See `examples/transform_contracts.py`. Models are
 total real operator expressions. Concrete transform validation, array
 capture through this API and direct-sum witness certificates remain open.
+
+`LeanLibrary` imports prebuilt modules from a single trusted Lake project.
+A bound primitive must prove its exact contract via the supplied theorem.
+Direct contracts can also use optional lemma hints. External checks bypass
+cross-call caching. Inspect `report.environment` for direct artifact hashes.
+The examples in `examples/lean_binding.py` and `examples/project_out.py`
+exercise a coefficient round trip and a real mode-removal model. The latter
+matches the isolated `sotodlib.mapmaking.utils.project_out` function at
+sotodlib revision `f915bfab` on 81 two-sample integer-valued NumPy cases.
+This was a local comparison of one function, not a full pipeline validation.
+Keep external library pins compatible. Axiom currently targets Lean 4.34.0.
 
 The first execution milestone supports optional JAX, proof-gated JIT,
 compiled audits, and a checked normal-product reassociation. Array programs
