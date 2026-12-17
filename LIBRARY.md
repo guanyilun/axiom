@@ -77,6 +77,7 @@ Only select a trusted project, since Lake can execute its configuration.
 | Task | Names under `axiom` |
 |---|---|
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
+| Capture and query a program | `capture`, `Program`, `find_counterexample` |
 | Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |
 | Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
 | Propose and check intermediate facts | `Proof` |
@@ -88,6 +89,105 @@ Only select a trusted project, since Lake can execute its configuration.
 | Select a measured implementation | `optimize`, `Optimization`, `Trial` |
 | Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
+
+## Capture a program
+
+Use `ax.capture` to trace a pure Python function on symbolic integers or
+finite-dimensional real operators. The function needs no reference
+implementation or postcondition. Capturing and exporting Lean source work
+without running Lean or importing JAX.
+
+```python
+import axiom as ax
+
+X, Y = ax.Space("X"), ax.Space("Y")
+H = ax.LinearOperator("H", X, Y)
+G = ax.LinearOperator("G", Y, X)
+x = ax.vector("x", X)
+
+def roundtrip(H, G, x):
+    return G @ (H @ x)
+
+program = ax.capture(roundtrip, H, G, x)
+print(program.expression)
+print(program.to_lean())
+
+identity = program.property(
+    lambda H, G, x, result: ax.equal(result, x),
+    requires=lambda H, G, x: ax.equal(G @ H, ax.identity(X)),
+)
+report = ax.verify(identity)
+print(report.status, report.obligations[0].assumptions)
+```
+
+Here Lean proves a conditional theorem about arbitrary matrices between
+symbolic spaces. The caller supplies the left-inverse law. Applying the
+result to an external transform requires evidence for that law on the
+intended domain and for the implementation's agreement with the model.
+
+Each `program.property(ensures, requires=..., forall=...)` returns a
+`Contract` with the captured inputs and result. The property receives the
+original inputs, result, then optional universal variables. Query assumptions
+extend `program.assumptions`. Other queries are unaffected. Use
+`ax.verify(program, ensures=...)` for a single question. Exact and compiled
+execution use the original program.
+
+- `program.evaluate(bindings, dimensions)` checks the program's domain and
+  returns the exact result. Bind by variable name using Python integers or
+  SymPy rational matrices and supply sizes by space name.
+- `program.to_lean()` emits a function and a separate `programDomain`
+  predicate. Interpret the function on this domain since Lean's matrix
+  inverse is total.
+- `program.to_jax(dtype=...)` returns a JIT function for operator programs.
+  Column vectors have shape `(n, 1)`. The caller must satisfy the domain.
+  This operation performs no verification or runtime assumption checks.
+
+The tracer executes Python once with symbolic inputs. Use straight-line
+mathematical code. Captured programs can be called symbolically inside
+another capture or property. Nested captured functions and `@ax.verified`
+helpers contribute their domain conditions to `program.definedness`.
+Capture inlines their computations and does not assume declared
+postconditions. A top-level `@ax.verified` function retains its original
+preconditions. For modular helper proofs use `ax.Session`. Source-backed
+`@ax.implements` array programs still use their own capture path.
+
+## Search for a checked counterexample
+
+The [template experiment](examples/template_removal.py) uses the same
+mathematical program for a property query and two concrete evaluations.
+
+```python
+from examples.template_removal import DIMS, FIXED, query, seq, simultaneous
+
+report = ax.find_counterexample(
+    query, dimensions=DIMS, fixed=FIXED, values=(1, 0), limit=8,
+)
+if report.status == "REFUTED":
+    print(seq.evaluate(report.counterexample, DIMS))
+    print(simultaneous.evaluate(report.counterexample, DIMS))
+```
+
+Supply a predicate contract, fixed symbolic dimensions and optional
+`fixed` input bindings. The remaining entries range over a Cartesian grid
+in input order and row-major matrix order. The default values are
+`(-1, 0, 1)` and the default limit is 256 attempted points, including
+out-of-domain cases and undefined solves. Use exact Python integers or
+SymPy rationals for matrix entries.
+
+Axiom tests candidates with exact arithmetic. For the first admissible
+violation it generates a Lean refutation of the quantified claim using the
+concrete inputs. For inverse operations it supplies rational left inverses
+and checks their products in Lean. A matrix inequality witness identifies
+a differing entry. Only a successful Lean check returns `REFUTED`.
+Inspect `report.source` and `report.diagnostics` for the certificate.
+
+`UNKNOWN` can mean the budget ran out, no point violated the property, or
+Lean could not check a candidate. An attached candidate in an `UNKNOWN`
+report is unverified. Direct sums and empty matrices can be evaluated
+exactly but lack a concrete Lean witness encoding. General positivity
+and injectivity premises can also exceed the current witness tactics.
+This search certifies failures of postconditions on defined inputs. It
+skips undefined points even though `ax.verify` also asks for definedness.
 
 ## JAX execution
 

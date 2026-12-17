@@ -68,6 +68,8 @@ def _declaration(
     replay=(),
     lemmas=None,
     derived=(),
+    definition=False,
+    witness=None,
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -136,12 +138,20 @@ def _declaration(
     params = [f"({v} : {typ(x)})" for x, v in names.items()]
     rewrites = []
     pending = []
+    regroup = []
     for i, p in enumerate((*c.requires, *derived)):
         if i < len(c.requires):
             params.append(f"(h{i} : {prop(p)})")
         else:
             # A proposed fact is a local proof, never a new theorem parameter.
             pending.append((i, prop(p), len(rewrites)))
+        if (
+            p.op in ("unit", "=")
+            and isinstance(p.args[0], Expr)
+            and p.args[0].op == "mul"
+        ):
+            left, right = map(emit, p.args[0].args)
+            regroup.append((len(rewrites), f"← Matrix.mul_assoc {left} {right}"))
         if p.op == "unit":
             a = emit(p.args[0])
             for lemma in [
@@ -226,6 +236,23 @@ def _declaration(
                 + ", ".join(available)
                 + "]) | omega"
             )
+            # Expose products named in hypotheses before global reassociation
+            # changes their grouping, e.g. a left inverse applied to a vector.
+            if count:
+                local = [r for i, r in regroup if i < count]
+                local.extend(rewrites[:count])
+                local.extend(
+                    [
+                        "Matrix.one_mul",
+                        "Matrix.mul_one",
+                        "Matrix.mul_zero",
+                        "sub_zero",
+                        "sub_self",
+                    ]
+                )
+                tactic = (
+                    f"first | (solve | simp only [{', '.join(local)}]) | ({tactic})"
+                )
             if search:
                 tactic = f"first | (solve | {search}) | ({tactic})"
             if scaling:
@@ -241,6 +268,20 @@ def _declaration(
 
         def automation(count):
             return "omega"
+
+    if definition:
+        body = emit(c.output)
+        domain = " ∧ ".join(map(prop, (*c.requires, *c.defined))) or "True"
+        variables = [f"({d} : ℕ)" for d in dims.values()] + params[: len(c.inputs)]
+        args = " ".join(variables)
+        return (
+            imports,
+            (
+                f"noncomputable def {name} {args} := {body}\n"
+                f"def {name}Domain {args} : Prop := {domain}\n"
+            ),
+            tuple(dims),
+        )
 
     tactic = automation(len(rewrites))
     links = [
@@ -325,6 +366,8 @@ def _declaration(
     params = [f"({d} : ℕ)" for d in dims.values()] + params
     statement = " ∧\n    ".join(goals)
     binders = " ".join(params)
+    if witness is not None:
+        return imports, witness(binders, statement, dims, emit, prop, typ), tuple(dims)
     # Split only conjunctions we emitted. Unfolding PosDef would split its
     # definition before the congruence theorem has a chance to apply.
     split = (
@@ -458,7 +501,25 @@ def run_lean(source, theorem, *, folder=None, module=None):
 
 def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
     """Check a mathematical reference or a predicate contract."""
+    from .capture import Program
     from .rewrites import Theorem
+
+    if isinstance(fn, Program):
+        if inputs or against is not None or ensures is None:
+            raise TypeError("use verify(program, ensures=...)")
+        return check_contract(fn.property(ensures, requires=requires, forall=forall))
+    if isinstance(fn, Contract):
+        if (
+            inputs
+            or against is not None
+            or ensures is not None
+            or requires is not None
+            or forall
+        ):
+            raise TypeError(
+                "a captured property already binds its inputs and conditions"
+            )
+        return check_contract(fn)
 
     if isinstance(fn, Theorem):
         if any(x is not None for x in (requires, ensures, against)) or forall:

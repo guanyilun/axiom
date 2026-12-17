@@ -8,26 +8,23 @@ program before backend-specific lowering.
 
 ## Development priorities
 
-Prioritize generality across mathematical domains. Use an identity supplied
-outside the compiler and applied to a different program as a regression test.
+Make scientific programs independently accessible as mathematical objects.
+Keep translation separate from the ability to prove a particular conjecture.
+Use experiments from multiple domains to exercise general primitives.
 
-1. Unify typed terms, shape checking, substitution, definedness and lowering
-   across operators, scalar projections, integers, predicates and array graphs.
-   Preserve solves and symbolic finite sums until backend selection.
-2. Extend the theorem library and local transformation rules. Reuse checked
-   lemmas in larger proof constructions and make side conditions explicit.
-3. Surface structured proof obligations throughout all frontends, including
-   assumptions, matching theorems and the reasons automation stopped.
-4. Search equivalent candidates with bounded cost models. Compare compiled
-   kernels with synchronized benchmarks and audit them against exact references.
-   Support sparse and implicit operators. Cache proofs independently of device
-   specializations with environment-aware invalidation.
-5. Let agents propose proof steps for unresolved goals and check them in Lean.
-6. Verify differentiation rules, including gradients and Hessians.
-7. Connect residuals to objective error under spectral assumptions, then
-   develop certified floating-point bounds for approximate programs.
-8. Search over implementations with AI, requiring independent checks of
-   correctness, numerical behavior and measured performance.
+1. Capture programs before choosing properties. Unify typed terms, dimensions,
+   definedness and lowering across array and operator frontends.
+2. Query the same captured graph for multiple mathematical properties.
+3. Search for exact counterexamples and check witnesses in Lean.
+4. Reason about abstract operators through explicit assumptions and hierarchical
+   contracts. Track external models and proof dependencies.
+5. Extend reusable theorem libraries and model-independent proof search.
+6. Discover conjectures and sufficient conditions, checking satisfiability
+   and avoiding vacuous assumptions.
+7. Add piecewise, nonlinear and iterative semantics and differentiation rules.
+8. Develop probability and statistical estimator properties.
+9. Certify approximation bounds and optimize implementations with proofs,
+   numerical audits and synchronized device measurements.
 
 Use weighted least squares, the cancellation example and the generalized
 least-squares mapmaker as regression cases. A theorem about exact real inputs
@@ -36,6 +33,19 @@ functions. A passing audit covers only the cases executed. Preserve the
 specification independently of the implementation being optimized.
 
 ## Current baseline
+
+`ax.capture` traces symbolic integer and real operator functions for independent
+property queries, exact evaluation, Lean definition export and operator JAX
+execution. `ax.find_counterexample` checks bounded rational grid witnesses
+with Lean. The first experiment, `examples/template_removal.py`, refutes
+sequential template removal and proves joint removal for template-span data
+when the Gram matrix is invertible. No invertibility of the mask is needed.
+Lean also proves the sequential claim under supplied weighted orthogonality
+and individual fit invertibility. This is a regression case for future
+sufficient-condition discovery.
+Abstract operators are currently symbolic matrices with stated assumptions.
+General external primitive contracts, array capture through this API and
+direct-sum witness certificates remain open.
 
 The first execution milestone supports optional JAX, proof-gated JIT,
 compiled audits, and a checked normal-product reassociation. Array programs

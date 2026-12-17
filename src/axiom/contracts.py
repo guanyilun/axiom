@@ -127,9 +127,7 @@ class Contract:
     defined: tuple
     ensures: tuple
 
-    def check(self, bindings, dimensions=None):
-        """Evaluate one exact input. A passing instance is never a universal proof."""
-
+    def value(self, term, bindings, dimensions=None):
         def val(x):
             if isinstance(x, (Expr, Scalar)):
                 return evaluate(x, bindings, dimensions or {})
@@ -144,6 +142,14 @@ class Contract:
             if x.name == "%":
                 return a % b
             return a + b if x.name == "+" else a - b
+
+        return val(term)
+
+    def check(self, bindings, dimensions=None):
+        """Evaluate one exact input. A passing instance is never a universal proof."""
+
+        def val(x):
+            return self.value(x, bindings, dimensions)
 
         def holds(p):
             if p.op == "unit":

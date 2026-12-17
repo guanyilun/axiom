@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from .terms import Sort, Term
@@ -118,11 +119,23 @@ def zero(domain, codomain):
     return Expr("zero", (), domain, codomain)
 
 
+_partial_operations = ContextVar("partial_operations", default=None)
+
+
+def _require_inverse(expr):
+    pending = _partial_operations.get()
+    if pending is not None:
+        from .contracts import invertible
+
+        pending.append(invertible(expr))
+
+
 def inv(expr):
     if not isinstance(expr, Expr):
         raise TypeError("inv expects an Expr")
     if expr.domain != expr.codomain:
         raise TypeError("only endomorphisms can be inverted")
+    _require_inverse(expr)
     return Expr("inv", (expr,), expr.codomain, expr.domain)
 
 
@@ -131,6 +144,7 @@ def solve(A, B):
         raise TypeError("solve expects operators")
     if A.domain != A.codomain or A.codomain != B.codomain:
         raise TypeError("solve requires a square operator matching the right hand side")
+    _require_inverse(A)
     return Expr("solve", (A, B), B.domain, A.codomain)
 
 

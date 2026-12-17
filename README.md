@@ -8,6 +8,24 @@ Axiom is a mathematical compiler for scientific Python. It uses Lean for proof, 
 
 Axiom checks whether a mathematical program meets a specification supplied separately from its implementation. For every input satisfying the preconditions, the returned expression must be defined and satisfy every postcondition.
 
+## Investigate a new algorithm
+
+Run `python -m examples.template_removal` to test a masked-sky preprocessing
+algorithm. Axiom captures a composition of matrix operations and solves, then
+asks whether sequentially fitting and subtracting two templates removes a
+map made entirely of the second template.
+
+For templates `[1, 1, 1]` and `[-1, 0, 1]`, search finds mask `[1, 1, 0]`.
+Lean checks that the proposed universal property fails. Exact arithmetic
+gives the sequential residual `[0, 1/2, 1]`. A joint fit leaves zero.
+Lean also proves the sequential claim under the additional conditions that
+both fits are defined and the templates satisfy `u.T @ W @ v = 0`.
+A separate Lean proof shows that joint fitting removes any input of the form
+`T @ c` whenever `T.T @ W @ T` is invertible. The mask itself may be singular.
+
+See [program capture and property queries](LIBRARY.md#capture-a-program)
+for the API, search bounds and assumptions.
+
 ## Teach Axiom an equality
 
 The [rewrite example](examples/rewrite.py) declares a theorem in Python,

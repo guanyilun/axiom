@@ -3,6 +3,7 @@
 from importlib.metadata import version as _version
 
 from .array_ops import sum
+from .capture import Program, capture
 from .compilation import Kernel, jit
 from .contracts import (
     Contract,
@@ -39,6 +40,7 @@ from .proposals import Proof
 from .rewrites import register_rewrite, theorem
 from .terms import Sort, Term, fold, sort_of, substitute, walk
 from .transformations import plan
+from .witness import find_counterexample
 
 __version__ = _version("axiom-prototype")
 
@@ -56,6 +58,7 @@ __all__ = [
     "Optimization",
     "PipelineReport",
     "Predicate",
+    "Program",
     "Proof",
     "Real",
     "Report",
@@ -68,6 +71,7 @@ __all__ = [
     "Vector",
     "__version__",
     "audit",
+    "capture",
     "certify_injectivity",
     "check_certificate",
     "check_numerics",
@@ -76,6 +80,7 @@ __all__ = [
     "diagonal",
     "equal",
     "evaluate",
+    "find_counterexample",
     "fold",
     "identity",
     "implements",
