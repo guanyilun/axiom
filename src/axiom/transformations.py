@@ -61,31 +61,16 @@ def _size(term):
     return sum(1 for _ in walk(term))
 
 
-def plan(
-    inputs,
-    output,
-    *,
-    rules=(),
-    requires=(),
-    max_candidates=32,
-    cost=_size,
-    optimize=False,
-):
-    """Explore checked equalities breadth first, then optionally lower operators."""
-    rules = tuple(rules)
+def search(output, neighbors, max_candidates, cost):
+    """Bounded breadth-first search shared by both mathematical frontends."""
     if type(max_candidates) is not int or max_candidates < 1:
         raise ValueError("max_candidates must be a positive integer")
-    if any(
-        not isinstance(rule, Rewrite) or rule.proof.status != "PROVED" for rule in rules
-    ):
-        raise TypeError("expected registered rewrites")
-    facts = tuple(dict.fromkeys((*requires, *_defined(output))))
     paths = {output: ()}
     queue = [output]
     for current in queue:
-        if len(queue) >= max_candidates or not rules:
+        if len(queue) >= max_candidates:
             break
-        for step in alternatives(current, rules, facts):
+        for step in neighbors(current):
             candidate = step.result
             if candidate not in paths:
                 paths[candidate] = (*paths[current], step)
@@ -94,6 +79,38 @@ def plan(
                     break
     result = min(queue, key=cost)
     applications = paths[result]
+    return result, applications
+
+
+def plan(
+    inputs,
+    output=None,
+    *,
+    rules=(),
+    requires=(),
+    max_candidates=32,
+    cost=None,
+    optimize=False,
+):
+    """Explore checked equalities breadth first, then optionally lower operators."""
+    rules = tuple(rules)
+    if output is None and hasattr(inputs, "__axiom_impl__"):
+        from .array_rewrites import plan_array
+
+        if optimize or requires:
+            raise TypeError("array plans take premises from the implementation")
+        return plan_array(inputs, (), rules, max_candidates=max_candidates, cost=cost)
+    if any(
+        not isinstance(rule, Rewrite) or rule.proof.status != "PROVED" for rule in rules
+    ):
+        raise TypeError("expected registered rewrites")
+    facts = tuple(dict.fromkeys((*requires, *_defined(output))))
+    result, applications = search(
+        output,
+        lambda node: alternatives(node, rules, facts) if rules else (),
+        max_candidates,
+        cost or _size,
+    )
     applied = tuple(step.name for step in applications)
     if (optimize or not rules) and isinstance(result, (Expr, Scalar)):
         result, lowered = _lower(result)

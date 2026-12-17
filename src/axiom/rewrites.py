@@ -51,14 +51,7 @@ class Application:
     result: object
 
 
-def register_rewrite(theorem, *inputs, direction="forward"):
-    """Return a checked local rule. No process-wide registry is mutated."""
-    if not isinstance(theorem, Theorem):
-        raise TypeError("expected an @ax.theorem declaration")
-    c = theorem.statement(*inputs)
-    if len(c.ensures) != 1 or c.ensures[0].op != "=":
-        raise TypeError("a rewrite requires a single equality")
-    pair = c.ensures[0].args
+def orientations(pair, direction):
     options = {
         "forward": (pair,),
         "backward": (pair[::-1],),
@@ -66,7 +59,22 @@ def register_rewrite(theorem, *inputs, direction="forward"):
     }
     if direction not in options:
         raise ValueError("expected forward, backward or both")
-    directions = options[direction]
+    return options[direction]
+
+
+def register_rewrite(theorem, *inputs, direction="forward"):
+    """Return a checked local rule. No process-wide registry is mutated."""
+    if hasattr(theorem, "__axiom_impl__"):
+        from .array_rewrites import register_array
+
+        return register_array(theorem, inputs, direction)
+    if not isinstance(theorem, Theorem):
+        raise TypeError("expected an @ax.theorem declaration")
+    c = theorem.statement(*inputs)
+    if len(c.ensures) != 1 or c.ensures[0].op != "=":
+        raise TypeError("a rewrite requires a single equality")
+    pair = c.ensures[0].args
+    directions = orientations(pair, direction)
     for pattern, _ in directions:
         if not set(inputs).issubset(walk(pattern)):
             raise ValueError("every input must occur in the matching pattern")
@@ -158,15 +166,15 @@ def _instantiate(rule, pattern, target, node, facts):
     return None
 
 
-def alternatives(node, rules, facts):
+def alternatives(node, rules, facts, *, instantiate=_instantiate):
     """Yield one contextual rewrite at a time, in deterministic preorder."""
     for rule in rules:
         for pattern, target in rule.directions:
-            step = _instantiate(rule, pattern, target, node, facts)
+            step = instantiate(rule, pattern, target, node, facts)
             if step is not None:
                 yield step
     for i, arg in enumerate(getattr(node, "args", ())):
-        for step in alternatives(arg, rules, facts):
+        for step in alternatives(arg, rules, facts, instantiate=instantiate):
             result = replace(
                 node, args=(*node.args[:i], step.result, *node.args[i + 1 :])
             )

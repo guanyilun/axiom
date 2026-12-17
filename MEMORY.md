@@ -52,6 +52,13 @@ specialization is proved once within the generated source. Search ranks
 by expression size or a supplied score. Direct contracts expose individual
 proof obligations. See `examples/rewrite.py` and `LIBRARY.md`.
 
+Array identities from unconditional `@ax.implements` pairs now share contextual
+traversal and bounded search with operator rules. Symbolic vector equality is
+pointwise. Array plans certify the final graph against the original in Lean
+and preserve the specification for exact audits. See `examples/array_rewrite.py`.
+Open work includes replaying individual array lemmas, conditional array rules,
+structured array obligations and device-aware candidate scoring.
+
 Run `python -m examples.jax_benchmark` with `JAX_ENABLE_X64=1`. In one local
 JAX 0.12.1 CPU run, the synchronized medians over seven warmed calls were
 39 µs for the Axiom residual and 37 µs for handwritten JAX. For the 512 × 32

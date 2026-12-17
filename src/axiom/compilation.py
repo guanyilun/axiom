@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 from types import MappingProxyType
 
+from .array_rewrites import ArrayPlan, plan_array
 from .equivalence import _compile, _shapes, check_tasks
 from .ir import Expr
 from .lean import Report, check_contract
@@ -44,7 +45,7 @@ class Kernel:
     ir: ArrayProgram | OperatorProgram
     proof: Report
     dtype: object
-    plan: Plan | None
+    plan: Plan | ArrayPlan | None
     rewrite_proof: Report | None
     _compiled: object
     _verify: object
@@ -84,9 +85,18 @@ def _operators(fn, inputs, forall):
 
 
 def jit(
-    fn=None, *inputs, verify=False, dtype=None, forall=(), optimize=False, rules=()
+    fn=None,
+    *inputs,
+    verify=False,
+    dtype=None,
+    forall=(),
+    optimize=False,
+    rules=(),
+    max_candidates=32,
+    cost=None,
 ):
     """JIT an implementation. Supply symbolic arguments for operator contracts."""
+    rules = tuple(rules)
     if fn is None:
         return partial(
             jit,
@@ -95,6 +105,8 @@ def jit(
             forall=forall,
             optimize=optimize,
             rules=rules,
+            max_candidates=max_candidates,
+            cost=cost,
         )
     try:
         import jax
@@ -117,12 +129,14 @@ def jit(
                 rules=rules,
                 requires=ir.contract.requires,
                 optimize=optimize,
+                cost=cost,
+                max_candidates=max_candidates,
             )
             output = optimization.output
         execute = backend.operator_kernel(inputs, output, dtype)
     else:
-        if optimize or rules:
-            raise TypeError("operator optimization requires symbolic operator inputs")
+        if optimize and not rules:
+            raise TypeError("array optimization requires registered array rules")
         if forall or not hasattr(fn, "__axiom_impl__"):
             raise TypeError(
                 "expected an @ax.implements function or explicit symbolic operators"
@@ -135,7 +149,20 @@ def jit(
             fn, ref, fn.__axiom_requires__, shapes, MappingProxyType(programs)
         )
         prove = partial(check_tasks, fn, tasks)
-        execute = backend.array_kernel(fn, ir.programs, shapes, dtype)
+        execution = ir.programs
+        if rules:
+            optimization = plan_array(
+                fn,
+                inputs,
+                rules,
+                programs=programs,
+                cost=cost,
+                max_candidates=max_candidates,
+            )
+            execution = MappingProxyType(
+                {**programs, (fn, False): optimization.program}
+            )
+        execute = backend.array_kernel(fn, execution, shapes, dtype)
     report = prove() if verify else Report("NOT_CHECKED", "", "")
     if verify and report.status != "PROVED":
         raise ValueError(

@@ -171,7 +171,53 @@ to require proofs of the original contract and final plan before execution.
 JIT takes premises from the original contract. With verification disabled,
 the final plan remains unchecked. Inspect `kernel.ir.expression` for the
 original expression and `kernel.plan.output` for the selected one.
-Custom rewrites currently apply only to integer and operator terms.
+
+## Array rewrite rules
+
+Register an array implementation to use the equality between its specification
+and its implementation as a rewrite. The forward direction replaces the
+specification expression with the implementation expression. For example,
+this rule works inside a larger objective with a residual computed locally.
+
+```python
+import axiom as ax
+from examples.array_rewrite import weighted_dot, residual_loss
+
+rule = ax.register_rewrite(weighted_dot)
+choice = ax.plan(residual_loss, rules=(rule,))
+assert choice.rules == ("weighted_dot",)
+assert choice.applications[0].path == (0,)
+assert choice.verify().status == "PROVED"
+
+kernel = ax.jit(residual_loss, rules=(rule,), verify=True)
+```
+
+The [complete example](examples/array_rewrite.py) replaces
+`ax.sum(w * r**2)` with `(w * r) @ r` inside a sum that also contains
+`t**2`. Here `r = y - t*x`. A symbolic vector rule can match a fixed-size
+vector or a vector of arbitrary length. All occurrences of the same
+symbolic length must agree and repeated arguments must match structurally.
+Vector-valued identities are checked pointwise for every index.
+
+Array rules currently require unconditional inputs and helper-free matching
+and replacement expressions. Each input must appear on the matching side.
+Target programs can have guards, assignments and helper calls. Search
+rewrites the return expression, retaining ordered assignments and their
+definedness checks. It leaves separately captured helper bodies unchanged.
+
+Array search defaults to counting operations in the return graph, counting
+shared nodes once. Both `ax.plan` and `ax.jit` accept `max_candidates` and a
+`cost` callback. For example, `max_candidates=1` keeps the original program.
+Measure device performance separately.
+
+The array plan proof compares the selected graph directly with the captured
+implementation under the original guard. Lean checks both sides for
+definedness. Array proofs currently use real arithmetic and finite-sum
+expansion, while operator proofs replay each lemma application. With
+`verify=True`, JIT also requires the original specification proof. The
+numerical audit still compares the compiled result with the independent
+specification. Run `python -m examples.array_rewrite` from a checkout with
+JAX and Lean installed.
 
 ## Interpret an expression graph
 

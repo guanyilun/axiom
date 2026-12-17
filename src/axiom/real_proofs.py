@@ -27,6 +27,8 @@ def _tactic(goal, assumptions, candidates, competitor):
       ring
     rw [identity]
     exact mul_nonneg (le_of_lt h{i}) (sq_nonneg _)"""
+    if goal.startswith("∀ i : Fin n, "):
+        return "intro i; first | rfl | ring1 | (field_simp <;> ring1)"
     if " = " in goal:
         return "first | assumption | rfl | ring1 | (field_simp <;> ring1) | linarith"
     return "first | assumption | positivity | linarith | nlinarith"

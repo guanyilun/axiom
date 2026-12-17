@@ -171,6 +171,8 @@ def _lower(
 
 
 def _equal(a, b):
+    if isinstance(a, Series) and isinstance(b, Series):
+        return [f"∀ i : Fin n, {a.expression} = {b.expression}"]
     if isinstance(a, str) and isinstance(b, str):
         return [f"{a} = {b}"]
     if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b):
@@ -257,7 +259,7 @@ class _Task:
     expansions: tuple
 
 
-def _compile(fn, ref, inputs, tasks, active, programs=None):
+def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
     if programs is None:
         programs = {}
     if fn in active:
@@ -272,7 +274,7 @@ def _compile(fn, ref, inputs, tasks, active, programs=None):
     obligations = []
     stack = active | {fn}
 
-    def lower(target, args, trail, allow_impl=False, predicate=False):
+    def lower(target, args, trail, allow_impl=False, predicate=False, program=None):
         if target in trail:
             raise ValueError("recursive calls require induction")
 
@@ -304,6 +306,10 @@ def _compile(fn, ref, inputs, tasks, active, programs=None):
                 )
             return lower(spec, actual, trail | {target})
 
+        if program is not None:
+            return program.evaluate(
+                args, call, obligations=obligations, expansions=expansions
+            )
         return _lower(
             target, args, call, obligations, expansions, predicate, programs=programs
         )
@@ -314,10 +320,16 @@ def _compile(fn, ref, inputs, tasks, active, programs=None):
         assumptions.append(lower(guard, values, set(), predicate=True))
         if obligations:
             raise ValueError("preconditions must be total")
-    reference = lower(ref, values, set())
+    # Recheck a selected graph against the captured implementation, under
+    # the same guard. Both sides must discharge their own partial operations.
+    reference = (
+        lower(ref, values, set())
+        if original is None
+        else lower(fn, values, set(), allow_impl=True, program=original)
+    )
     actual = lower(fn, values, set(), allow_impl=True)
     goals = _equal(reference, actual)
-    post = getattr(fn, "__axiom_ensures__", None)
+    post = getattr(fn, "__axiom_ensures__", None) if original is None else None
     if post is not None:
         extra = len(_program(post)[0]) - len(values) - 1
         if extra < 0:

@@ -17,6 +17,11 @@ in a different program. Run `python -m examples.rewrite` with JAX and Lean
 installed. See [local rewrite rules](LIBRARY.md#local-rewrite-rules) for
 search, side conditions and proof inspection.
 
+For arrays, [the weighted residual example](examples/array_rewrite.py)
+registers a sum-to-dot-product identity and applies it inside a larger
+objective. Run `python -m examples.array_rewrite` to check both proofs and
+audit the compiled result. See [array rules](LIBRARY.md#array-rewrite-rules).
+
 ## Compile verified programs with JAX
 
 Install the optional backend with `uv sync --extra jax` or
@@ -200,7 +205,7 @@ nonzero denominators, equality with the reference and the inequality using
 \(Q(t)-Q(r)=A(t-r)^2\). The guard is a premise. The caller remains
 responsible for establishing it on concrete data.
 
-- `ax.Vector["n"]` introduces one shared length quantified over the natural numbers. Use pointwise addition, subtraction, multiplication, literal powers from 0 through 16, inner products and `ax.sum` to produce scalar results. Symbolic expansion is bounded. Matrices still require fixed sizes in this API.
+- `ax.Vector["n"]` introduces one shared length quantified over the natural numbers. Use pointwise addition, subtraction, multiplication, literal powers from 0 through 16, inner products and `ax.sum`. Results can be scalar or vector-valued. Lean checks vector equality at every index. Symbolic expansion is bounded. Matrices still require fixed sizes in this API.
 - `@ax.implements(ref, requires=guard, ensures=post)` accepts named functions returning one scalar comparison each. The guard takes the inputs and must be total. The postcondition takes the inputs, the result and optionally extra universally quantified real scalars. Scalar division creates a nonzero obligation even if both formulas use the same denominator.
 - Use direct positional calls. Specs may call specs. Implementations may also call decorated implementations. Each caller must establish the helper's precondition at every call. A failed dependency leaves the caller `UNKNOWN`. Inspect `steps` for the child proof or counterexample.
 - A session reconstructs obligations on every pass and reuses successful checks in memory. Lean checks separate theorems. Python handles source translation, helper substitution and dependency tracking, all of which remain trusted. Ordinary calls skip contract checks. Numerical agreement and floating-point error bounds require separate evidence.
