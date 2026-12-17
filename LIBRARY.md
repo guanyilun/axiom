@@ -122,7 +122,7 @@ Use `find_counterexample` to request a Lean certificate of a violation.
 A proof can hold vacuously under inconsistent hypotheses. Discovery and
 condition search require a concrete satisfying example before reporting a
 proof. Direct `verify` calls do not establish satisfiability. The Python
-translation and linkage remain trusted. Read [what a kernel guarantees](README.md#what-a-kernel-guarantees)
+translation and linkage remain trusted. Read [what a kernel guarantees](EXAMPLES.md#what-a-kernel-guarantees)
 before applying a mathematical result to compiled code.
 
 ## Capture a program
@@ -399,7 +399,7 @@ question substantially. Review the returned theorem and satisfying example.
 With the optional JAX extra, use `kernel = ax.jit(expanded, verify=True)`
 on the example above. Call `kernel(1.5)` for execution or
 `kernel.audit([(1.5,)])` for a compiled numerical check. Pass symbolic
-inputs when compiling operator programs. See the [JAX guide](README.md#compile-verified-programs-with-jax)
+inputs when compiling operator programs. See the [JAX guide](EXAMPLES.md#compile-verified-programs-with-jax)
 for array reductions, mapmaking, precision and the limits of verification.
 
 For linear operators, `optimize=True` enables reassociation of vector
