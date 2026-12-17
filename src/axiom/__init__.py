@@ -34,8 +34,9 @@ from .ir import (
     zero,
 )
 from .lean import Obligation, Report, verify
-from .modular import Component, PipelineReport, Session, verified
+from .modular import Component, PipelineReport, Session, primitive, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
+from .operator_calls import ExternalLaw
 from .optimization import Optimization, Trial, optimize
 from .proposals import Proof
 from .rewrites import register_rewrite, theorem
@@ -50,6 +51,7 @@ __all__ = [
     "Component",
     "Contract",
     "Expr",
+    "ExternalLaw",
     "Finding",
     "Int",
     "Kernel",
@@ -96,6 +98,7 @@ __all__ = [
     "plan",
     "positive_definite",
     "positive_entries",
+    "primitive",
     "refine",
     "register_rewrite",
     "scalar",

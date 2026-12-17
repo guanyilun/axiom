@@ -53,9 +53,12 @@ additional conditions or call a JSON feedback provider. Keep each original
 goal and refutation visible. See `examples/refinement.py` for the first-mode
 orthogonality experiment. Future work includes branching refinement search,
 weaker bounds and Lean certificates of satisfiability.
-Abstract operators are currently symbolic matrices with stated assumptions.
-General external primitive contracts, array capture through this API and
-direct-sum witness certificates remain open.
+Nested operator pipelines support external laws through `@ax.primitive`.
+Keep each law as a call-site hypothesis in the linked Lean theorem and
+surface it in `report.external_laws`. The primitive is ASSUMED and dependent
+helpers are CONDITIONAL. See `examples/transform_contracts.py`. Models are
+total real operator expressions. Concrete transform validation, array
+capture through this API and direct-sum witness certificates remain open.
 
 The first execution milestone supports optional JAX, proof-gated JIT,
 compiled audits, and a checked normal-product reassociation. Array programs

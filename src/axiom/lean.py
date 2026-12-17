@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from .contracts import Contract, Int, contract, walk
 from .ir import ONE, DirectSum, Expr, Scalar
+from .operator_calls import ExternalLaw
 
 
 def _lean_project() -> Path:
@@ -70,6 +71,7 @@ def _declaration(
     derived=(),
     definition=False,
     witness=None,
+    laws=(),
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -136,6 +138,12 @@ def _declaration(
         return f"{a} {op} {rest[0]}"
 
     params = [f"({v} : {typ(x)})" for x, v in names.items()]
+    # Pass external laws explicitly, before ordinary preconditions. Abstract
+    # composition modules see only helper contracts, never these hypotheses.
+    for i, law in enumerate(laws):
+        premises = "".join(f"{prop(p)} → " for p in law.requires)
+        conclusions = " ∧ ".join(map(prop, law.ensures))
+        params.append(f"(law{i} : {premises}{conclusions})")
     rewrites = []
     pending = []
     regroup = []
@@ -319,7 +327,12 @@ def _declaration(
         else:
             args = [dims.setdefault(s, f"d{len(dims)}") for s in dimensions[call.index]]
             args.extend(map(emit, call.args))
-            links.append(f"  have fact{i} := helper{call.index} {' '.join(args)}\n")
+            law_args = [f"law{j}" for j in call.laws]
+            if proofs[call.index].external:
+                (application,) = law_args
+            else:
+                application = f"helper{call.index} {' '.join(args + law_args)}"
+            links.append(f"  have fact{i} := {application}\n")
             premises = " ".join(f"p{j}" for j in range(len(target.requires)))
             fact = f"(fact{i} {premises})" + ".2" * len(target.defined)
             if premises:
@@ -428,6 +441,7 @@ class Report:
     steps: tuple = ()
     reused: bool = False
     obligations: tuple[Obligation, ...] = ()
+    external_laws: tuple[ExternalLaw, ...] = ()
     _contract: Contract | None = field(default=None, repr=False, compare=False)
     _derived: tuple = field(default=(), repr=False, compare=False)
 

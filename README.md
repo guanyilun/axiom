@@ -36,6 +36,14 @@ for the API, search bounds and assumptions. The
 [conjecture example](LIBRARY.md#check-model-generated-conjectures) shows
 how to check model proposals alongside reusable property templates.
 
+## Reason about an external transform
+
+Run `python -m examples.transform_contracts` to check a filter and
+reconstruction pipeline. With [external operator contracts](LIBRARY.md#external-operator-contracts),
+Lean checks the composition under a stated analysis–synthesis round-trip
+law on the filtered coefficients. The pipeline reports `CONDITIONAL` and
+lists the exact assumption in `report.external_laws`.
+
 ## Teach Axiom an equality
 
 The [rewrite example](examples/rewrite.py) declares a theorem in Python,

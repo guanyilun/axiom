@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .lean import _declaration, _lean_project, matrix_library, run_lean
+from .lean import Report, _declaration, _lean_project, matrix_library, run_lean
 from .modular import Step
 
 
@@ -49,6 +49,13 @@ class Artifacts:
 
         for i, proof in enumerate(proofs):
             root = i == len(proofs) - 1
+            if proof.external:
+                modules.append(None)
+                dimensions.append(())
+                assumption = Report("ASSUMED", "", "External operator contract")
+                steps.append(Step(proof.name, assumption, False))
+                dependencies.append((proof.name, "ASSUMED"))
+                continue
             label = "program" if root else f"helper{i}"
             composition = None
             imports = [base]
@@ -77,6 +84,7 @@ class Artifacts:
                 dimensions,
                 proofs,
                 composition=composition,
+                laws=proof.laws,
             )
             dimensions.append(dims)
             display = body.replace("theorem checked ", f"theorem {label} ", 1)
@@ -88,22 +96,30 @@ class Artifacts:
             declarations.append(display)
             for call in proof.calls:
                 child = modules[call.index]
+                if child is None:
+                    continue
                 imports.append(child)
                 body = body.replace(f":= helper{call.index} ", f":= {child}.checked ")
             module, report = self.compile(body, imports)
             modules.append(module)
             names = tuple(dict.fromkeys(proofs[c.index].name for c in proof.calls))
+            if proof.laws and report.status == "PROVED":
+                report = replace(report, status="CONDITIONAL", external_laws=proof.laws)
             steps.append(Step(proof.name, report, report.reused, names))
             if not root:
                 dependencies.append((proof.name, report.status))
-            if report.status != "PROVED":
+            if report.status not in ("PROVED", "CONDITIONAL"):
                 break
-        if report.status == "PROVED":
+        if report.status in ("PROVED", "CONDITIONAL"):
             source = (
                 library + "\n\n" + "\n".join(declarations) + "#print axioms program\n"
             )
         else:
             source = report.source
         return replace(
-            report, source=source, steps=tuple(steps), dependencies=tuple(dependencies)
+            report,
+            source=source,
+            steps=tuple(steps),
+            dependencies=tuple(dependencies),
+            external_laws=proofs[-1].laws,
         )

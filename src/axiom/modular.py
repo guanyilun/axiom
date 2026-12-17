@@ -17,6 +17,7 @@ class Component:
     fn: object
     ensures: object
     requires: object = None
+    external: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,17 @@ def verified(fn=None, *, requires=None, ensures=None):
     return decorate if fn is None else decorate(fn)
 
 
+def primitive(*, ensures, requires=None):
+    """Declare an external operator model whose call-site law is assumed."""
+
+    def decorate(model):
+        wrapped = verified(model, requires=requires, ensures=ensures)
+        wrapped.__axiom__ = replace(wrapped.__axiom__, external=True)
+        return wrapped
+
+    return decorate
+
+
 def _composition(inputs, result, calls, target, output):
     names = {x: f"x{i}" for i, x in enumerate(inputs)}
 
@@ -199,6 +211,8 @@ class Session:
         return self._artifacts.verify(proofs)
 
     def verify(self, components, *inputs, requires=None, ensures=None, forall=()):
+        if getattr(getattr(components, "__axiom__", None), "external", False):
+            raise TypeError("verify an operator pipeline that calls the primitive")
         if hasattr(components, "__axiom__") and any(
             isinstance(x, Expr) for x in inputs
         ):
@@ -283,6 +297,8 @@ class Session:
                 return specs[fn]
             active.add(fn)
             component = fn.__axiom__
+            if component.external:
+                raise TypeError("external primitives require an operator pipeline")
             params = tuple(signature(component.fn).parameters)
             args = tuple(Int(p) for p in params)
             if fn is root:

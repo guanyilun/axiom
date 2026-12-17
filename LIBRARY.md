@@ -675,6 +675,61 @@ and source-backed named predicate functions. This path supports calls to
 other specifications. Calls to decorated implementations inside an operator
 source comparison are currently unsupported.
 
+### External operator contracts
+
+Use `@ax.primitive` for a symbolic model of an external operation with a
+law you are willing to assume. Call it from a nested `@ax.verified`
+operator pipeline. The [transform example](examples/transform_contracts.py)
+models analysis `A` and synthesis `S` between a real coefficient space and
+a pixel space. The contract describes a round trip on synthesized data.
+
+```python
+import axiom as ax
+from examples.transform_contracts import A, S, B, c
+
+@ax.primitive(ensures=lambda A, S, c, result: ax.equal(result, c))
+def roundtrip(A, S, c):
+    return A @ (S @ c)
+
+@ax.verified(ensures=lambda A, S, B, c, result: ax.equal(result, B @ c))
+def filtered(A, S, B, c):
+    return roundtrip(A, S, B @ c)
+
+@ax.verified(ensures=lambda A, S, B, c, result: ax.equal(result, S @ (B @ c)))
+def pipeline(A, S, B, c):
+    return S @ filtered(A, S, B, c)
+
+report = ax.verify(pipeline, A, S, B, c)
+assert report.status == "CONDITIONAL"
+(law,) = report.external_laws
+assert law.ensures == (ax.equal(A @ (S @ (B @ c)), B @ c),)
+```
+
+Lean checks the composition of the helper contracts. The linked theorem
+takes the specialized equality `A @ (S @ (B @ c)) = B @ c` as a hypothesis.
+No general inverse law on arbitrary pixel maps follows. Distinct calls
+can require different hypotheses. Axiom merges identical laws from the
+same named primitive. Each `ExternalLaw` records its `name`, `requires`
+and `ensures` at the actual arguments. In the presence of `requires`,
+the hypothesis is an implication. The caller must prove those preconditions
+before using the result, even for calls whose return value is discarded.
+
+Inspect `report.steps` and `report.dependencies`. The primitive step is
+`ASSUMED`. Successfully linked helpers depending on it and their callers are
+`CONDITIONAL`, including on a session cache hit. An unresolved caller proof
+returns `UNKNOWN`. The standalone Lean source includes the law parameters.
+
+The primitive body and its predicates must be total symbolic expressions.
+Keep primitives as leaves without nested decorated calls or partial solves.
+Verify the caller with `ax.verify` or `Session.verify`. Ordinary
+`ax.capture` inlines the model, retains its domain obligations and makes no
+use of its assumed postconditions.
+
+An application to an actual transform library needs separate evidence for
+the sampling, quadrature, band limit and numerical accuracy of that
+implementation. Axiom does not establish the consistency of user-supplied
+laws. A contradictory hypothesis can make the theorem vacuous.
+
 ## Develop and build
 
 From the repository root, `uv sync` installs the editable core alone.

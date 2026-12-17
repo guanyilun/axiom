@@ -4,8 +4,22 @@ from dataclasses import dataclass, replace
 from inspect import signature
 
 from .contracts import Contract, contract, invertible, walk
-from .ir import Expr, LinearOperator, Scalar, scalar
+from .ir import Expr, LinearOperator, Scalar, _partial_operations, scalar
 from .terms import substitute
+
+
+@dataclass(frozen=True)
+class ExternalLaw:
+    name: str
+    requires: tuple
+    ensures: tuple
+
+    def specialize(self, mapping):
+        return ExternalLaw(
+            self.name,
+            tuple(substitute(p, mapping) for p in self.requires),
+            tuple(substitute(p, mapping) for p in self.ensures),
+        )
 
 
 @dataclass(frozen=True)
@@ -16,6 +30,7 @@ class Call:
     result: Expr
     ensures: tuple
     actual: Expr
+    laws: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -26,6 +41,8 @@ class Proof:
     abstract: Contract
     result: Expr | None
     guarantees: tuple
+    external: bool
+    laws: tuple[ExternalLaw, ...]
 
 
 def trace_graph(root, inputs, requires, ensures, forall, context):
@@ -44,9 +61,12 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             raise ValueError(f"{component.name} needs a postcondition")
         active.add(fn)
         calls = []
+        laws = {}
         bindings = {}
 
         def invoke(child, args):
+            if component.external:
+                raise TypeError("primitive models must be leaves")
             if not args or not all(isinstance(x, Expr) for x in args):
                 raise TypeError("operator helpers require operator or vector arguments")
             for arg in args:
@@ -80,8 +100,22 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             actual = target.output.args[0] if is_scalar else target.output
             actual = substitute(substitute(actual, mapping), bindings)
             concrete_args = tuple(substitute(x, bindings) for x in args)
+            # Specialize transitively, including earlier calls appearing in args.
+            actuals = dict(zip(target.inputs, concrete_args, strict=True))
+            law_ids = tuple(
+                laws.setdefault(law.specialize(actuals), len(laws))
+                for law in child_proof.laws
+            )
             calls.append(
-                Call(index, concrete_args, tuple(guards), result, ensures, actual)
+                Call(
+                    index,
+                    concrete_args,
+                    tuple(guards),
+                    result,
+                    ensures,
+                    actual,
+                    law_ids,
+                )
             )
             bindings[result] = actual
             return scalar(result) if is_scalar else result
@@ -97,6 +131,8 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             raise TypeError(
                 "nested operator postconditions must take inputs and result"
             )
+        partial = []
+        partial_token = _partial_operations.set(partial) if component.external else None
         token = context.set(reject)
         try:
             competitors = tuple(competitors)
@@ -147,9 +183,24 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             )
         finally:
             context.reset(token)
+            if partial_token is not None:
+                _partial_operations.reset(partial_token)
         active.remove(fn)
+        if component.external:
+            if partial or concrete.defined:
+                raise ValueError("primitive models and laws must be total")
+            laws[ExternalLaw(component.name, concrete.requires, concrete.ensures)] = 0
         proofs.append(
-            Proof(component.name, concrete, tuple(calls), abstract, result, guarantees)
+            Proof(
+                component.name,
+                concrete,
+                tuple(calls),
+                abstract,
+                result,
+                guarantees,
+                component.external,
+                tuple(laws),
+            )
         )
         return len(proofs) - 1
 
