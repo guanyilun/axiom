@@ -1,0 +1,150 @@
+"""Model-independent proposals for intermediate facts in predicate proofs."""
+
+import operator
+from dataclasses import replace
+
+from .contracts import (
+    Int,
+    Predicate,
+    contract,
+    equal,
+    injective,
+    invertible,
+    positive_definite,
+    positive_entries,
+)
+from .lean import Report, check_contract
+from .terms import sort_of, walk
+
+# The protocol accepts data only. Argument indices refer to the captured graph.
+_OPERATIONS = {
+    "equal": equal,
+    "invertible": invertible,
+    "positive_definite": positive_definite,
+    "positive_entries": positive_entries,
+    "injective": injective,
+    "le": operator.le,
+    "lt": operator.lt,
+}
+_NAMES = {
+    "=": "equal",
+    "unit": "invertible",
+    "posdef": "positive_definite",
+    "≤": "le",
+    "<": "lt",
+}
+
+
+class Proof:
+    """Check proposed facts, then replay them in the original theorem."""
+
+    def __init__(self, report: Report):
+        if not isinstance(report, Report) or report._contract is None:
+            raise TypeError(
+                "expected a verification report for a direct predicate contract"
+            )
+        self._target = report._contract
+        self._report = report
+        self._facts = report._derived
+        c = self._target
+        roots = (*c.inputs, c.output, *c.requires, *c.defined, *c.ensures, *self._facts)
+        self._terms = tuple(
+            dict.fromkeys(
+                term
+                for root in roots
+                for term in walk(root)
+                if not isinstance(term, Predicate)
+            )
+        )
+
+    @property
+    def facts(self):
+        return self._facts
+
+    def _encode(self, claim):
+        return {
+            "op": _NAMES.get(claim.op, claim.op),
+            "args": [self._terms.index(arg) for arg in claim.args],
+        }
+
+    def context(self):
+        """Return a JSON-compatible snapshot, including stable term indices."""
+        terms = []
+        for i, term in enumerate(self._terms):
+            sort = sort_of(term)
+            row = {"id": i, "kind": sort.kind, "shape": [s.name for s in sort.shape]}
+            if type(term) is int:
+                row.update(op="integer", value=term)
+            else:
+                op = (
+                    (term.name if term.args else "var")
+                    if isinstance(term, Int)
+                    else term.op
+                )
+                row.update(op=op, args=[self._terms.index(x) for x in term.args])
+                if op == "var":
+                    row["name"] = term.name
+            terms.append(row)
+        return {
+            "terms": terms,
+            "operations": list(_OPERATIONS),
+            "assumptions": list(map(self._encode, self._target.requires)),
+            "facts": list(map(self._encode, self._facts)),
+            "goals": [
+                {
+                    "kind": g.kind,
+                    "status": g.status,
+                    "claim": self._encode(g.expression),
+                }
+                for g in self._report.obligations
+            ],
+        }
+
+    def _decode(self, proposal):
+        if isinstance(proposal, Predicate):
+            try:
+                proposal = self._encode(proposal)
+            except ValueError as exc:
+                raise ValueError("use terms from the captured contract") from exc
+        if type(proposal) is not dict or set(proposal) != {"op", "args"}:
+            raise ValueError("expected a predicate or an object with op and args")
+        op, args = proposal["op"], proposal["args"]
+        if type(op) is not str or op not in _OPERATIONS:
+            raise ValueError("unknown proof operation")
+        if type(args) is not list or any(
+            type(i) is not int or not 0 <= i < len(self._terms) for i in args
+        ):
+            raise ValueError("expected term IDs from the current proof context")
+        claim = _OPERATIONS[op](*(self._terms[i] for i in args))
+        if not isinstance(claim, Predicate):
+            raise TypeError("proposal must construct a symbolic predicate")
+        return claim
+
+    def propose(self, proposal) -> Report:
+        """Check one fact. Failed attempts leave the accepted facts unchanged."""
+        try:
+            claim = self._decode(proposal)
+            if claim in (*self._target.requires, *self._facts):
+                raise ValueError("fact is already available")
+            step = contract(
+                lambda *xs: xs[0], *self._target.inputs, ensures=lambda *xs: claim
+            )
+        except (TypeError, ValueError) as exc:
+            return Report("UNSUPPORTED", "", str(exc))
+        step = replace(step, requires=self._target.requires)
+        result = check_contract(step, derived=self._facts)
+        if result.status == "PROVED":
+            additions = [p for p in step.defined if p not in step.requires]
+            self._facts = tuple(dict.fromkeys((*self._facts, *additions, claim)))
+        return result
+
+    def check(self) -> Report:
+        """Reprove all accepted facts and the target in a single Lean theorem."""
+        self._report = check_contract(self._target, derived=self._facts)
+        return self._report
+
+    def register_rewrite(self, name, *, direction="forward"):
+        """Recheck the equality with these facts before making it a local rule."""
+        from .rewrites import register_contract
+
+        return register_contract(name, self._target, direction, self._facts)

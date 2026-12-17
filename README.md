@@ -22,6 +22,14 @@ registers a sum-to-dot-product identity and applies it inside a larger
 objective. Run `python -m examples.array_rewrite` to check both proofs and
 audit the compiled result. See [array rules](LIBRARY.md#array-rewrite-rules).
 
+## Help Lean close an open goal
+
+Run `python -m examples.proof_proposal` to see how an intermediate
+invertibility fact lets Lean prove matrix cancellation. The
+[proof proposal API](LIBRARY.md#propose-intermediate-facts) accepts a typed
+predicate or a JSON object referring to terms in the original contract.
+Each accepted fact is proved again inside the final theorem.
+
 ## Select a verified JAX implementation
 
 Run `python -m examples.optimize` to compare two formulas for a squared

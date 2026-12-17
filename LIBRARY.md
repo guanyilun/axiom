@@ -79,6 +79,7 @@ Only select a trusted project, since Lake can execute its configuration.
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
 | Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |
 | Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
+| Propose and check intermediate facts | `Proof` |
 | Inspect contract goals | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
 | Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
@@ -313,6 +314,66 @@ and `goal.facts` contains the typed guard. Rule suggestions search both graphs
 under those facts. An unproved helper gives the parent a `dependency` goal.
 Inspect `report.steps` for the helper's own obligations. Unsupported programs
 and linked operator proofs can still return empty obligation lists.
+
+## Propose intermediate facts
+
+A human, search algorithm or external model can suggest a fact for a
+direct integer or operator predicate contract. The following example
+uses positive definiteness of a square matrix to prove
+`inv(A) @ (A @ b) = b` for every vector `b`.
+
+```python
+import json
+import axiom as ax
+from examples.proof_proposal import A, b, recover
+
+report = ax.verify(recover, A, b)
+proof = ax.Proof(report)
+context = proof.context()
+print(json.dumps(context, indent=2))
+
+step = proof.propose(ax.invertible(A))
+if step.status == "PROVED":
+    result = proof.check()
+    print(result.status, result.unsolved)
+else:
+    print(step.status, step.diagnostics)
+```
+
+The initial check proves the inverse is defined but leaves the cancellation
+goal open. The proposal asks Lean to establish invertibility as a local fact
+that the cancellation tactics can use. `proof.check()` generates one theorem
+with the original assumptions and conclusions. Lean proves each local
+`have` in order before checking the original goals. A proved step alone
+does not establish the whole theorem.
+
+For a JSON client, `proof.context()` contains terms, operations, assumptions,
+accepted facts and goals with their most recent verification status. Term IDs
+refer to this captured graph. In this example `A` has ID 0, so a client can
+submit the following in place of the Python predicate above.
+
+```python
+step = proof.propose({"op": "invertible", "args": [0]})
+```
+
+The operations `invertible`, `positive_definite`, `positive_entries` and
+`injective` take one term ID. The operations `equal`, `le` and `lt` take two.
+Both interfaces use terms already in the contract. Axiom checks the operation,
+indices and sorts before generating Lean. The interface accepts no raw Lean
+or Python code. `UNSUPPORTED` indicates an invalid or duplicate proposal.
+`UNKNOWN` means Lean did not establish it. Inspect `step.diagnostics` for
+feedback. Only `PROVED` adds facts, including required definedness checks.
+Call `proof.check()` to refresh the original goal statuses.
+
+For a single equality, `rule = proof.register_rewrite("recover")` checks
+the proof again and returns a local rule. When a plan applies that rule to
+other symbolic dimensions, Lean replays the specialized intermediate facts
+inside the lemma. Existing rule matching and premise requirements apply.
+
+Run `python -m examples.proof_proposal` from a checkout with Lean installed.
+This interface uses direct predicate reports. Array equivalence and linked
+helper reports use separate proof formats. The example uses a deterministic
+proposal and requires no model or network service.
 
 ## Operator contracts
 

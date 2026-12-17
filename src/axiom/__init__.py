@@ -35,6 +35,7 @@ from .lean import Obligation, Report, verify
 from .modular import Component, PipelineReport, Session, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
 from .optimization import Optimization, Trial, optimize
+from .proposals import Proof
 from .rewrites import register_rewrite, theorem
 from .terms import Sort, Term, fold, sort_of, substitute, walk
 from .transformations import plan
@@ -55,6 +56,7 @@ __all__ = [
     "Optimization",
     "PipelineReport",
     "Predicate",
+    "Proof",
     "Real",
     "Report",
     "Session",

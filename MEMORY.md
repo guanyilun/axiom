@@ -63,8 +63,14 @@ and blocked dependencies.
 `ax.optimize` selects among bounded array or operator candidates using Lean,
 exact audits and synchronized JAX measurements. See `examples/optimize.py`.
 Timings are workload-specific. No kernel is returned when every audit fails.
-Open work includes replaying individual array lemmas, deriving guards by
-implication and checking proposed proof steps for unresolved goals.
+
+`ax.Proof(report)` accepts intermediate facts for direct integer and operator
+predicate proofs. The JSON interface references existing terms by index.
+Lean replays accepted facts in order inside the original theorem and any
+specialized rewrite lemma. See `examples/proof_proposal.py`. Keep the proposal
+source independent from the checker. Future work includes bounded multi-step
+search, array lemma replay, deriving guards by implication and external model
+integration.
 
 Run `python -m examples.jax_benchmark` with `JAX_ENABLE_X64=1`. In one local
 JAX 0.12.1 CPU run, the synchronized medians over seven warmed calls were

@@ -49,6 +49,7 @@ class Application:
     backward: bool
     path: tuple
     result: object
+    derived: tuple = ()
 
 
 def orientations(pair, direction):
@@ -70,18 +71,23 @@ def register_rewrite(theorem, *inputs, direction="forward"):
         return register_array(theorem, inputs, direction)
     if not isinstance(theorem, Theorem):
         raise TypeError("expected an @ax.theorem declaration")
-    c = theorem.statement(*inputs)
+    return register_contract(theorem.fn.__name__, theorem.statement(*inputs), direction)
+
+
+def register_contract(name, c, direction, derived=()):
+    if not isinstance(name, str) or not name:
+        raise TypeError("expected a nonempty rewrite name")
     if len(c.ensures) != 1 or c.ensures[0].op != "=":
         raise TypeError("a rewrite requires a single equality")
     pair = c.ensures[0].args
     directions = orientations(pair, direction)
     for pattern, _ in directions:
-        if not set(inputs).issubset(walk(pattern)):
+        if not set(c.inputs).issubset(walk(pattern)):
             raise ValueError("every input must occur in the matching pattern")
-    proof = check_contract(c)
+    proof = check_contract(c, derived=derived)
     if proof.status != "PROVED":
         raise ValueError(f"unproved rewrite\n{proof.diagnostics}")
-    return Rewrite(theorem.fn.__name__, c, directions, proof)
+    return Rewrite(name, c, directions, proof)
 
 
 def _match_space(pattern, actual, spaces):
@@ -159,6 +165,7 @@ def _instantiate(rule, pattern, target, node, facts):
                     pattern != c.ensures[0].args[0],
                     (),
                     result,
+                    tuple(build(fact, formal=True) for fact in rule.proof._derived),
                 )
         except KeyError:
             # An extra dimension appearing only on the right has no binding.

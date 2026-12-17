@@ -4,11 +4,11 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .contracts import Int, contract, walk
+from .contracts import Contract, Int, contract, walk
 from .ir import ONE, DirectSum, Expr, Scalar
 
 
@@ -32,16 +32,19 @@ def _lean_project() -> Path:
     return project
 
 
-def translate(c, *, applications=()):
+def translate(c, *, applications=(), derived=()):
     lemmas = {}
     declarations = []
     for step in applications:
-        if step.lemma not in lemmas:
+        key = (step.lemma, step.derived)
+        if key not in lemmas:
             label = f"rewriteLemma{len(lemmas)}"
-            _, declaration, dims = _declaration(step.lemma, label)
-            lemmas[step.lemma] = (label, dims)
+            _, declaration, dims = _declaration(step.lemma, label, derived=step.derived)
+            lemmas[key] = (label, dims)
             declarations.append(declaration)
-    imports, theorem, _ = _declaration(c, "program", replay=applications, lemmas=lemmas)
+    imports, theorem, _ = _declaration(
+        c, "program", replay=applications, lemmas=lemmas, derived=derived
+    )
     theorem = "".join(declarations) + theorem
     return f"{imports}\n\n{theorem}#print axioms program\n"
 
@@ -64,6 +67,7 @@ def _declaration(
     composition=None,
     replay=(),
     lemmas=None,
+    derived=(),
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -131,8 +135,13 @@ def _declaration(
 
     params = [f"({v} : {typ(x)})" for x, v in names.items()]
     rewrites = []
-    for i, p in enumerate(c.requires):
-        params.append(f"(h{i} : {prop(p)})")
+    pending = []
+    for i, p in enumerate((*c.requires, *derived)):
+        if i < len(c.requires):
+            params.append(f"(h{i} : {prop(p)})")
+        else:
+            # A proposed fact is a local proof, never a new theorem parameter.
+            pending.append((i, prop(p), len(rewrites)))
         if p.op == "unit":
             a = emit(p.args[0])
             for lemma in [
@@ -160,12 +169,12 @@ def _declaration(
     goals = [prop(p) for p in c.defined + c.ensures]
     matrices = any(
         isinstance(x, Expr)
-        for root in (*c.inputs, *c.requires, c.output, *c.ensures)
+        for root in (*c.inputs, *c.requires, c.output, *c.ensures, *derived)
         for x in walk(root)
     )
     if matrices:
         imports = "import Mathlib.LinearAlgebra.Matrix.PosDef\nimport Mathlib.Data.Matrix.ColumnRowPartitioned\nopen Matrix"
-        rewrites += [
+        standard = [
             "Matrix.mul_assoc",
             "Matrix.mul_add",
             "Matrix.conjTranspose_mul",
@@ -179,22 +188,19 @@ def _declaration(
             "sub_self",
             "add_comm",
         ]
-        tactic = (
-            "first | assumption | rfl | (solve | simp ["
-            + ", ".join(rewrites)
-            + "]) | omega"
-        )
+        search = None
         scaling = any(
             isinstance(x, Expr) and x.op in ("scale_rows", "scale_cols")
-            for root in (*c.requires, c.output, *c.ensures)
+            for root in (*c.requires, c.output, *c.ensures, *derived)
             for x in walk(root)
         )
         if (
             scaling
             or proofs
+            or any(step.derived for step in replay)
             or any(
                 p.op in ("posdef", "injective", "positive_entries")
-                for p in (*c.requires, *c.ensures)
+                for p in (*c.requires, *c.ensures, *derived)
             )
         ):
             imports = matrix_library()
@@ -212,7 +218,16 @@ def _declaration(
             search = "repeat' first | assumption" + "".join(
                 f" | apply {rule}" for rule in rules
             )
-            tactic = f"first | (solve | {search}) | ({tactic})"
+
+        def automation(count):
+            available = [*rewrites[:count], *standard]
+            tactic = (
+                "first | assumption | rfl | (solve | simp ["
+                + ", ".join(available)
+                + "]) | omega"
+            )
+            if search:
+                tactic = f"first | (solve | {search}) | ({tactic})"
             if scaling:
                 tactic = (
                     "first | (solve | simp only [AxiomProof.scaleRows_eq, "
@@ -220,10 +235,18 @@ def _declaration(
                     + tactic
                     + ")"
                 )
+            return tactic
     else:
         imports = "import Std"
-        tactic = "omega"
-    links = []
+
+        def automation(count):
+            return "omega"
+
+    tactic = automation(len(rewrites))
+    links = [
+        f"  have h{i} : {statement} := by {automation(count)}\n"
+        for i, statement, count in pending
+    ]
     instantiations = []
     equalities = []
     if abstract:
@@ -272,7 +295,7 @@ def _declaration(
         # one occurrence at a time, then reverse the complete chain.
         before = c.ensures[0].args[1]
         for i, step in enumerate(replay):
-            label, spaces = lemmas[step.lemma]
+            label, spaces = lemmas[step.lemma, step.derived]
             args = [dims.setdefault(s, f"d{len(dims)}") for s in spaces]
             args.extend(map(emit, step.arguments))
             args.extend(f"h{c.requires.index(p)}" for p in step.premises)
@@ -362,13 +385,15 @@ class Report:
     steps: tuple = ()
     reused: bool = False
     obligations: tuple[Obligation, ...] = ()
+    _contract: Contract | None = field(default=None, repr=False, compare=False)
+    _derived: tuple = field(default=(), repr=False, compare=False)
 
     @property
     def unsolved(self):
         return tuple(g for g in self.obligations if g.status != "PROVED")
 
 
-def describe(c, report):
+def describe(c, report, *, derived=()):
     """If the conjunction failed, check each goal under the original premises."""
     goals = [("definedness", p) for p in c.defined] + [
         ("postcondition", p) for p in c.ensures
@@ -378,13 +403,14 @@ def describe(c, report):
         status = report.status
         if status == "UNKNOWN" and len(goals) > 1:
             single = replace(c, defined=(), ensures=(goal,))
-            status = run_lean(single.lean(), "program").status
+            status = run_lean(translate(single, derived=derived), "program").status
         items.append(Obligation(kind, goal, c.requires, status))
-    return replace(report, obligations=tuple(items))
+    return replace(report, obligations=tuple(items), _contract=c, _derived=derived)
 
 
-def check_contract(c, *, applications=()):
-    return describe(c, run_lean(translate(c, applications=applications), "program"))
+def check_contract(c, *, applications=(), derived=()):
+    source = translate(c, applications=applications, derived=derived)
+    return describe(c, run_lean(source, "program"), derived=derived)
 
 
 def run_lean(source, theorem, *, folder=None, module=None):
