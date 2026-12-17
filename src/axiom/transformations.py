@@ -3,22 +3,24 @@
 from dataclasses import dataclass, replace
 from functools import cache
 
-from .contracts import Contract, equal, invertible
+from .contracts import Contract, Int, equal, invertible
 from .ir import ONE, Expr, Scalar
-from .lean import Report, run_lean
+from .lean import Report, check_contract
+from .rewrites import Rewrite, alternatives
+from .terms import walk
 
 
 @dataclass(frozen=True)
 class Plan:
-    output: Expr | Scalar
+    output: Expr | Scalar | Int | int
     rules: tuple[str, ...]
     certificate: Contract
 
     def verify(self) -> Report:
-        return run_lean(self.certificate.lean(), "program")
+        return check_contract(self.certificate)
 
 
-def plan(inputs, output):
+def _lower(output):
     """Reassociate column applications before lowering diagonal products."""
     rules = []
 
@@ -45,16 +47,55 @@ def plan(inputs, output):
             return product(rewrite(left), rewrite(right))
         return replace(node, args=tuple(map(rewrite, node.args))) if node.args else node
 
-    result = rewrite(output)
-    original = output.args[0] if isinstance(output, Scalar) else output
-    optimized = result.args[0] if isinstance(result, Scalar) else result
-    # Lean's matrix inverse is total. Check definedness transfer explicitly
-    # alongside result equality before using the new solve or inverse.
+    return rewrite(output), tuple(rules)
+
+
+def _defined(term):
+    if isinstance(term, Scalar):
+        term = term.args[0]
+    return tuple(map(invertible, term.obligations())) if isinstance(term, Expr) else ()
+
+
+def _size(term):
+    return sum(1 for _ in walk(term))
+
+
+def plan(
+    inputs,
+    output,
+    *,
+    rules=(),
+    requires=(),
+    max_candidates=32,
+    cost=_size,
+    optimize=False,
+):
+    """Explore checked equalities breadth first, then optionally lower operators."""
+    rules = tuple(rules)
+    if type(max_candidates) is not int or max_candidates < 1:
+        raise ValueError("max_candidates must be a positive integer")
+    if any(
+        not isinstance(rule, Rewrite) or rule.proof.status != "PROVED" for rule in rules
+    ):
+        raise TypeError("expected registered rewrites")
+    facts = tuple(dict.fromkeys((*requires, *_defined(output))))
+    paths = {output: ()}
+    queue = [output]
+    for current in queue:
+        if len(queue) >= max_candidates or not rules:
+            break
+        for candidate, name in alternatives(current, rules, facts):
+            if candidate not in paths:
+                paths[candidate] = (*paths[current], name)
+                queue.append(candidate)
+                if len(queue) >= max_candidates:
+                    break
+    result = min(queue, key=cost)
+    applied = paths[result]
+    if (optimize or not rules) and isinstance(result, (Expr, Scalar)):
+        result, lowered = _lower(result)
+        applied += lowered
     certificate = Contract(
-        inputs,
-        result,
-        tuple(map(invertible, original.obligations())),
-        tuple(map(invertible, optimized.obligations())),
-        (equal(result, output),),
+        tuple(inputs), result, facts, _defined(result), (equal(result, output),)
     )
-    return Plan(result, tuple(rules), certificate)
+    return Plan(result, applied, certificate)

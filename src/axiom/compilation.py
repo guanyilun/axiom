@@ -6,7 +6,7 @@ from types import MappingProxyType
 
 from .equivalence import _compile, _shapes, check_tasks
 from .ir import Expr
-from .lean import Report, run_lean
+from .lean import Report, check_contract
 from .modular import Session, _calls
 from .operator_calls import trace_graph
 from .operator_source import compile_operators
@@ -21,12 +21,20 @@ class ArrayProgram:
     shapes: tuple
     programs: object
 
+    @property
+    def expression(self):
+        return self.programs[self.root, False].expression
+
 
 @dataclass(frozen=True)
 class OperatorProgram:
     inputs: tuple
     contract: object
     reference: object
+
+    @property
+    def expression(self):
+        return self.contract.output
 
 
 @dataclass(frozen=True, eq=False, slots=True, weakref_slot=True)
@@ -69,17 +77,24 @@ def _operators(fn, inputs, forall):
         contract, reference = compile_operators(
             fn, fn.__axiom_impl__, inputs, forall, with_reference=True
         )
-        prove = partial(run_lean, contract.lean(), "program")
+        prove = partial(check_contract, contract)
     else:
         raise TypeError("expected an @ax.verified or @ax.implements operator")
     return OperatorProgram(inputs, contract, reference), prove
 
 
-def jit(fn=None, *inputs, verify=False, dtype=None, forall=(), optimize=False):
+def jit(
+    fn=None, *inputs, verify=False, dtype=None, forall=(), optimize=False, rules=()
+):
     """JIT an implementation. Supply symbolic arguments for operator contracts."""
     if fn is None:
         return partial(
-            jit, verify=verify, dtype=dtype, forall=forall, optimize=optimize
+            jit,
+            verify=verify,
+            dtype=dtype,
+            forall=forall,
+            optimize=optimize,
+            rules=rules,
         )
     try:
         import jax
@@ -95,12 +110,18 @@ def jit(fn=None, *inputs, verify=False, dtype=None, forall=(), optimize=False):
     if any(isinstance(x, Expr) for x in inputs):
         ir, prove = _operators(fn, inputs, tuple(forall))
         output = ir.contract.output
-        if optimize:
-            optimization = plan(inputs, output)
+        if optimize or rules:
+            optimization = plan(
+                inputs,
+                output,
+                rules=rules,
+                requires=ir.contract.requires,
+                optimize=optimize,
+            )
             output = optimization.output
         execute = backend.operator_kernel(inputs, output, dtype)
     else:
-        if optimize:
+        if optimize or rules:
             raise TypeError("operator optimization requires symbolic operator inputs")
         if forall or not hasattr(fn, "__axiom_impl__"):
             raise TypeError(

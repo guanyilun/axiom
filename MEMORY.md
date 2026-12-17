@@ -8,20 +8,26 @@ program before backend-specific lowering.
 
 ## Development priorities
 
-1. Execute the existing examples with JAX, including JIT, gradients and batching.
-2. Share typed expressions across Lean, exact arithmetic and JAX. Keep solve
-   explicit so the numerical backend can choose an algorithm.
-3. Audit compiled kernels against exact references and benchmark against
-   handwritten JAX. Keep proof reuse independent from JIT specialization.
-4. Prove mathematical rewrites, starting with matrix-free normal products.
-5. Represent sparse, diagonal and implicit operators explicitly.
-6. Connect iterative solver residuals to objective error under a spectral
-   lower bound. Track floating-point error separately.
-7. Verify differentiation rules and check the gradient and Hessian of
-   generalized least squares.
-8. Persist proof and compilation artifacts with environment-aware invalidation.
-9. Search over implementation candidates with AI, using proofs, numerical
-   audits and synchronized hardware measurements as separate acceptance tests.
+Prioritize generality across mathematical domains. Use an identity supplied
+outside the compiler and applied to a different program as a regression test.
+
+1. Unify typed terms, shape checking, substitution, definedness and lowering
+   across operators, scalar projections, integers, predicates and array graphs.
+   Preserve solves and symbolic finite sums until backend selection.
+2. Extend the theorem library and local transformation rules. Reuse checked
+   lemmas in larger proof constructions and make side conditions explicit.
+3. Surface structured proof obligations throughout all frontends, including
+   assumptions, matching theorems and the reasons automation stopped.
+4. Search equivalent candidates with bounded cost models. Compare compiled
+   kernels with synchronized benchmarks and audit them against exact references.
+   Support sparse and implicit operators. Cache proofs independently of device
+   specializations with environment-aware invalidation.
+5. Let agents propose proof steps for unresolved goals and check them in Lean.
+6. Verify differentiation rules, including gradients and Hessians.
+7. Connect residuals to objective error under spectral assumptions, then
+   develop certified floating-point bounds for approximate programs.
+8. Search over implementations with AI, requiring independent checks of
+   correctness, numerical behavior and measured performance.
 
 Use weighted least squares, the cancellation example and the generalized
 least-squares mapmaker as regression cases. A theorem about exact real inputs
@@ -34,8 +40,14 @@ specification independently of the implementation being optimized.
 The first execution milestone supports optional JAX, proof-gated JIT,
 compiled audits, and a checked normal-product reassociation. Array programs
 share captured instructions across interpreters. Operators retain their typed
-expression graph with first-class solves. These two representations have not
-yet been fully unified. The operator example uses dense inputs.
+expression graph with first-class solves. Both frontends expose
+a typed expression for inspection. Array lowering still consumes the instruction
+graph and symbolic sum proofs still use a specialized polynomial interpreter.
+
+Local Lean-checked equalities can drive bounded search on integer and operator
+expressions. The selected rewrite gets a fresh proof on request. The current
+search ranks by expression size or a supplied score. Direct contracts expose
+individual proof obligations. See `examples/rewrite.py` and `LIBRARY.md`.
 
 Run `python -m examples.jax_benchmark` with `JAX_ENABLE_X64=1`. In one local
 JAX 0.12.1 CPU run, the synchronized medians over seven warmed calls were

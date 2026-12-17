@@ -31,9 +31,12 @@ from .ir import (
     vector,
     zero,
 )
-from .lean import Report, verify
+from .lean import Obligation, Report, verify
 from .modular import Component, PipelineReport, Session, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
+from .rewrites import register_rewrite, theorem
+from .terms import Sort, Term, sort_of, substitute, walk
+from .transformations import plan
 
 __version__ = _version("axiom-prototype")
 
@@ -47,13 +50,16 @@ __all__ = [
     "LinearOperator",
     "Matrix",
     "NumericalReport",
+    "Obligation",
     "PipelineReport",
     "Predicate",
     "Real",
     "Report",
     "Session",
+    "Sort",
     "Space",
     "SymmetricMatrix",
+    "Term",
     "Vector",
     "__version__",
     "audit",
@@ -71,15 +77,21 @@ __all__ = [
     "inv",
     "invertible",
     "jit",
+    "plan",
     "positive_definite",
     "positive_entries",
+    "register_rewrite",
     "scalar",
     "solve",
+    "sort_of",
     "spec",
+    "substitute",
     "sum",
+    "theorem",
     "trace",
     "vector",
     "verified",
     "verify",
+    "walk",
     "zero",
 ]

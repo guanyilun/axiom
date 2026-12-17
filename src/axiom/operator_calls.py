@@ -5,6 +5,7 @@ from inspect import signature
 
 from .contracts import Contract, contract, invertible, walk
 from .ir import Expr, LinearOperator, Scalar, scalar
+from .terms import substitute
 
 
 @dataclass(frozen=True)
@@ -25,16 +26,6 @@ class Proof:
     abstract: Contract
     result: Expr | None
     guarantees: tuple
-
-
-def substitute(term, bindings):
-    if isinstance(term, Expr) and term.op == "var":
-        return bindings.get(term, term)
-    return (
-        replace(term, args=tuple(substitute(x, bindings) for x in term.args))
-        if getattr(term, "args", ())
-        else term
-    )
 
 
 def trace_graph(root, inputs, requires, ensures, forall, context):

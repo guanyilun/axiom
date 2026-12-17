@@ -77,6 +77,9 @@ Only select a trusted project, since Lake can execute its configuration.
 | Task | Names under `axiom` |
 |---|---|
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
+| Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `substitute` |
+| Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
+| Inspect contract goals | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
 | Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
 | Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
@@ -98,6 +101,78 @@ Use `ax.positive_entries(w)` to require strictly positive weights.
 `verify=True` checks both the original contract and a separate rewrite proof.
 Inspect `kernel.plan.rules` and `kernel.rewrite_proof` or see the
 [diagonal example](examples/diagonal_mapmaker.py).
+
+## Local rewrite rules
+
+A theorem accepts symbolic inputs and returns a predicate. For example, this
+identity factors a shared linear map out of a sum.
+
+```python
+import axiom as ax
+
+@ax.theorem
+def factor(A, B, C):
+    return ax.equal(A @ B + A @ C, A @ (B + C))
+
+U, V, W = map(ax.Space, ("U", "V", "W"))
+A = ax.LinearOperator("A", V, W)
+B = ax.LinearOperator("B", U, V)
+C = ax.LinearOperator("C", U, V)
+rule = ax.register_rewrite(factor, A, B, C, direction="both")
+
+x, y = ax.vector("x", V), ax.vector("y", V)
+choice = ax.plan((A, x, y), A @ x + A @ y, rules=(rule,))
+assert choice.output == A @ (x + y)
+assert choice.verify().status == "PROVED"
+```
+
+Use `ax.verify(factor, A, B, C)` to check the statement alone. Registration
+checks one equality in Lean and returns a rule scoped to its callers. Each
+matching side must bind all inputs. The default direction is `"forward"`.
+Use `"backward"` to reverse it or `"both"` to explore both directions.
+Repeated variables must match the same expression. Named spaces can specialize
+consistently to other spaces, including a vector's singleton input space.
+
+Declare conditions with `@ax.theorem(requires=...)`. Instantiated premises and
+inverse obligations must occur in the available facts. These include
+`ax.plan(..., requires=(... ,))` and definedness of the original expression.
+The plan's certificate assumes those facts, checks definedness of its output
+and proves equality to the original. Lean checks the final statement afresh.
+A registered rule alone cannot guarantee that automation will prove a larger goal.
+
+Search on integer and operator expressions visits at most `max_candidates=32`
+distinct expressions by default, including the original. It uses breadth-first
+order and minimizes tree size. Pass `cost=callable` to score each expression.
+Ties favor the first candidate. This score does not predict device runtime.
+Without custom rules, operator plans apply the built-in lowering pass. With
+custom rules, pass `optimize=True` to run that pass after search.
+
+Use `ax.jit(fn, *inputs, rules=(rule,), verify=True)` on an operator program
+to require proofs of the original contract and final plan before execution.
+JIT takes premises from the original contract. With verification disabled,
+the final plan remains unchecked. Inspect `kernel.ir.expression` for the
+original expression and `kernel.plan.output` for the selected one.
+Array kernels also expose `kernel.ir.expression` for typed traversal. Array
+instructions and symbolic sum expansion still have separate interpreters,
+and custom rewrites currently apply only to integer and operator terms.
+
+## Inspect contract goals
+
+```python
+i = ax.Int("i")
+report = ax.verify(lambda i: i, i, requires=lambda i: i >= 1,
+                   ensures=lambda i, r: (r >= 0, ax.equal(r, i + 1)))
+for goal in report.unsolved:
+    print(goal.kind, goal.expression, goal.assumptions)
+    print(goal.applicable_theorems((rule,)))
+```
+
+Direct predicate contracts, theorem checks, operator contracts with no helper
+calls and plan proofs report definedness and postcondition goals. When Lean
+returns `UNKNOWN` for a conjunction, Axiom checks each goal separately under
+the same assumptions. Matching rules suggest possible steps. Check the
+overall `report.status` for proof success. Array equivalence and linked helper
+proofs can have empty obligation lists even when verification fails.
 
 ## Operator contracts
 

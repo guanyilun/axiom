@@ -5,12 +5,14 @@ from itertools import product
 
 from .exact import evaluate
 from .ir import Expr, Scalar
+from .terms import Sort, Term, walk
 
 
 @dataclass(frozen=True)
-class Int:
+class Int(Term):
     """An unbounded mathematical integer, or a symbolic integer expression."""
 
+    sort = Sort("integer")
     name: str
     args: tuple = ()
 
@@ -58,7 +60,8 @@ def integer(x):
 
 
 @dataclass(frozen=True)
-class Predicate:
+class Predicate(Term):
+    sort = Sort("predicate")
     op: str
     args: tuple
 
@@ -114,12 +117,6 @@ def predicates(value):
             "expected a predicate or tuple of predicates; use ax.equal for equality"
         )
     return items
-
-
-def walk(x):
-    yield x
-    for arg in getattr(x, "args", ()):
-        yield from walk(arg)
 
 
 @dataclass(frozen=True)

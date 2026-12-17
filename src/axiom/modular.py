@@ -7,7 +7,8 @@ from inspect import Parameter, signature
 
 from .contracts import Contract, Int, Predicate, contract, integer, walk
 from .ir import Expr
-from .lean import Report, run_lean
+from .lean import Report, describe, run_lean
+from .terms import substitute
 
 
 @dataclass(frozen=True)
@@ -61,17 +62,6 @@ def _signature(component, inputs, result):
     return spec
 
 
-def _substitute(node, bindings):
-    """Simultaneous substitution. Actual arguments may share names with formals."""
-    if isinstance(node, Predicate):
-        return Predicate(node.op, tuple(_substitute(x, bindings) for x in node.args))
-    if isinstance(node, Int):
-        if not node.args:
-            return bindings.get(node, node)
-        return Int(node.name, tuple(_substitute(x, bindings) for x in node.args))
-    return node
-
-
 def _validate(value, scope):
     integer(value)
     for term in walk(value):
@@ -81,7 +71,7 @@ def _validate(value, scope):
 
 def _implementation(inputs, result, spec, output):
     _validate(output, inputs)
-    goals = tuple(_substitute(p, {result: output}) for p in spec.ensures)
+    goals = tuple(substitute(p, {result: output}) for p in spec.ensures)
     return Contract(inputs, output, spec.requires, (), goals).lean()
 
 
@@ -145,13 +135,13 @@ def _composition(inputs, result, calls, target, output):
             _validate(arg, names)
         bindings = dict(zip(spec.inputs, (*args, actual_result), strict=True))
         # No fact about this call is available when establishing its domain.
-        parts.extend(f"{emit(_substitute(p, bindings))} ∧" for p in spec.requires)
+        parts.extend(f"{emit(substitute(p, bindings))} ∧" for p in spec.requires)
         names[actual_result] = f"r{i}"
         parts.append(f"∀ r{i} : Int,")
-        parts.extend(f"{emit(_substitute(p, bindings))} →" for p in spec.ensures)
+        parts.extend(f"{emit(substitute(p, bindings))} →" for p in spec.ensures)
     _validate(output, names)
     parts.append(
-        " ∧ ".join(emit(_substitute(p, {result: output})) for p in target.ensures)
+        " ∧ ".join(emit(substitute(p, {result: output})) for p in target.ensures)
     )
     # Parenthesize the continuation so the next implication never captures
     # a preceding conjunction (and no later fact can justify an earlier call).
@@ -203,7 +193,7 @@ class Session:
 
         if len(proofs) == 1:
             step = self._check(proofs[0].name, proofs[0].target.lean())
-            return replace(step.proof, reused=step.reused)
+            return describe(proofs[0].target, replace(step.proof, reused=step.reused))
         if self._artifacts is None:
             self._artifacts = Artifacts()
         return self._artifacts.verify(proofs)

@@ -7,6 +7,27 @@ from fractions import Fraction
 
 from . import array_ops
 from .series import Series, pointwise
+from .terms import Sort, Term
+
+
+@dataclass(frozen=True)
+class ArrayTerm(Term):
+    op: str
+    args: tuple
+    sort: Sort
+    value: object = None
+
+
+def formal_sort(value):
+    """Recover dimensions from the checked formal interpreter's values."""
+    if isinstance(value, Series):
+        return Sort("array", ("n",))
+    if isinstance(value, tuple):
+        children = tuple(map(formal_sort, value))
+        if children and all(x == children[0] for x in children):
+            return Sort("array", (len(value), *children[0].shape))
+        return Sort("tuple", children)
+    return Sort("real")
 
 
 @dataclass(frozen=True)
@@ -21,6 +42,7 @@ class Program:
     arity: int
     instructions: tuple[Instruction, ...]
     result: int
+    expression: ArrayTerm | None = None
 
     def evaluate(
         self,
@@ -32,6 +54,7 @@ class Program:
         literal=Fraction,
         obligations=None,
         expansions=None,
+        terms=None,
     ):
         if len(inputs) != self.arity:
             raise TypeError("wrong number of arguments")
@@ -65,6 +88,11 @@ class Program:
                 out = arithmetic(ast.Pow(), args[0], value)
             else:
                 out = arithmetic(value(), *args)
+            if terms is not None:
+                sort = Sort("predicate") if op == "compare" else formal_sort(out)
+                terms.append(
+                    ArrayTerm(op, tuple(terms[i] for i in node.args), sort, value)
+                )
             slots.append(out)
         return slots[self.result]
 

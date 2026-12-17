@@ -8,6 +8,15 @@ Axiom is a mathematical compiler for scientific Python. It uses Lean for proof, 
 
 Axiom checks whether a mathematical program meets a specification supplied separately from its implementation. For every input satisfying the preconditions, the returned expression must be defined and satisfy every postcondition.
 
+## Teach Axiom an equality
+
+The [rewrite example](examples/rewrite.py) declares a theorem in Python,
+checks it in Lean and uses it to turn two applications of a shared linear map
+into one. The theorem is stated for rectangular matrices and applied to vectors
+in a different program. Run `python -m examples.rewrite` with JAX and Lean
+installed. See [local rewrite rules](LIBRARY.md#local-rewrite-rules) for
+search, side conditions and proof inspection.
+
 ## Compile verified programs with JAX
 
 Install the optional backend with `uv sync --extra jax` or

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from . import array_ir
 from .ir import Expr
-from .lean import Report, run_lean
+from .lean import Report, describe, run_lean
 from .series import Series
 
 
@@ -155,13 +155,24 @@ def _lower(
     key = (fn, predicate)
     if key not in programs:
         programs[key] = array_ir.parse(fn, *_program(fn), predicate, operators)
-    return programs[key].evaluate(
+    program = programs[key]
+    terms = None
+    if arithmetic is None and program.expression is None:
+        terms = [
+            array_ir.ArrayTerm("input", (), array_ir.formal_sort(value), i)
+            for i, value in enumerate(values)
+        ]
+    result = program.evaluate(
         values,
         call,
         arithmetic=arithmetic,
         obligations=obligations,
         expansions=expansions,
+        terms=terms,
     )
+    if terms is not None:
+        programs[key] = replace(program, expression=terms[program.result])
+    return result
 
 
 def _equal(a, b):
@@ -391,15 +402,16 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
         from .operator_source import compile_operators
 
         try:
-            source = compile_operators(fn, ref, inputs, forall).lean()
+            c = compile_operators(fn, ref, inputs, forall)
+            source = c.lean()
         except (ValueError, TypeError, OSError, SyntaxError) as e:
             return Report("UNSUPPORTED", "", str(e))
         if cache is not None and source in cache:
-            return replace(cache[source], reused=True)
+            return describe(c, replace(cache[source], reused=True))
         proof = run_lean(source, "program")
         if cache is not None and proof.status == "PROVED":
             cache[source] = proof
-        return proof
+        return describe(c, proof)
     if forall:
         raise TypeError("explicit competitors require operator inputs")
     tasks = {}

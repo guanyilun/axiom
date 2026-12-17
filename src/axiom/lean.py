@@ -4,7 +4,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -142,6 +142,7 @@ def _declaration(
         imports = "import Mathlib.LinearAlgebra.Matrix.PosDef\nimport Mathlib.Data.Matrix.ColumnRowPartitioned\nopen Matrix"
         rewrites += [
             "Matrix.mul_assoc",
+            "Matrix.mul_add",
             "Matrix.conjTranspose_mul",
             "Matrix.conjTranspose_add",
             "Matrix.conjTranspose_sub",
@@ -257,6 +258,27 @@ def _declaration(
 
 
 @dataclass(frozen=True)
+class Obligation:
+    kind: str
+    expression: object
+    assumptions: tuple
+    status: str
+
+    def applicable_theorems(self, rules):
+        """List matching rules whose premises are available in this context."""
+        from .rewrites import alternatives
+
+        return tuple(
+            dict.fromkeys(
+                name
+                for _, name in alternatives(
+                    self.expression, tuple(rules), self.assumptions
+                )
+            )
+        )
+
+
+@dataclass(frozen=True)
 class Report:
     status: str
     source: str
@@ -265,6 +287,30 @@ class Report:
     dependencies: tuple = ()
     steps: tuple = ()
     reused: bool = False
+    obligations: tuple[Obligation, ...] = ()
+
+    @property
+    def unsolved(self):
+        return tuple(g for g in self.obligations if g.status != "PROVED")
+
+
+def describe(c, report):
+    """If the conjunction failed, check each goal under the original premises."""
+    goals = [("definedness", p) for p in c.defined] + [
+        ("postcondition", p) for p in c.ensures
+    ]
+    items = []
+    for kind, goal in goals:
+        status = report.status
+        if status == "UNKNOWN" and len(goals) > 1:
+            single = replace(c, defined=(), ensures=(goal,))
+            status = run_lean(single.lean(), "program").status
+        items.append(Obligation(kind, goal, c.requires, status))
+    return replace(report, obligations=tuple(items))
+
+
+def check_contract(c):
+    return describe(c, run_lean(c.lean(), "program"))
 
 
 def run_lean(source, theorem, *, folder=None, module=None):
@@ -312,6 +358,12 @@ def run_lean(source, theorem, *, folder=None, module=None):
 
 def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
     """Check a mathematical reference or a predicate contract."""
+    from .rewrites import Theorem
+
+    if isinstance(fn, Theorem):
+        if any(x is not None for x in (requires, ensures, against)) or forall:
+            raise TypeError("the theorem declares its own statement")
+        return check_contract(fn.statement(*inputs))
     if against is not None or hasattr(fn, "__axiom_impl__"):
         from .equivalence import verify_equivalence
 
@@ -330,4 +382,4 @@ def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
     if ensures is None:
         raise TypeError("supply a postcondition")
     c = contract(fn, *inputs, ensures=ensures, requires=requires, forall=forall)
-    return run_lean(c.lean(), "program")
+    return check_contract(c)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .terms import Sort, Term
+
 
 @dataclass(frozen=True)
 class Space:
@@ -22,7 +24,11 @@ class DirectSum(Space):
 
 
 @dataclass(frozen=True)
-class Expr:
+class Expr(Term):
+    @property
+    def sort(self):
+        return Sort("operator", (self.codomain, self.domain))
+
     op: str
     args: tuple[Expr, ...]
     domain: Space
@@ -171,11 +177,12 @@ def vector(name: str, space: Space) -> Expr:
 
 
 @dataclass(frozen=True)
-class Scalar:
+class Scalar(Term):
     """The unique real entry of a 1 × 1 expression."""
 
     args: tuple[Expr]
     op = "scalar"
+    sort = Sort("real")
 
     def __post_init__(self):
         (value,) = self.args
