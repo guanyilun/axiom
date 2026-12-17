@@ -35,19 +35,19 @@ _NAMES = {
 }
 
 
-class Proof:
-    """Check proposed facts, then replay them in the original theorem."""
+class _PredicateContext:
+    """Shared term vocabulary for conjectures and intermediate proof steps."""
 
-    def __init__(self, report: Report):
-        if not isinstance(report, Report) or report._contract is None:
-            raise TypeError(
-                "expected a verification report for a direct predicate contract"
-            )
-        self._target = report._contract
-        self._report = report
-        self._facts = report._derived
-        c = self._target
-        roots = (*c.inputs, c.output, *c.requires, *c.defined, *c.ensures, *self._facts)
+    def __init__(self, target, extra=()):
+        self._target = target
+        roots = (
+            *target.inputs,
+            target.output,
+            *target.requires,
+            *target.defined,
+            *target.ensures,
+            *extra,
+        )
         self._terms = tuple(
             dict.fromkeys(
                 term
@@ -56,10 +56,6 @@ class Proof:
                 if not isinstance(term, Predicate)
             )
         )
-
-    @property
-    def facts(self):
-        return self._facts
 
     def _encode(self, claim):
         return {
@@ -89,15 +85,6 @@ class Proof:
             "terms": terms,
             "operations": list(_OPERATIONS),
             "assumptions": list(map(self._encode, self._target.requires)),
-            "facts": list(map(self._encode, self._facts)),
-            "goals": [
-                {
-                    "kind": g.kind,
-                    "status": g.status,
-                    "claim": self._encode(g.expression),
-                }
-                for g in self._report.obligations
-            ],
         }
 
     def _decode(self, proposal):
@@ -119,6 +106,37 @@ class Proof:
         if not isinstance(claim, Predicate):
             raise TypeError("proposal must construct a symbolic predicate")
         return claim
+
+
+class Proof(_PredicateContext):
+    """Check proposed facts, then replay them in the original theorem."""
+
+    def __init__(self, report: Report):
+        if not isinstance(report, Report) or report._contract is None:
+            raise TypeError(
+                "expected a verification report for a direct predicate contract"
+            )
+        self._report = report
+        self._facts = report._derived
+        super().__init__(report._contract, self._facts)
+
+    @property
+    def facts(self):
+        return self._facts
+
+    def context(self):
+        return {
+            **super().context(),
+            "facts": list(map(self._encode, self._facts)),
+            "goals": [
+                {
+                    "kind": g.kind,
+                    "status": g.status,
+                    "claim": self._encode(g.expression),
+                }
+                for g in self._report.obligations
+            ],
+        }
 
     def propose(self, proposal) -> Report:
         """Check one fact. Failed attempts leave the accepted facts unchanged."""

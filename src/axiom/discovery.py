@@ -8,6 +8,7 @@ from .contracts import Contract, Int, Predicate, equal
 from .grid import cases
 from .ir import ONE, Expr, zero
 from .lean import Report, verify
+from .proposals import _PredicateContext
 from .terms import sort_of, walk
 from .witness import find_counterexample
 
@@ -49,10 +50,37 @@ def _properties(program):
         yield f"idempotent:{x.name}", program.property(twice)
 
 
+def _conjectures(program, proposer):
+    out = program.expression
+    anchors = ()
+    if isinstance(out, Expr):
+        anchors = (zero(out.domain, out.codomain), out.T)
+    elif isinstance(out, Int) or type(out) is int:
+        anchors = (0,)
+    vocabulary = _PredicateContext(program._contract(), anchors)
+    context = vocabulary.context()
+    context["output"] = vocabulary._terms.index(out)
+    context["definedness"] = [vocabulary._encode(p) for p in program.definedness]
+    proposals = proposer(context)
+    if type(proposals) is not dict:
+        raise TypeError("expected a dictionary of named conjectures")
+    for name, proposal in proposals.items():
+        if type(proposal) is not dict:
+            raise TypeError("expected a JSON predicate")
+        claim = vocabulary._decode(proposal)
+        if out not in walk(claim) or (
+            claim.op == "=" and claim.args[0] == claim.args[1]
+        ):
+            raise ValueError("expected a nontrivial conjecture about the output")
+        yield name, program.property(lambda *xs, claim=claim: claim)
+
+
 def discover(
     program,
     *,
     properties=None,
+    templates=None,
+    proposer=None,
     dimensions=None,
     fixed=None,
     values=(-1, 0, 1),
@@ -62,10 +90,23 @@ def discover(
     if not isinstance(program, Program):
         raise TypeError("expected a captured program")
     queries = dict(_properties(program))
+    builtins = set(queries)
     if properties is not None:
         if isinstance(properties, str):
             properties = (properties,)
         queries = {name: queries[name] for name in properties}
+
+    def add(name, query):
+        if type(name) is not str or not name or name in builtins or name in queries:
+            raise ValueError("expected a unique, nonempty property name")
+        queries[name] = query
+
+    if templates is not None:
+        for name, ensures in templates.items():
+            add(name, program.property(ensures))
+    if proposer is not None:
+        for name, query in _conjectures(program, proposer):
+            add(name, query)
     findings = {}
     dimensions = {} if dimensions is None else dimensions
     points = list(
@@ -127,6 +168,7 @@ def sufficient_conditions(
     limit=256,
     max_terms=2,
     max_attempts=8,
+    minimize=True,
 ):
     """Find a Lean-proved restriction with a concrete exact satisfying example.
 
@@ -180,21 +222,41 @@ def sufficient_conditions(
             for extra in combinations(atoms, size):
                 yield (*domain, *extra)
 
-    attempts = 0
-    for added in proposals():
+    checked = {}
+
+    def attempt(added):
+        if added in checked:
+            return checked[added]
+        if len(checked) >= max_attempts:
+            return None
         remaining = set(range(len(points)))
         for p in added:
             remaining.intersection_update(supports[p])
         if not remaining or not remaining <= good:
-            continue
+            return None
         candidate = replace(query, requires=(*query.requires, *added))
         proof = verify(candidate)
-        attempts += 1
-        if proof.status == "PROVED":
-            return Finding(candidate, proof, added, points[min(remaining)])
-        if attempts >= max_attempts:
+        checked[added] = (
+            Finding(candidate, proof, added, points[min(remaining)])
+            if proof.status == "PROVED"
+            else None
+        )
+        return checked[added]
+
+    for added in proposals():
+        best = attempt(added)
+        if best is not None:
+            if minimize:
+                # Only a new proof can justify dropping an inferred assumption.
+                for p in added:
+                    smaller = tuple(q for q in best.conditions if q != p)
+                    best = attempt(smaller) or best
+            return best
+        if len(checked) >= max_attempts:
             break
     return Finding(
         query,
-        Report("UNKNOWN", "", f"No condition certified in {attempts} Lean attempts"),
+        Report(
+            "UNKNOWN", "", f"No condition certified in {len(checked)} Lean attempts"
+        ),
     )

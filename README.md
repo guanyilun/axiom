@@ -27,7 +27,9 @@ A separate Lean proof shows that joint fitting removes any input of the form
 `T @ c` whenever `T.T @ W @ T` is invertible. The mask itself may be singular.
 
 See [program capture and property queries](LIBRARY.md#capture-a-program)
-for the API, search bounds and assumptions.
+for the API, search bounds and assumptions. The
+[conjecture example](LIBRARY.md#check-model-generated-conjectures) shows
+how to check model proposals alongside reusable property templates.
 
 ## Teach Axiom an equality
 

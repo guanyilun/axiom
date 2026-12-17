@@ -238,10 +238,75 @@ Inspect `repair.conditions` for just the added assumptions and `repair.query`
 for the complete conditional theorem.
 
 Search skips proposals that admit an observed failure or have no satisfying
-example. It returns the first proof within `max_attempts` verification calls
-(default eight). Conditions may be stronger than necessary. An `UNKNOWN`
-result leaves the question open, including when the grid misses all valid
-inputs or Lean cannot prove a candidate.
+example. After the first proof, Axiom tries dropping each added condition
+in order. It keeps a deletion only if the weaker contract passes screening
+and Lean proves it. Original assumptions and definedness obligations stay
+intact. The search and this greedy pass share `max_attempts` verification
+calls (default eight). Use `minimize=False` to stop at the first proof.
+A failed deletion or exhausted budget preserves the last proved theorem.
+Conditions may still be stronger than necessary. An `UNKNOWN` result leaves
+the question open, including when the grid misses all valid inputs or Lean
+cannot prove a candidate.
+
+### Reuse property templates
+
+Pass named postcondition functions in `templates`. They receive the program
+inputs followed by the result, just like `program.property`. Templates can
+call the captured program again. The second call contributes its domain
+obligations. Use `properties=()` to skip the built-in queries.
+
+```python
+import axiom as ax
+
+def periodicity(function, period):
+    return lambda x, result: ax.equal(function(x + period), result)
+
+program = ax.capture(lambda x: x % 7, ax.Int("x"))
+findings = ax.discover(
+    program, properties=(), templates={"periodic": periodicity(program, 7)}
+)
+assert findings["periodic"].status == "PROVED"
+```
+
+### Check model-generated conjectures
+
+A trusted Python callback supplied as `proposer` receives a JSON-compatible
+snapshot with the typed term table, output ID, allowed operations,
+assumptions and definedness obligations. It can call a model or load a saved
+response. Axiom makes no network calls to a model. The callback returns a
+dictionary mapping unique names to predicates. For example, inspect the
+context and check the [sample response](examples/conjectures.json) with
+
+```sh
+python -m examples.conjectures
+python -m examples.conjectures examples/conjectures.json
+```
+
+Here term 0 is the input, term 1 the remainder and term 2 the modulus.
+The proposal `{"op": "lt", "args": [1, 2]}` asks whether the remainder is
+less than the modulus. Lean proves it. The second proposal claims the
+remainder never exceeds the input. Lean checks the counterexample
+`-1 % 7 = 6`. Term IDs are local to each snapshot.
+
+```python
+import json
+from pathlib import Path
+
+def propose(context):
+    return json.loads(Path("examples/conjectures.json").read_text())
+
+findings = ax.discover(program, properties=(), proposer=propose)
+assert findings["never_increases"].status == "REFUTED"
+```
+
+Use only predicate operations and term IDs from the snapshot. It includes
+zero for integer outputs and zero and transpose expressions for operator
+outputs. Claims must mention the output. Invalid proposals, duplicate names
+and names colliding with applicable built-ins raise an exception before
+verification. The model response cannot add hypotheses or supply proof
+code. Each conjecture undergoes the same exact screening and Lean checks as
+the built-ins. To explore a refuted claim, pass its `finding.query` to
+`ax.sufficient_conditions`.
 
 ## JAX execution
 
