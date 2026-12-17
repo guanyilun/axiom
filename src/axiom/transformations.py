@@ -61,7 +61,7 @@ def _size(term):
     return sum(1 for _ in walk(term))
 
 
-def search(output, neighbors, max_candidates, cost):
+def search(output, neighbors, max_candidates):
     """Bounded breadth-first search shared by both mathematical frontends."""
     if type(max_candidates) is not int or max_candidates < 1:
         raise ValueError("max_candidates must be a positive integer")
@@ -77,9 +77,7 @@ def search(output, neighbors, max_candidates, cost):
                 queue.append(candidate)
                 if len(queue) >= max_candidates:
                     break
-    result = min(queue, key=cost)
-    applications = paths[result]
-    return result, applications
+    return paths
 
 
 def plan(
@@ -100,19 +98,29 @@ def plan(
         if optimize or requires:
             raise TypeError("array plans take premises from the implementation")
         return plan_array(inputs, (), rules, max_candidates=max_candidates, cost=cost)
+    facts, paths = operator_paths(output, rules, requires, max_candidates)
+    result = min(paths, key=cost or _size)
+    return operator_plan(
+        inputs, output, result, facts, paths[result], optimize or not rules
+    )
+
+
+def operator_paths(output, rules, requires, max_candidates):
     if any(
         not isinstance(rule, Rewrite) or rule.proof.status != "PROVED" for rule in rules
     ):
         raise TypeError("expected registered rewrites")
     facts = tuple(dict.fromkeys((*requires, *_defined(output))))
-    result, applications = search(
+    return facts, search(
         output,
         lambda node: alternatives(node, rules, facts) if rules else (),
         max_candidates,
-        cost or _size,
     )
+
+
+def operator_plan(inputs, output, result, facts, applications, lower):
     applied = tuple(step.name for step in applications)
-    if (optimize or not rules) and isinstance(result, (Expr, Scalar)):
+    if lower and isinstance(result, (Expr, Scalar)):
         result, lowered = _lower(result)
         applied += lowered
     certificate = Contract(

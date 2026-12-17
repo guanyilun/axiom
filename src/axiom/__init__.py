@@ -34,6 +34,7 @@ from .ir import (
 from .lean import Obligation, Report, verify
 from .modular import Component, PipelineReport, Session, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
+from .optimization import Optimization, Trial, optimize
 from .rewrites import register_rewrite, theorem
 from .terms import Sort, Term, fold, sort_of, substitute, walk
 from .transformations import plan
@@ -51,6 +52,7 @@ __all__ = [
     "Matrix",
     "NumericalReport",
     "Obligation",
+    "Optimization",
     "PipelineReport",
     "Predicate",
     "Real",
@@ -60,6 +62,7 @@ __all__ = [
     "Space",
     "SymmetricMatrix",
     "Term",
+    "Trial",
     "Vector",
     "__version__",
     "audit",
@@ -78,6 +81,7 @@ __all__ = [
     "inv",
     "invertible",
     "jit",
+    "optimize",
     "plan",
     "positive_definite",
     "positive_entries",

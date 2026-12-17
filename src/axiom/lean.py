@@ -329,18 +329,27 @@ class Obligation:
     assumptions: tuple
     status: str
 
+    terms: tuple = ()
+    facts: tuple = ()
+
     def applicable_theorems(self, rules):
         """List matching rules whose premises are available in this context."""
-        from .rewrites import alternatives
+        from .array_rewrites import ArrayRule, _instantiate
+        from .rewrites import Rewrite, alternatives
 
-        return tuple(
-            dict.fromkeys(
-                step.name
+        if isinstance(self.expression, str):
+            selected = tuple(r for r in rules if isinstance(r, ArrayRule))
+            matches = (
+                step
+                for term in self.terms
                 for step in alternatives(
-                    self.expression, tuple(rules), self.assumptions
+                    term, selected, self.facts, instantiate=_instantiate
                 )
             )
-        )
+        else:
+            selected = tuple(r for r in rules if isinstance(r, Rewrite))
+            matches = alternatives(self.expression, selected, self.assumptions)
+        return tuple(dict.fromkeys(step.name for step in matches))
 
 
 @dataclass(frozen=True)

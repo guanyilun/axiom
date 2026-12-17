@@ -41,13 +41,6 @@ def combine(x, y):
 
 class Registration(unittest.TestCase):
     def test_refuses_unsupported_assumptions(self):
-        @ax.implements(energy, requires=lambda w, r: ax.sum(w) > 0)
-        def guarded(w, r):
-            return (w * r) @ r
-
-        with self.assertRaisesRegex(TypeError, "unconditional"):
-            ax.register_rewrite(guarded)
-
         @ax.spec
         def constrained(A: ax.SymmetricMatrix[2]):
             return A
@@ -56,7 +49,7 @@ class Registration(unittest.TestCase):
         def transpose(A):
             return A.T
 
-        with self.assertRaisesRegex(TypeError, "unconditional"):
+        with self.assertRaisesRegex(TypeError, "symmetry"):
             ax.register_rewrite(transpose)
 
     def test_rejects_unregistered_rule(self):

@@ -75,6 +75,7 @@ class LeanComposition(unittest.TestCase):
         self.assertEqual(result.status, "PROVED", result.diagnostics)
         self.assertIn("Fin n → ℝ", result.source)
         self.assertIn(" ≤ ", result.source)
+        self.assertEqual(result.obligations[-1].kind, "postcondition")
         self.assertTrue(result.steps[0].reused)
         self.assertTrue(session.verify(fit).reused)
 
@@ -87,6 +88,7 @@ class LeanComposition(unittest.TestCase):
         report = ax.verify(caller)
         self.assertNotEqual(report.status, "PROVED")
         self.assertEqual(report.steps[0].status, "PROVED")
+        self.assertEqual([g.kind for g in report.unsolved], ["precondition"])
 
     def test_recheck_dependency(self):
         @ax.implements(identity)
@@ -109,6 +111,8 @@ class LeanComposition(unittest.TestCase):
         report = session.verify(caller)
         self.assertEqual(report.status, "UNKNOWN")
         self.assertEqual(report.steps[0].status, "REFUTED")
+        self.assertEqual(report.unsolved[0].kind, "dependency")
+        self.assertEqual(report.steps[0].unsolved[0].kind, "equivalence")
         self.assertEqual(report.steps[0].counterexample, {"x": 1})
 
     def test_partial_expression(self):

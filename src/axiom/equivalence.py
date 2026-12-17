@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from . import array_ir
 from .ir import Expr
-from .lean import Report, describe, run_lean
+from .lean import Obligation, Report, describe, run_lean
 from .series import Series
 
 
@@ -257,6 +257,9 @@ class _Task:
     children: list
     vectors: tuple
     expansions: tuple
+    kinds: dict
+    expressions: tuple
+    facts: tuple
 
 
 def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
@@ -272,6 +275,7 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
     expansions = {}
     children = []
     obligations = []
+    helper_guards = set()
     stack = active | {fn}
 
     def lower(target, args, trail, allow_impl=False, predicate=False, program=None):
@@ -304,6 +308,7 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
                         predicate=True,
                     )
                 )
+                helper_guards.add(obligations[-1])
             return lower(spec, actual, trail | {target})
 
         if program is not None:
@@ -329,6 +334,7 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
     )
     actual = lower(fn, values, set(), allow_impl=True)
     goals = _equal(reference, actual)
+    kinds = dict.fromkeys(goals, "equivalence")
     post = getattr(fn, "__axiom_ensures__", None) if original is None else None
     if post is not None:
         extra = len(_program(post)[0]) - len(values) - 1
@@ -338,6 +344,11 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
         names.extend(arbitrary)
         goals.append(
             lower(post, [*values, reference, *arbitrary], set(), predicate=True)
+        )
+        kinds[goals[-1]] = "postcondition"
+    for obligation in obligations:
+        kinds[obligation] = (
+            "precondition" if obligation in helper_guards else "definedness"
         )
     candidates = [reference] if isinstance(reference, str) and post is not None else []
     tasks[fn] = _Task(
@@ -350,6 +361,12 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
         children,
         vectors,
         tuple(expansions.items()),
+        kinds,
+        (
+            (original if original is not None else programs[ref, False]).expression,
+            programs[fn, False].expression,
+        ),
+        (programs[guard, True].expression,) if guard is not None else (),
     )
 
 
@@ -429,6 +446,26 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     return check_tasks(fn, tasks, cache)
 
 
+def _describe(task, proof, cache):
+    items = []
+    for goal in task.goals:
+        status = proof.status
+        if status != "PROVED" and len(task.goals) > 1:
+            status = _check(replace(task, goals=[goal]), cache).status
+        kind = task.kinds[goal]
+        items.append(
+            Obligation(
+                kind,
+                goal,
+                tuple(task.assumptions),
+                status,
+                task.expressions if kind == "equivalence" else (),
+                task.facts,
+            )
+        )
+    return replace(proof, obligations=tuple(items))
+
+
 def check_tasks(fn, tasks, cache=None):
     proofs = {}
     cache = {} if cache is None else cache
@@ -439,9 +476,14 @@ def check_tasks(fn, tasks, cache=None):
                 "UNKNOWN",
                 "",
                 f"Unproved dependency {failed.__name__}: {proofs[failed].status}",
+                obligations=tuple(
+                    Obligation("dependency", child.__name__, (), proofs[child].status)
+                    for child in task.children
+                    if proofs[child].status != "PROVED"
+                ),
             )
         else:
-            proof = _check(task, cache)
+            proof = _describe(task, _check(task, cache), cache)
         proofs[component] = replace(
             proof,
             dependencies=tuple((c.__name__, proofs[c].status) for c in task.children),

@@ -22,6 +22,14 @@ registers a sum-to-dot-product identity and applies it inside a larger
 objective. Run `python -m examples.array_rewrite` to check both proofs and
 audit the compiled result. See [array rules](LIBRARY.md#array-rewrite-rules).
 
+## Select a verified JAX implementation
+
+Run `python -m examples.optimize` to compare two formulas for a squared
+difference. `ax.optimize` checks each rewrite with Lean, audits the compiled
+kernel on the supplied cases, and times only candidates that pass.
+The [selection guide](LIBRARY.md#select-a-measured-implementation) explains
+the search bound, timing method and numerical tolerances.
+
 ## Compile verified programs with JAX
 
 Install the optional backend with `uv sync --extra jax` or

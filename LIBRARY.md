@@ -84,6 +84,7 @@ Only select a trusted project, since Lake can execute its configuration.
 | Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
 | Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
+| Select a measured implementation | `optimize`, `Optimization`, `Trial` |
 | Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
 
@@ -199,8 +200,17 @@ vector or a vector of arbitrary length. All occurrences of the same
 symbolic length must agree and repeated arguments must match structurally.
 Vector-valued identities are checked pointwise for every index.
 
-Array rules currently require unconditional inputs and helper-free matching
-and replacement expressions. Each input must appear on the matching side.
+An array rule can have a scalar comparison as its `requires` guard. The
+planner substitutes the matched arguments into the guard and checks for a
+structural match with the target guard. For example, a rule simplifying
+`x / x` to `1` under `x != 0` can simplify `a + b / b` under `b != 0`.
+It skips that match under `a != 0` or when the target has no guard.
+Inspect `step.premises` for the instantiated condition. Logical implication
+between different guards is outside this search.
+
+Array rule expressions and guards must be free of helper calls. Symmetric
+matrix assumptions are unsupported in array rules. Each input must appear
+on the matching side.
 Target programs can have guards, assignments and helper calls. Search
 rewrites the return expression, retaining ordered assignments and their
 definedness checks. It leaves separately captured helper bodies unchanged.
@@ -218,6 +228,46 @@ expansion, while operator proofs replay each lemma application. With
 numerical audit still compares the compiled result with the independent
 specification. Run `python -m examples.array_rewrite` from a checkout with
 JAX and Lean installed.
+
+## Select a measured implementation
+
+`ax.optimize` runs bounded search with Lean and JAX. For example, compare
+two formulas for a squared difference using [this example](examples/optimize.py).
+
+```python
+import axiom as ax
+from examples.optimize import baseline, residual
+
+result = ax.optimize(
+    baseline,
+    rules=(ax.register_rewrite(residual),),
+    cases=[(3.0, 1.0), (100003.0, 100002.0)],
+    dtype="float32",
+    rtol=0,
+)
+for trial in result.trials:
+    print(trial.rules, trial.proof.status, trial.median_ns)
+if result.kernel is not None:
+    print(result.kernel(3.0, 1.0))
+```
+
+The original contract must verify before search. The baseline counts toward
+`max_candidates` (default 8). Array search uses the supplied rules.
+Operator search accepts symbolic inputs as in `ax.jit` and also tries
+built-in lowering. Every alternative needs a separate proof. The optimizer
+compares each verified kernel with the independent exact reference on the
+supplied cases using `rtol=1e-6` and `atol=0` by default. Set these explicitly
+for your application. A failed proof skips the audit. A failed audit or
+out-of-domain input skips timing.
+
+Each timing sample covers the full workload in order, synchronizing every
+call and including dispatch and any input transfers. The optimizer warms
+each eligible kernel before collecting `repeats` samples (default 7).
+It chooses the lowest median, favoring the earlier candidate on a tie.
+`result.selected` indexes `result.trials`. If none qualifies, both
+`result.selected` and `result.kernel` are `None`. Inspect `trial.proof`,
+`trial.audit` and `trial.samples_ns` for details. Measurements and numerical
+checks are specific to these cases, precision and device.
 
 ## Interpret an expression graph
 
@@ -254,8 +304,15 @@ Direct predicate contracts, theorem checks, operator contracts with no helper
 calls and plan proofs report definedness and postcondition goals. When Lean
 returns `UNKNOWN` for a conjunction, Axiom checks each goal separately under
 the same assumptions. Matching rules suggest possible steps. Check the
-overall `report.status` for proof success. Array equivalence and linked helper
-proofs can have empty obligation lists even when verification fails.
+overall `report.status` for proof success.
+
+Array reports distinguish `definedness`, helper `precondition`, `equivalence`
+and `postcondition` goals. Their expressions and assumptions use generated
+Lean names. For equivalence, `goal.terms` retains the two typed return graphs
+and `goal.facts` contains the typed guard. Rule suggestions search both graphs
+under those facts. An unproved helper gives the parent a `dependency` goal.
+Inspect `report.steps` for the helper's own obligations. Unsupported programs
+and linked operator proofs can still return empty obligation lists.
 
 ## Operator contracts
 

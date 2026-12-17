@@ -16,6 +16,7 @@ class ArrayRule:
     name: str
     directions: tuple
     proof: Report
+    guard: ArrayTerm | None
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class ArrayApplication:
     name: str
     path: tuple
     result: ArrayTerm
+    premises: tuple
 
 
 @dataclass(frozen=True)
@@ -47,13 +49,15 @@ class ArrayPlan:
 def register_array(fn, inputs, direction):
     ref = fn.__axiom_impl__
     _, shapes = _shapes(ref, inputs)
-    if fn.__axiom_requires__ is not None or any(s.symmetric for s in shapes):
-        raise TypeError("array rules require unconditional inputs")
+    if any(s.symmetric for s in shapes):
+        raise TypeError("array rules do not support symmetry assumptions")
     programs, tasks = {}, {}
     _compile(fn, ref, inputs, tasks, set(), programs)
     pair = tuple(programs[f, False].expression for f in (ref, fn))
     directions = orientations(pair, direction)
-    for expr in pair:
+    guard = fn.__axiom_requires__
+    premise = programs[guard, True].expression if guard is not None else None
+    for expr in (*pair, premise) if premise is not None else pair:
         if any(node.op == "call" for node in walk(expr)):
             raise TypeError("array rule expressions must be free of helper calls")
     for pattern, _ in directions:
@@ -64,7 +68,7 @@ def register_array(fn, inputs, direction):
     proof = check_tasks(fn, tasks)
     if proof.status != "PROVED":
         raise ValueError(f"unproved rewrite\n{proof.diagnostics}")
-    return ArrayRule(fn.__name__, directions, proof)
+    return ArrayRule(fn.__name__, directions, proof, premise)
 
 
 def _instantiate(rule, pattern, target, node, facts):
@@ -98,9 +102,15 @@ def _instantiate(rule, pattern, target, node, facts):
         return replace(t, args=args, sort=sort)
 
     if match(pattern, node):
+        premises = ()
+        if rule.guard is not None:
+            guard = fold(rule.guard, build)
+            if guard not in facts:
+                return None
+            premises = (guard,)
         result = fold(target, build)
         if result != node:
-            return ArrayApplication(rule.name, (), result)
+            return ArrayApplication(rule.name, (), result, premises)
     return None
 
 
@@ -117,22 +127,33 @@ def _operations(root):
 
 
 def plan_array(fn, inputs, rules, *, programs=None, max_candidates=32, cost=None):
+    if programs is None:
+        programs = {}
+        _compile(fn, fn.__axiom_impl__, inputs, {}, set(), programs)
+    paths = array_paths(fn, rules, programs, max_candidates)
+    result = min(paths, key=cost or _operations)
+    return array_plan(fn, inputs, programs, result, paths[result])
+
+
+def array_paths(fn, rules, programs, max_candidates):
     rules = tuple(rules)
     if any(not isinstance(r, ArrayRule) or r.proof.status != "PROVED" for r in rules):
         raise TypeError("expected registered array rewrites")
-    ref = fn.__axiom_impl__
-    if programs is None:
-        programs = {}
-        _compile(fn, ref, inputs, {}, set(), programs)
     original = programs[fn, False]
-    result, steps = search(
+    guard = fn.__axiom_requires__
+    facts = (programs[guard, True].expression,) if guard is not None else ()
+    return search(
         original.expression,
         lambda node: (
-            alternatives(node, rules, (), instantiate=_instantiate) if rules else ()
+            alternatives(node, rules, facts, instantiate=_instantiate) if rules else ()
         ),
         max_candidates,
-        cost or _operations,
     )
+
+
+def array_plan(fn, inputs, programs, result, steps):
+    original = programs[fn, False]
+    ref = fn.__axiom_impl__
     # Preserve the assignment sequence, including discarded partial operations.
     selected = replace(original, expression=result)
     captured = {**programs, (fn, False): selected}

@@ -83,7 +83,7 @@ class Audit:
             f"Numerical check   {r.status} after {self.checked} cases",
         ]
         if self.rewrite is not None:
-            lines.insert(1, f"Operator rewrite  {self.rewrite.status}")
+            lines.insert(1, f"Rewrite proof     {self.rewrite.status}")
         for e in self.executions:
             lines.append(f"{e.backend} {e.version}  {e.devices}  {e.dtype}  {e.shapes}")
         if r.status != "PASSED":
