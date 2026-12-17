@@ -16,7 +16,7 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
-from .discovery import Finding, discover, sufficient_conditions
+from .discovery import Finding, conjectures, discover, refine, sufficient_conditions
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .exact import certify_injectivity, check_certificate, evaluate
 from .ir import (
@@ -78,6 +78,7 @@ __all__ = [
     "check_certificate",
     "check_numerics",
     "columns",
+    "conjectures",
     "contract",
     "diagonal",
     "discover",
@@ -95,6 +96,7 @@ __all__ = [
     "plan",
     "positive_definite",
     "positive_entries",
+    "refine",
     "register_rewrite",
     "scalar",
     "solve",

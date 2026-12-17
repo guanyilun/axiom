@@ -299,7 +299,7 @@ findings = ax.discover(program, properties=(), proposer=propose)
 assert findings["never_increases"].status == "REFUTED"
 ```
 
-Use only predicate operations and term IDs from the snapshot. It includes
+Use the predicate operations and term IDs from the snapshot. It includes
 zero for integer outputs and zero and transpose expressions for operator
 outputs. Claims must mention the output. Invalid proposals, duplicate names
 and names colliding with applicable built-ins raise an exception before
@@ -307,6 +307,57 @@ verification. The model response cannot add hypotheses or supply proof
 code. Each conjecture undergoes the same exact screening and Lean checks as
 the built-ins. To explore a refuted claim, pass its `finding.query` to
 `ax.sufficient_conditions`.
+
+### Build expressions and refine a conjecture
+
+Conjecture arguments can also be nested objects using the operations in
+`context["expressions"]`. Each has an `op` and a list of `args`. Leaves
+are term IDs. For example, `{"op": "matmul", "args": [{"op": "transpose",
+"args": [0]}, 1]}` computes the transpose of term 0 times term 1.
+The other constructors are `add`, `sub`, `diagonal`, `zero_like` and
+`solve`. Axiom checks types and dimensions and retains solve obligations.
+Each predicate permits 32 new operations with nesting depth at most eight.
+The intermediate proof API `ax.Proof` still accepts existing terms only.
+
+Run `python -m examples.refinement` to investigate whether fitting a second
+template preserves orthogonality to the first. The [example](examples/refinement.py)
+constructs the new expression `u.T @ diagonal(w) @ result` and asks if it
+vanishes. Use `ax.conjectures` to construct contracts without invoking Lean.
+
+```python
+import axiom as ax
+from examples.refinement import residual_property
+from examples.template_removal import DIMS, FIXED, seq
+
+query = ax.conjectures(seq, residual_property)["orthogonal_to_first"]
+history = ax.refine(query, dimensions=DIMS, fixed=FIXED, values=(1, 0), limit=8)
+assert [step.status for step in history] == ["REFUTED", "PROVED"]
+print(history[0].report.counterexample["w"].T)  # [1, 1, 0]
+print(history[-1].conditions)
+```
+
+The weighted inner product is 1/2 at the checked witness. The next theorem
+adds both fit invertibilities and weighted orthogonality of the templates.
+Every step preserves the original goals. A proof under added assumptions
+leaves the original refutation intact.
+
+`ax.refine` returns a tuple of findings, starting with the original check.
+After each Lean-checked refutation it considers scalar products, input
+orthogonality, integer comparisons and bounds at the observed failing values.
+It chooses a guard excluding that witness while retaining the most sampled
+successes, with at least one required. It adds total domain requirements,
+then checks the new contract. The search stops on proof, uncertainty, lack
+of a usable guard or after `max_rounds` additions (default three). A final
+`REFUTED` applies to the last attempted contract. This greedy search can
+miss other repairs. Inspect the cumulative `conditions` at each step.
+
+To guide the search, pass `suggest=callback` in place of the built-in guard
+generator. The callback receives a fresh JSON-compatible snapshot including
+`goals`, current `assumptions`, `definedness`, `dimensions` and the checked
+`counterexample`. Integers are JSON numbers and matrices are row lists of
+exact rational strings. Return one total predicate using the current term
+IDs, or `None` to stop. A suggested condition can restrict the scientific
+question substantially. Review the returned theorem and satisfying example.
 
 ## JAX execution
 

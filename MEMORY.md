@@ -47,8 +47,12 @@ Lean proves the conditional claim. The exact evaluator supplies a satisfying
 input. Greedy minimization rechecks each deletion within the verification
 budget. Named postcondition templates and a model-independent JSON proposer
 extend discovery. See `examples/conjectures.py`. The proposal vocabulary is
-shared with `ax.Proof`. Future work includes constructing richer expressions
-from data, searching for weaker bounds and certifying satisfiability in Lean.
+shared with `ax.Proof`. Conjectures also allow bounded nested
+expression construction. `ax.refine` uses checked counterexamples to choose
+additional conditions or call a JSON feedback provider. Keep each original
+goal and refutation visible. See `examples/refinement.py` for the first-mode
+orthogonality experiment. Future work includes branching refinement search,
+weaker bounds and Lean certificates of satisfiability.
 Abstract operators are currently symbolic matrices with stated assumptions.
 General external primitive contracts, array capture through this API and
 direct-sum witness certificates remain open.

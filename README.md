@@ -26,6 +26,11 @@ the inferred conditions.
 A separate Lean proof shows that joint fitting removes any input of the form
 `T @ c` whenever `T.T @ W @ T` is invertible. The mask itself may be singular.
 
+Run `python -m examples.refinement` for a second question. Does fitting
+the second template preserve orthogonality to the first? Axiom finds a
+weighted inner product of 1/2 on the same mask and [refines the conjecture](LIBRARY.md#build-expressions-and-refine-a-conjecture)
+until Lean proves a conditional version.
+
 See [program capture and property queries](LIBRARY.md#capture-a-program)
 for the API, search bounds and assumptions. The
 [conjecture example](LIBRARY.md#check-model-generated-conjectures) shows

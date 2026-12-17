@@ -13,6 +13,7 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
+from .ir import Expr, diagonal, solve, zero
 from .lean import Report, check_contract
 from .terms import sort_of, walk
 
@@ -26,6 +27,25 @@ _OPERATIONS = {
     "le": operator.le,
     "lt": operator.lt,
 }
+
+
+def _matrix(x):
+    if not isinstance(x, Expr):
+        raise TypeError("expected an operator expression")
+    return x
+
+
+_EXPRESSIONS = {
+    "add": operator.add,
+    "sub": operator.sub,
+    "matmul": operator.matmul,
+    "transpose": lambda x: _matrix(x).T,
+    "zero_like": lambda x: zero(_matrix(x).domain, x.codomain),
+    "diagonal": diagonal,
+    "solve": solve,
+}
+
+
 _NAMES = {
     "=": "equal",
     "unit": "invertible",
@@ -87,7 +107,7 @@ class _PredicateContext:
             "assumptions": list(map(self._encode, self._target.requires)),
         }
 
-    def _decode(self, proposal):
+    def _decode(self, proposal, *, expressions=False):
         if isinstance(proposal, Predicate):
             try:
                 proposal = self._encode(proposal)
@@ -98,11 +118,27 @@ class _PredicateContext:
         op, args = proposal["op"], proposal["args"]
         if type(op) is not str or op not in _OPERATIONS:
             raise ValueError("unknown proof operation")
-        if type(args) is not list or any(
-            type(i) is not int or not 0 <= i < len(self._terms) for i in args
-        ):
-            raise ValueError("expected term IDs from the current proof context")
-        claim = _OPERATIONS[op](*(self._terms[i] for i in args))
+        remaining = 32
+
+        def term(arg, depth=0):
+            nonlocal remaining
+            if type(arg) is int and 0 <= arg < len(self._terms):
+                return self._terms[arg]
+            if not expressions or type(arg) is not dict or set(arg) != {"op", "args"}:
+                raise ValueError("expected term IDs from the current proof context")
+            name, children = arg["op"], arg["args"]
+            if type(name) is not str or name not in _EXPRESSIONS:
+                raise ValueError("unknown expression operation")
+            if type(children) is not list or len(children) > 2:
+                raise ValueError("invalid expression arguments")
+            if depth >= 8 or remaining <= 0:
+                raise ValueError("expression exceeds construction budget")
+            remaining -= 1
+            return _EXPRESSIONS[name](*(term(child, depth + 1) for child in children))
+
+        if type(args) is not list or len(args) > 2:
+            raise ValueError("invalid predicate arguments")
+        claim = _OPERATIONS[op](*(term(arg) for arg in args))
         if not isinstance(claim, Predicate):
             raise TypeError("proposal must construct a symbolic predicate")
         return claim

@@ -8,7 +8,7 @@ from .contracts import Contract, Int, Predicate, equal
 from .grid import cases
 from .ir import ONE, Expr, zero
 from .lean import Report, verify
-from .proposals import _PredicateContext
+from .proposals import _EXPRESSIONS, _PredicateContext
 from .terms import sort_of, walk
 from .witness import find_counterexample
 
@@ -50,7 +50,11 @@ def _properties(program):
         yield f"idempotent:{x.name}", program.property(twice)
 
 
-def _conjectures(program, proposer):
+def conjectures(program, proposer):
+    """Build named contracts from a data-only proposer without running Lean."""
+    if not isinstance(program, Program):
+        raise TypeError("expected a captured program")
+    queries = {}
     out = program.expression
     anchors = ()
     if isinstance(out, Expr):
@@ -61,18 +65,27 @@ def _conjectures(program, proposer):
     context = vocabulary.context()
     context["output"] = vocabulary._terms.index(out)
     context["definedness"] = [vocabulary._encode(p) for p in program.definedness]
+    context["expressions"] = list(_EXPRESSIONS)
     proposals = proposer(context)
     if type(proposals) is not dict:
         raise TypeError("expected a dictionary of named conjectures")
     for name, proposal in proposals.items():
         if type(proposal) is not dict:
             raise TypeError("expected a JSON predicate")
-        claim = vocabulary._decode(proposal)
+        query = program.property(
+            lambda *xs, proposal=proposal: vocabulary._decode(
+                proposal, expressions=True
+            )
+        )
+        (claim,) = query.ensures
         if out not in walk(claim) or (
             claim.op == "=" and claim.args[0] == claim.args[1]
         ):
             raise ValueError("expected a nontrivial conjecture about the output")
-        yield name, program.property(lambda *xs, claim=claim: claim)
+        if type(name) is not str or not name:
+            raise ValueError("expected a nonempty property name")
+        queries[name] = query
+    return queries
 
 
 def discover(
@@ -105,30 +118,31 @@ def discover(
         for name, ensures in templates.items():
             add(name, program.property(ensures))
     if proposer is not None:
-        for name, query in _conjectures(program, proposer):
+        for name, query in conjectures(program, proposer).items():
             add(name, query)
-    findings = {}
     dimensions = {} if dimensions is None else dimensions
     points = list(
         cases(program.inputs, dimensions, fixed=fixed, values=values, limit=limit)
     )
-    for name, query in queries.items():
-        example = None
-        for env in points:
-            status = query.check(env, dimensions)
-            if status == "REFUTED":
-                result = find_counterexample(query, dimensions=dimensions, fixed=env)
-                break
-            if status == "CHECKED" and example is None:
-                example = env
-        else:
-            result = (
-                verify(query)
-                if example is not None
-                else Report("UNKNOWN", "", "No satisfying example on this grid")
-            )
-        findings[name] = Finding(query, result, example=example)
-    return findings
+    return {name: _screen(query, points, dimensions) for name, query in queries.items()}
+
+
+def _screen(query, points, dimensions):
+    example = None
+    for env in points:
+        status = query.check(env, dimensions)
+        if status == "REFUTED":
+            result = find_counterexample(query, dimensions=dimensions, fixed=env)
+            break
+        if status == "CHECKED" and example is None:
+            example = env
+    else:
+        result = (
+            verify(query)
+            if example is not None
+            else Report("UNKNOWN", "", "No satisfying example on this grid")
+        )
+    return Finding(query, result, example=example)
 
 
 def _atoms(query):
@@ -157,6 +171,14 @@ def _atoms(query):
 
 def _total(p):
     return not any(isinstance(t, Expr) and t.op in ("solve", "inv") for t in walk(p))
+
+
+def _domain(query):
+    return tuple(
+        p
+        for p in query.defined
+        if p not in query.requires and p not in query.ensures and _total(p)
+    )
 
 
 def sufficient_conditions(
@@ -196,11 +218,7 @@ def sufficient_conditions(
             query, Report("UNKNOWN", "", "No satisfying example on this grid")
         )
 
-    domain = tuple(
-        p
-        for p in query.defined
-        if p not in query.requires and p not in query.ensures and _total(p)
-    )
+    domain = _domain(query)
     excluded = {*query.requires, *domain, *query.ensures}
     atoms = tuple(dict.fromkeys(p for p in _atoms(query) if p not in excluded))
 
@@ -260,3 +278,100 @@ def sufficient_conditions(
             "UNKNOWN", "", f"No condition certified in {len(checked)} Lean attempts"
         ),
     )
+
+
+def _refinements(query, witness):
+    yield from _atoms(query)
+    # Try cuts at the observed failure, including thresholds absent from the IR.
+    for x in query.inputs:
+        if isinstance(x, Int):
+            yield x > witness[x.name]
+            yield x < witness[x.name]
+    columns = [x for x in query.inputs if isinstance(x, Expr) and x.domain == ONE]
+    for x, y in combinations(columns, 2):
+        if x.codomain == y.codomain:
+            yield equal(x.T @ y, zero(ONE, ONE))
+
+
+def _feedback(query, witness, dimensions, suggest):
+    vocabulary = _PredicateContext(query, (0,))
+    context = vocabulary.context()
+    context.update(
+        expressions=list(_EXPRESSIONS),
+        output=vocabulary._terms.index(query.output),
+        goals=[vocabulary._encode(p) for p in query.ensures],
+        definedness=[vocabulary._encode(p) for p in query.defined],
+        dimensions=dict(dimensions),
+        counterexample={
+            name: value
+            if type(value) is int
+            else [[str(entry) for entry in row] for row in value.tolist()]
+            for name, value in witness.items()
+        },
+    )
+    proposal = suggest(context)
+    if proposal is None:
+        return
+    if type(proposal) is not dict:
+        raise TypeError("expected a JSON predicate or None")
+    yield vocabulary._decode(proposal, expressions=True)
+
+
+def refine(
+    query,
+    *,
+    dimensions=None,
+    fixed=None,
+    values=(-1, 0, 1),
+    limit=256,
+    max_rounds=3,
+    suggest=None,
+):
+    """Return a trace of checked conjectures, adding guards after refutations."""
+    if not isinstance(query, Contract):
+        raise TypeError("expected a captured property")
+    if type(max_rounds) is not int or max_rounds < 0:
+        raise ValueError("max_rounds must be a nonnegative integer")
+    dimensions = {} if dimensions is None else dimensions
+    points = list(
+        cases(query.inputs, dimensions, fixed=fixed, values=values, limit=limit)
+    )
+    history = [_screen(query, points, dimensions)]
+    for _ in range(max_rounds):
+        last = history[-1]
+        if last.status != "REFUTED":
+            break
+        witness = last.report.counterexample
+        current = last.query
+        domain = _domain(current)
+        proposals = (
+            _refinements(current, witness)
+            if suggest is None
+            else _feedback(current, witness, dimensions, suggest)
+        )
+        passing = [env for env in points if current.check(env, dimensions) == "CHECKED"]
+        if not passing:
+            break
+        # Retain as many observed successes as possible. Every added guard
+        # must exclude the latest checked failure and preserve a success.
+        best = None
+        count = 0
+        for guard in proposals:
+            if not _total(guard):
+                raise ValueError("refinement conditions must be total")
+            if guard in (*current.requires, *domain, *current.ensures):
+                continue
+            test = replace(current, requires=(), defined=(), ensures=(guard,))
+            if test.check(witness, dimensions) != "REFUTED":
+                continue
+            score = sum(test.check(env, dimensions) == "CHECKED" for env in passing)
+            if score > count:
+                best, count = guard, score
+        if best is None:
+            break
+        added = (*last.conditions, *domain, best)
+        candidate = replace(query, requires=(*query.requires, *added))
+        history.append(
+            replace(_screen(candidate, points, dimensions), conditions=added)
+        )
+    return tuple(history)
