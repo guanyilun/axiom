@@ -4,6 +4,9 @@ Axiom checks mathematical Python programs against separately written specificati
 It supports exact rational certificates, numerical comparisons and formal checks
 with Lean. Python 3.11 or later is required.
 
+For a project pilot, start with the [field guide](docs/index.md) or the
+[agent runbook](docs/agent-guide.md).
+
 ## Install from a checkout
 
 From the repository root, choose one command in your target environment.
