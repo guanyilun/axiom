@@ -91,6 +91,15 @@ def positive_definite(a):
     return Predicate("posdef", (a,))
 
 
+def positive_entries(weights):
+    """Require each entry of a real column vector to be strictly positive."""
+    from .ir import ONE
+
+    if not isinstance(weights, Expr) or weights.domain != ONE:
+        raise TypeError("positive_entries expects a column vector")
+    return Predicate("positive_entries", (weights,))
+
+
 def injective(a):
     """Require an operator to have trivial kernel."""
     if not isinstance(a, Expr):
@@ -142,6 +151,8 @@ class Contract:
         def holds(p):
             if p.op == "unit":
                 return val(p.args[0]).det() != 0
+            if p.op == "positive_entries":
+                return all(x > 0 for x in val(p.args[0]))
             if p.op in ("posdef", "injective"):
                 a = val(p.args[0])
                 if p.op == "injective":

@@ -101,6 +101,12 @@ def operator_kernel(symbols, output, dtype):
                     (size(node.codomain), size(node.domain)), dtype=args[0].dtype
                 )
             a, *rest = map(emit, node.args)
+            if node.op == "diagonal":
+                return jnp.diag(a[:, 0])
+            if node.op == "scale_rows":
+                return a * rest[0]
+            if node.op == "scale_cols":
+                return a * rest[0].T
             if node.op == "inv":
                 return jnp.linalg.inv(a)
             if node.op == "transpose":

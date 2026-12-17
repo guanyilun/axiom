@@ -45,6 +45,9 @@ took 293 ms for Axiom and 74 ms for handwritten JAX in that order. These are
 observations from a single run with shared initialization, not performance
 guarantees. Rebenchmark on the intended device.
 
-The next optimization milestone is to represent operator structure and
-select proven transformations automatically. Preserve the distinction
-between exact linear solves and approximate iterative solvers.
+The first opt-in operator optimization pass reassociates applications to
+vectors and lowers diagonal products to row or column scaling. It checks
+output equality and transfers inverse obligations in a separate Lean theorem.
+See `examples/diagonal_mapmaker.py`. The pointing operator and normal matrix
+are still dense. Future steps include sparse pointing operators, implicit
+normal products and residual-based contracts for approximate iterative solves.

@@ -41,6 +41,9 @@ class Expr:
             "transpose",
             "columns",
             "solve",
+            "diagonal",
+            "scale_rows",
+            "scale_cols",
         }:
             raise ValueError(f"unknown expression operation: {self.op}")
 
@@ -87,8 +90,8 @@ class Expr:
             return f"0[{self.codomain.name}<-{self.domain.name}]"
         if self.op == "inv":
             return f"({self.args[0]})⁻¹"
-        if self.op == "solve":
-            return f"solve({self.args[0]}, {self.args[1]})"
+        if self.op in ("solve", "scale_rows", "scale_cols", "diagonal"):
+            return f"{self.op}({', '.join(map(str, self.args))})"
         if self.op == "transpose":
             return f"({self.args[0]})ᵀ"
         symbols = {"columns": " | ", "mul": " @ ", "add": " + ", "sub": " - "}
@@ -199,3 +202,10 @@ class Scalar:
 
 def scalar(value: Expr) -> Scalar:
     return Scalar((value,))
+
+
+def diagonal(weights: Expr) -> Expr:
+    """A square diagonal operator represented by its column of entries."""
+    if not isinstance(weights, Expr) or weights.domain != ONE:
+        raise TypeError("diagonal expects a column vector")
+    return Expr("diagonal", (weights,), weights.codomain, weights.codomain)

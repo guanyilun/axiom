@@ -13,6 +13,7 @@ from .contracts import (
     injective,
     invertible,
     positive_definite,
+    positive_entries,
 )
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .exact import certify_injectivity, check_certificate, evaluate
@@ -21,6 +22,7 @@ from .ir import (
     LinearOperator,
     Space,
     columns,
+    diagonal,
     identity,
     inv,
     scalar,
@@ -60,6 +62,7 @@ __all__ = [
     "check_numerics",
     "columns",
     "contract",
+    "diagonal",
     "equal",
     "evaluate",
     "identity",
@@ -69,6 +72,7 @@ __all__ = [
     "invertible",
     "jit",
     "positive_definite",
+    "positive_entries",
     "scalar",
     "solve",
     "spec",

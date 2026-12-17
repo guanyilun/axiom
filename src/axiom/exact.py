@@ -65,6 +65,14 @@ def evaluate(
         if a.rows != a.cols or a.det() == 0:
             raise ValueError("solve is undefined for a singular or nonsquare operator")
         out = a.inv() * b
+    elif op == "diagonal":
+        out = sp.diag(*evaluate(expr.args[0], bindings, dimensions))
+    elif op in ("scale_rows", "scale_cols"):
+        a, b = (evaluate(x, bindings, dimensions) for x in expr.args)
+        if op == "scale_rows":
+            out = sp.Matrix(m, n, lambda i, j: a[i, 0] * b[i, j])
+        else:
+            out = sp.Matrix(m, n, lambda i, j: a[i, j] * b[j, 0])
     elif op == "columns":
         left, right = (evaluate(x, bindings, dimensions) for x in expr.args)
         out = left.row_join(right)

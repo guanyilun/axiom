@@ -74,6 +74,7 @@ class Audit:
     numerical: NumericalReport
     checked: int
     executions: tuple[Execution, ...] = ()
+    rewrite: Report | None = None
 
     def __str__(self):
         r = self.numerical
@@ -81,6 +82,8 @@ class Audit:
             f"Exact arithmetic  {self.formal.status}",
             f"Numerical check   {r.status} after {self.checked} cases",
         ]
+        if self.rewrite is not None:
+            lines.insert(1, f"Operator rewrite  {self.rewrite.status}")
         for e in self.executions:
             lines.append(f"{e.backend} {e.version}  {e.devices}  {e.dtype}  {e.shapes}")
         if r.status != "PASSED":

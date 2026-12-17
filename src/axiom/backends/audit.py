@@ -71,6 +71,9 @@ def compiled_audit(kernel, cases, rtol, atol):
     if min(rel, absolute) < 0:
         raise ValueError("tolerances must be nonnegative")
     formal = kernel.proof if kernel.proof.status == "PROVED" else kernel._verify()
+    rewrite = kernel.rewrite_proof
+    if kernel.plan is not None and rewrite.status != "PROVED":
+        rewrite = kernel.plan.verify()
     executions = {}
     count = 0
     for count, case in enumerate(cases, 1):
@@ -99,4 +102,4 @@ def compiled_audit(kernel, cases, rtol, atol):
             break
     if not count:
         raise ValueError("expected at least one numerical case")
-    return Audit(formal, report, count, tuple(executions))
+    return Audit(formal, report, count, tuple(executions), rewrite)

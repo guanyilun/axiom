@@ -10,6 +10,7 @@ from .lean import Report, run_lean
 from .modular import Session, _calls
 from .operator_calls import trace_graph
 from .operator_source import compile_operators
+from .transformations import Plan, plan
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,8 @@ class Kernel:
     ir: ArrayProgram | OperatorProgram
     proof: Report
     dtype: object
+    plan: Plan | None
+    rewrite_proof: Report | None
     _compiled: object
     _verify: object
 
@@ -72,10 +75,12 @@ def _operators(fn, inputs, forall):
     return OperatorProgram(inputs, contract, reference), prove
 
 
-def jit(fn=None, *inputs, verify=False, dtype=None, forall=()):
+def jit(fn=None, *inputs, verify=False, dtype=None, forall=(), optimize=False):
     """JIT an implementation. Supply symbolic arguments for operator contracts."""
     if fn is None:
-        return partial(jit, verify=verify, dtype=dtype, forall=forall)
+        return partial(
+            jit, verify=verify, dtype=dtype, forall=forall, optimize=optimize
+        )
     try:
         import jax
 
@@ -86,10 +91,17 @@ def jit(fn=None, *inputs, verify=False, dtype=None, forall=()):
         raise ImportError("ax.jit requires the optional 'jax' extra") from exc
 
     dtype = backend.precision(dtype)
+    optimization = None
     if any(isinstance(x, Expr) for x in inputs):
         ir, prove = _operators(fn, inputs, tuple(forall))
-        execute = backend.operator_kernel(inputs, ir.contract.output, dtype)
+        output = ir.contract.output
+        if optimize:
+            optimization = plan(inputs, output)
+            output = optimization.output
+        execute = backend.operator_kernel(inputs, output, dtype)
     else:
+        if optimize:
+            raise TypeError("operator optimization requires symbolic operator inputs")
         if forall or not hasattr(fn, "__axiom_impl__"):
             raise TypeError(
                 "expected an @ax.implements function or explicit symbolic operators"
@@ -108,4 +120,11 @@ def jit(fn=None, *inputs, verify=False, dtype=None, forall=()):
         raise ValueError(
             f"verification required before JIT: {report.status}\n{report.diagnostics}"
         )
-    return Kernel(ir, report, dtype, jax.jit(execute), prove)
+    rewrite = None
+    if optimization is not None:
+        rewrite = optimization.verify() if verify else Report("NOT_CHECKED", "", "")
+        if verify and rewrite.status != "PROVED":
+            raise ValueError(
+                f"rewrite verification failed: {rewrite.status}\n{rewrite.diagnostics}"
+            )
+    return Kernel(ir, report, dtype, optimization, rewrite, jax.jit(execute), prove)

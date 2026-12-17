@@ -75,6 +75,11 @@ def _declaration(
         if e.op in ("zero", "id"):
             return f"({int(e.op == 'id')} : {typ(e)})"
         a, *rest = map(emit, e.args)
+        if e.op == "diagonal":
+            return f"(Matrix.diagonal (fun i => {a} i 0))"
+        if e.op in ("scale_rows", "scale_cols"):
+            rule = "scaleRows" if e.op == "scale_rows" else "scaleCols"
+            return f"(AxiomProof.{rule} {a} {rest[0]})"
         if e.op == "transpose":
             return f"({a})ᴴ"
         if e.op == "inv":
@@ -88,6 +93,8 @@ def _declaration(
 
     def prop(p):
         a, *rest = map(emit, p.args)
+        if p.op == "positive_entries":
+            return f"(∀ i, (0 : ℝ) < {a} i 0)"
         if p.op == "posdef":
             return f"Matrix.PosDef {a}"
         if p.op == "injective":
@@ -151,14 +158,25 @@ def _declaration(
             + ", ".join(rewrites)
             + "]) | omega"
         )
-        if proofs or any(
-            p.op in ("posdef", "injective") for p in (*c.requires, *c.ensures)
+        scaling = any(
+            isinstance(x, Expr) and x.op in ("scale_rows", "scale_cols")
+            for root in (*c.requires, c.output, *c.ensures)
+            for x in walk(root)
+        )
+        if (
+            scaling
+            or proofs
+            or any(
+                p.op in ("posdef", "injective", "positive_entries")
+                for p in (*c.requires, *c.ensures)
+            )
         ):
             imports = matrix_library()
             rules = (
                 "Matrix.PosDef.isUnit",
                 "Matrix.PosDef.conjTranspose_mul_mul_same",
                 "Matrix.PosDef.isHermitian",
+                "AxiomProof.diagonal_pos",
                 "AxiomProof.pythagoras",
                 "AxiomProof.residual_identity",
                 "AxiomProof.minimum",
@@ -169,6 +187,13 @@ def _declaration(
                 f" | apply {rule}" for rule in rules
             )
             tactic = f"first | (solve | {search}) | ({tactic})"
+            if scaling:
+                tactic = (
+                    "first | (solve | simp only [AxiomProof.scaleRows_eq, "
+                    "AxiomProof.scaleCols_eq, Matrix.mul_assoc] at * <;> assumption) | ("
+                    + tactic
+                    + ")"
+                )
     else:
         imports = "import Std"
         tactic = "omega"

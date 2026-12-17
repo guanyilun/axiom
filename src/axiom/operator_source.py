@@ -20,6 +20,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         ast.Sub: operator.sub,
     }
     primitives = (
+        ir.diagonal,
         ir.inv,
         ir.solve,
         ir.scalar,
@@ -28,6 +29,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         contracts.invertible,
         contracts.injective,
         contracts.positive_definite,
+        contracts.positive_entries,
     )
     names = frozenset(primitive.__name__ for primitive in primitives)
     obligations = {}

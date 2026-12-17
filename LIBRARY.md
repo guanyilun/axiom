@@ -78,8 +78,8 @@ Only select a trusted project, since Lake can execute its configuration.
 |---|---|
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
-| Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `injective` |
-| Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `columns`, `inv`, `solve` |
+| Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
+| Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
 | Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
@@ -91,6 +91,13 @@ on the example above. Call `kernel(1.5)` for execution or
 `kernel.audit([(1.5,)])` for a compiled numerical check. Pass symbolic
 inputs when compiling operator programs. See the [JAX guide](README.md#compile-verified-programs-with-jax)
 for array reductions, mapmaking, precision and the limits of verification.
+
+For linear operators, `optimize=True` enables reassociation of vector
+applications and row or column scaling for products with `ax.diagonal(w)`.
+Use `ax.positive_entries(w)` to require strictly positive weights.
+`verify=True` checks both the original contract and a separate rewrite proof.
+Inspect `kernel.plan.rules` and `kernel.rewrite_proof` or see the
+[diagonal example](examples/diagonal_mapmaker.py).
 
 ## Operator contracts
 

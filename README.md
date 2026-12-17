@@ -67,6 +67,42 @@ checks that applying three operators successively is equivalent to multiplying
 by the dense normal matrix. Its implementation avoids explicitly forming that
 matrix. The example still takes dense inputs.
 
+### Optimize diagonal weights
+
+For independent observations, pass a column of weights instead of a dense
+weight matrix. The [diagonal mapmaker](examples/diagonal_mapmaker.py)
+uses `ax.diagonal(w)` in its equations and requires positive entries in
+`w` and an injective pointing operator. Lean derives positive definiteness
+of the diagonal operator from those entrywise inequalities.
+
+```python
+import axiom as ax
+from examples.diagonal_mapmaker import mapmaker, d, P, w, m
+
+kernel = ax.jit(mapmaker, d, P, w, forall=(m,), optimize=True, verify=True)
+print(kernel.plan.rules)            # ('scale_cols', 'associate_vector', 'scale_rows')
+print(kernel.proof.status)          # PROVED
+print(kernel.rewrite_proof.status)  # PROVED
+```
+
+Run `python -m examples.diagonal_mapmaker` to execute and audit this kernel.
+With `optimize=True`, the operator compiler looks for products ending in
+a column vector and applies the rightmost operator first. A diagonal factor
+on the left scales rows. One on the right scales columns. For \(n\)
+observations and \(p\) map pixels, this example takes \(n\) weights and
+avoids forming the \(n \times n\) diagonal matrix. It still constructs the
+\(p \times p\) normal matrix and uses a direct solve.
+
+The original expression remains in `kernel.ir.contract.output`. The JAX
+backend executes `kernel.plan.output`. The separate rewrite theorem assumes
+the original inverse obligations, proves that the new inverses are defined,
+and checks equality of the two outputs. With `verify=True` both proofs must
+succeed. With verification disabled the rewrite remains unchecked until an
+audit requests its proof. Reassociation can change rounding, so optimization
+is opt-in and the audit compares the optimized output to the original exact
+reference. Exact audits can materialize dense matrices and are intended for
+small test cases.
+
 ### What a kernel guarantees
 
 - `ax.jit(fn)` defaults to `NOT_CHECKED`. With `verify=True`, Axiom requires

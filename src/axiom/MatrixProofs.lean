@@ -44,3 +44,40 @@ theorem minimum [Fintype K] {x y : Matrix M K ℝ} {i : K} (hw : W.PosDef)
   exact le_add_of_nonneg_right (hw.posSemidef.conjTranspose_mul_mul_same (P * (x - y))).diag_nonneg
 
 end AxiomProof
+
+namespace AxiomProof
+theorem diagonal_pos {D : Type} [Fintype D] [DecidableEq D] {w : D → ℝ}
+    (hw : ∀ i, 0 < w i) : (Matrix.diagonal w).PosDef := by
+  apply Matrix.PosDef.of_dotProduct_mulVec_pos
+  · exact Matrix.isHermitian_diagonal_iff.mpr (fun i => star_trivial _)
+  intro x hx
+  obtain ⟨i, hi⟩ := Function.ne_iff.mp hx
+  change x i ≠ 0 at hi
+  simp only [dotProduct, Pi.star_apply, star_trivial, Matrix.mulVec_diagonal]
+  apply Finset.sum_pos'
+  · intro j _
+    rw [mul_left_comm]
+    exact mul_nonneg (hw j).le (mul_self_nonneg _)
+  · refine ⟨i, Finset.mem_univ _, ?_⟩
+    rw [mul_left_comm]
+    exact mul_pos (hw i) (mul_self_pos.mpr hi)
+
+variable {D M : Type}
+
+def scaleRows (w : Matrix D (Fin 1) ℝ) (A : Matrix D M ℝ) : Matrix D M ℝ :=
+  Matrix.of fun i j => w i 0 * A i j
+
+def scaleCols (A : Matrix M D ℝ) (w : Matrix D (Fin 1) ℝ) : Matrix M D ℝ :=
+  Matrix.of fun i j => A i j * w j 0
+
+theorem scaleRows_eq [Fintype D] [DecidableEq D] (w : Matrix D (Fin 1) ℝ) (A : Matrix D M ℝ) :
+    scaleRows w A = Matrix.diagonal (fun i => w i 0) * A := by
+  ext i j
+  exact (Matrix.diagonal_mul (fun i => w i 0) A i j).symm
+
+theorem scaleCols_eq [Fintype D] [DecidableEq D] (A : Matrix M D ℝ) (w : Matrix D (Fin 1) ℝ) :
+    scaleCols A w = A * Matrix.diagonal (fun i => w i 0) := by
+  ext i j
+  exact (Matrix.mul_diagonal (fun i => w i 0) A i j).symm
+
+end AxiomProof
