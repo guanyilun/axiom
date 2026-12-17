@@ -16,8 +16,8 @@ python -m pip install '.[jax]'         # Optional JAX execution and audits
 
 For use in another project with uv, run `uv add /path/to/axiom` there.
 The distribution is named `axiom-prototype` and the import is `axiom`.
-The companion package, examples and demo CLI are separate. The core has no
-dependency on them. Nothing is downloaded by Axiom at import time.
+The examples live in the source checkout. Run `python -m examples.NAME`
+from its root with the installed environment active. Nothing is downloaded by Axiom at import time.
 
 ## Try the core
 
@@ -64,31 +64,65 @@ in the repository root. The wheel includes the Lean matrix lemmas. The Lean tool
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
 MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
-lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.ColumnRowPartitioned
+lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.ColumnRowPartitioned \
+  Mathlib.Tactic.FinCases Mathlib.Tactic.NormNum Mathlib.Tactic.Ring \
+  Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith
 export AXIOM_LEAN_PROJECT="$PWD"
 ```
 
 Keep `AXIOM_LEAN_PROJECT` set to that absolute directory in the process running
 the installed library. Editable installations default to their own checkout.
 Only select a trusted project, since Lake can execute its configuration.
+The repository pins Lean and mathlib to v4.34.0. With the Python package
+installed, run `python -m examples.template_removal` from the checkout
+to exercise both theorem and witness checking. The `AXIOM_LEAN=1` flag
+enables optional tests. Normal verification calls do not need that flag.
 
 ## Public API
 
 | Task | Names under `axiom` |
 |---|---|
+| Identify the installed package | `__version__` |
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
-| Capture and query a program | `capture`, `Program`, `find_counterexample` |
+| Capture and query a program | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
+| Discover and refine properties | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |
+| Declare external operator contracts | `primitive`, `ExternalLaw`, `Report.external_laws` |
 | Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |
 | Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
 | Propose and check intermediate facts | `Proof` |
 | Inspect contract goals | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
 | Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
-| Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
+| Build linear expressions | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
 | Select a measured implementation | `optimize`, `Optimization`, `Trial` |
 | Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
+
+## Read a result
+
+Start with `report.status`. For a discovery or refinement step, inspect
+`finding.query` for the statement and `finding.report` for the evidence.
+
+| Result | Meaning and next check |
+|---|---|
+| `PROVED` | Lean accepted the generated theorem. Read its preconditions and any added `finding.conditions` before applying it. |
+| `REFUTED` from witness search | Lean checked a counterexample. Inspect `report.counterexample` and reproduce it with the exact evaluator. |
+| `ASSUMED` | A pipeline step relies on a supplied contract. Inspect the corresponding assumption. |
+| `CONDITIONAL` | The composition passed with outstanding dependencies. Check `report.steps` and, for operator pipelines, `report.external_laws`. |
+| `UNKNOWN` | No conclusive result. Read `report.diagnostics` and available `report.unsolved` goals. A candidate counterexample here is unverified. |
+| `UNSUPPORTED` | A translator or proposal checker rejected the input. Read its diagnostic before changing the mathematical claim. |
+
+`Contract.check` evaluates **one binding** in Python. Its `CHECKED` and
+`REFUTED` results describe that instance. `OUTSIDE_PRECONDITION` means a
+hypothesis failed and `UNDEFINED` indicates an unmet domain obligation.
+Use `find_counterexample` to request a Lean certificate of a violation.
+
+A proof can hold vacuously under inconsistent hypotheses. Discovery and
+condition search require a concrete satisfying example before reporting a
+proof. Direct `verify` calls do not establish satisfiability. The Python
+translation and linkage remain trusted. Read [what a kernel guarantees](README.md#what-a-kernel-guarantees)
+before applying a mathematical result to compiled code.
 
 ## Capture a program
 
@@ -741,5 +775,13 @@ uv run --extra numerics python -m unittest discover -s tests
 uv build
 ```
 
-The build writes a source archive and wheel under `dist/`. Set
-`AXIOM_LEAN=1` when running the tests to include optional Lean checks.
+The build writes a source archive and wheel under `dist/`. To include
+Lean and JAX checks after the [Lean setup](#lean-setup), run
+
+```sh
+AXIOM_LEAN=1 JAX_PLATFORMS=cpu uv run --extra jax python -m unittest discover -s tests
+```
+
+Without `AXIOM_LEAN`, the test runner skips the optional Lean checks.
+For a focused check of external contracts, append `-p 'test_primitives.py'`
+to the discovery command.

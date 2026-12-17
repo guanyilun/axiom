@@ -1,12 +1,55 @@
 # Axiom
 
-See the [Python library guide](LIBRARY.md) for installation, the public API and using Lean from another project.
+Axiom is a mathematical compiler for scientific Python. Capture an algorithm,
+ask whether a property holds, and inspect a Lean proof or a checked
+counterexample. For supported programs, compile a numerical kernel with JAX
+and compare its output with exact rational arithmetic.
 
-Run `uv sync` for the [core library](src/axiom) or `uv sync --extra numerics` to include NumPy.
+## Start here
 
-Axiom is a mathematical compiler for scientific Python. It uses Lean for proof, optional JAX for high-performance execution and exact rational arithmetic for numerical comparisons. See the [project roadmap](MEMORY.md).
+Use Python 3.11 or later. From a checkout, run `uv sync` and activate the
+environment with `source .venv/bin/activate` on Linux or macOS. For JAX,
+use `uv sync --extra jax` instead. See the [installation guide](LIBRARY.md#install-from-a-checkout)
+for pip and use from other projects.
 
-Axiom checks whether a mathematical program meets a specification supplied separately from its implementation. For every input satisfying the preconditions, the returned expression must be defined and satisfy every postcondition.
+Try an exact calculation in the checkout with the core package alone.
+The two programs below remove the same pair of templates from a map made
+entirely of the second template.
+
+```python
+import sympy as sp
+from examples.template_removal import DIMS, FIXED, seq, simultaneous
+
+sky = {**FIXED, "w": sp.Matrix([1, 1, 0])}
+print(seq.evaluate(sky, DIMS).T)           # Matrix([[0, 1/2, 1]])
+print(simultaneous.evaluate(sky, DIMS).T)  # Matrix([[0, 0, 0]])
+```
+
+Why did the sequential fit leave a residual? After [setting up Lean](LIBRARY.md#lean-setup),
+run the examples below from the same directory. The first three use the core
+package. The last also needs JAX.
+
+| Command | What to look for |
+|---|---|
+| `python -m examples.template_removal` | A checked counterexample and a proof for the joint fit |
+| `python -m examples.refinement` | A second failure and sufficient conditions for a corrected theorem |
+| `python -m examples.transform_contracts` | A conditional pipeline proof with its external transform law |
+| `python -m examples.optimize` | Which mathematically equivalent kernels pass a numerical audit before timing |
+
+### Choose a workflow
+
+| Your question | Start with |
+|---|---|
+| Does an implementation match my reference? | [Specifications and implementations](#verify-an-implementation-against-a-mathematical-reference) |
+| What can I prove about a new algorithm? | [Program capture](LIBRARY.md#capture-a-program) and [property discovery](LIBRARY.md#discover-properties-and-sufficient-conditions) |
+| Can a model suggest a conjecture or a proof step? | [Conjectures](LIBRARY.md#check-model-generated-conjectures) and [intermediate facts](LIBRARY.md#propose-intermediate-facts) |
+| Which assumptions does a pipeline rely on? | [External operator contracts](LIBRARY.md#external-operator-contracts) and [report statuses](LIBRARY.md#read-a-result) |
+| Can I reuse a proof after changing a helper? | [Incremental verification](#reuse-a-caller-proof-after-a-solver-edit) |
+| Can I speed up a program without losing accuracy on my cases? | [Rewrite rules](#teach-axiom-an-equality), [JAX execution](#compile-verified-programs-with-jax) and [audits](#audit-numerical-accuracy) |
+
+A proof covers the generated mathematical statement under its hypotheses.
+A numerical audit covers the inputs tested. See the [public API](LIBRARY.md#public-api)
+and [project roadmap](MEMORY.md) for supported operations and open work.
 
 ## Investigate a new algorithm
 
@@ -516,7 +559,7 @@ Here `ensures=ax.equal` compares the original argument to the final result. The 
 
 Normal calls such as `pipeline(5)` run Python. Verification traces each reachable decorated function once per pass, records each call separately and checks its preconditions even for discarded results. A shared helper has one proof step. Undecorated helpers are traced inline. Use `ax.verify(pipeline)` for a single pass or reuse a session to cache proofs after edits. A bare `@ax.verified` on the entry point takes its specification from `session.verify(pipeline, requires=..., ensures=...)`. Nested functions need their own postconditions.
 
-Nested verification currently covers pure, acyclic, straight-line functions over mathematical integers with one integer result. Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
+The integer path shown here covers pure, acyclic, straight-line functions with one integer result. For matrix and vector helpers, see [operator contracts](LIBRARY.md#operator-contracts). Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
 
 ## Verify an explicit pipeline incrementally
 
