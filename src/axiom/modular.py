@@ -6,6 +6,7 @@ from functools import wraps
 from inspect import Parameter, signature
 
 from .contracts import Contract, Int, Predicate, contract, integer, walk
+from .ir import Expr
 from .lean import Report, run_lean
 
 
@@ -112,6 +113,8 @@ def verified(fn=None, *, requires=None, ensures=None):
                 return body(*args, **kwargs)
             bound = sig.bind(*args, **kwargs)
             bound.apply_defaults()
+            if callable(calls):
+                return calls(wrapped, tuple(bound.arguments.values()))
             output = Int(f"$call{len(calls)}")
             calls.append(_Call(wrapped, tuple(bound.arguments.values()), output))
             return output
@@ -170,6 +173,20 @@ class Session:
 
     def __init__(self):
         self._proved = {}
+        self._artifacts = None
+
+    def close(self):
+        """Release compiled Lean modules and clear successful checks."""
+        if self._artifacts is not None:
+            self._artifacts.close()
+            self._artifacts = None
+        self._proved.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def _check(self, name, source, dependencies=()):
         reused = source in self._proved
@@ -181,15 +198,38 @@ class Session:
             proof = self._proved[source]
         return Step(name, proof, reused, dependencies)
 
-    def verify(self, components, *inputs, requires=None, ensures=None):
+    def _verify_operators(self, proofs):
+        from .artifacts import Artifacts
+
+        if len(proofs) == 1:
+            step = self._check(proofs[0].name, proofs[0].target.lean())
+            return replace(step.proof, reused=step.reused)
+        if self._artifacts is None:
+            self._artifacts = Artifacts()
+        return self._artifacts.verify(proofs)
+
+    def verify(self, components, *inputs, requires=None, ensures=None, forall=()):
+        if hasattr(components, "__axiom__") and any(
+            isinstance(x, Expr) for x in inputs
+        ):
+            from .operator_calls import trace_graph
+
+            proofs = trace_graph(components, inputs, requires, ensures, forall, _calls)
+            return self._verify_operators(proofs)
         if hasattr(components, "__axiom_impl__"):
             from .equivalence import verify_equivalence
 
             if requires is not None or ensures is not None:
                 raise TypeError("supply the contract on @ax.implements")
             return verify_equivalence(
-                components, inputs, components.__axiom_impl__, self._proved
+                components,
+                inputs,
+                components.__axiom_impl__,
+                self._proved,
+                forall=forall,
             )
+        if forall:
+            raise TypeError("forall requires an operator contract in a session")
         if hasattr(components, "__axiom__"):
             return self._nested(components, inputs, requires, ensures)
         if ensures is None:

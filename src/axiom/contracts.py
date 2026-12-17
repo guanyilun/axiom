@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from itertools import product
 
 from .exact import evaluate
-from .ir import Expr
+from .ir import Expr, Scalar
 
 
 @dataclass(frozen=True)
@@ -72,7 +72,7 @@ def equal(lhs, rhs):
     if isinstance(lhs, Expr) and isinstance(rhs, Expr):
         if (lhs.domain, lhs.codomain) != (rhs.domain, rhs.codomain):
             raise TypeError("equality requires the same input and output spaces")
-    else:
+    elif not (isinstance(lhs, Scalar) and isinstance(rhs, Scalar)):
         integer(lhs)
         integer(rhs)
     return Predicate("=", (lhs, rhs))
@@ -82,6 +82,20 @@ def invertible(a):
     if not isinstance(a, Expr) or a.domain != a.codomain:
         raise TypeError("invertibility requires a square operator")
     return Predicate("unit", (a,))
+
+
+def positive_definite(a):
+    """Require a real symmetric positive definite square operator."""
+    if not isinstance(a, Expr) or a.domain != a.codomain:
+        raise TypeError("positive definiteness requires a square operator")
+    return Predicate("posdef", (a,))
+
+
+def injective(a):
+    """Require an operator to have trivial kernel."""
+    if not isinstance(a, Expr):
+        raise TypeError("injectivity requires an operator")
+    return Predicate("injective", (a,))
 
 
 def predicates(value):
@@ -111,7 +125,7 @@ class Contract:
         """Evaluate one exact input. A passing instance is never a universal proof."""
 
         def val(x):
-            if isinstance(x, Expr):
+            if isinstance(x, (Expr, Scalar)):
                 return evaluate(x, bindings, dimensions or {})
             if type(x) is int:
                 return x
@@ -128,6 +142,11 @@ class Contract:
         def holds(p):
             if p.op == "unit":
                 return val(p.args[0]).det() != 0
+            if p.op in ("posdef", "injective"):
+                a = val(p.args[0])
+                if p.op == "injective":
+                    return a.rank() == a.cols
+                return a == a.T and a.is_positive_definite is True
             a, b = map(val, p.args)
             if p.op == "=":
                 return a == b
@@ -157,38 +176,45 @@ class Contract:
         return translate(self)
 
 
-def contract(fn, *inputs, ensures, requires=None):
-    """Trace once. requires receives the inputs, ensures also receives the result last."""
+def contract(fn, *inputs, ensures, requires=None, forall=()):
+    """Trace once. ensures receives inputs, result, then universal competitors."""
+    forall = tuple(forall)
+    variables = (*inputs, *forall)
     if not inputs or not all(
         isinstance(x, Int) and not x.args or isinstance(x, Expr) and x.op == "var"
-        for x in inputs
+        for x in variables
     ):
         raise TypeError("pass symbolic input variables")
-    if len({x.name for x in inputs}) != len(inputs):
+    if len({x.name for x in variables}) != len(variables):
         raise ValueError("duplicate input name")
     pre = () if requires is None else predicates(requires(*inputs))
     output = fn(*inputs)
-    if not isinstance(output, Expr):
+    if not isinstance(output, (Expr, Scalar)):
         integer(output)
-    post = predicates(ensures(*inputs, output))
+    post = predicates(ensures(*inputs, output, *forall))
     obligations = {}
-    for root in (*pre, output, *post):
+    for index, root in enumerate((*pre, output, *post)):
+        scope = inputs if index <= len(pre) else variables
         for x in walk(root):
             if (
                 isinstance(x, Int)
                 and not x.args
                 or isinstance(x, Expr)
                 and x.op == "var"
-            ) and x not in inputs:
+            ) and x not in scope:
                 raise ValueError(f"undeclared input {x.name}")
         if (
             isinstance(root, Predicate)
             and root in pre
-            and any(isinstance(x, Expr) and x.op == "inv" for x in walk(root))
+            and any(
+                isinstance(x, Expr) and x.op in ("inv", "solve") for x in walk(root)
+            )
         ):
             raise ValueError("preconditions must be total; inverse in precondition")
         for e in root.args if isinstance(root, Predicate) else (root,):
+            if isinstance(e, Scalar):
+                e = e.args[0]
             if isinstance(e, Expr):
                 for a in e.obligations():
                     obligations[invertible(a)] = None
-    return Contract(inputs, output, pre, tuple(obligations), post)
+    return Contract(variables, output, pre, tuple(obligations), post)

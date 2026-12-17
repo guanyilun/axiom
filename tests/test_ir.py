@@ -10,7 +10,8 @@ class IRTests(unittest.TestCase):
         self.b = LinearOperator("B", self.y, self.x)
 
     def test_composition_and_solve(self):
-        self.assertEqual(solve(self.a, self.b), inv(self.a) @ self.b)
+        self.assertEqual(solve(self.a, self.b).op, "solve")
+        self.assertEqual(solve(self.a, self.b).args, (self.a, self.b))
         self.assertEqual(solve(self.a, self.b).domain, self.y)
 
     def test_type_errors(self):

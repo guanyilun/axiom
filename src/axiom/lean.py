@@ -1,6 +1,7 @@
 """Translate a contract to a closed theorem. Only generated names enter Lean."""
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -8,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .contracts import Int, contract, walk
-from .ir import DirectSum, Expr
+from .ir import ONE, DirectSum, Expr, Scalar
 
 
 def _lean_project() -> Path:
@@ -32,10 +33,26 @@ def _lean_project() -> Path:
 
 
 def translate(c):
+    imports, theorem, _ = _declaration(c, "program")
+    return f"{imports}\n\n{theorem}#print axioms program\n"
+
+
+def matrix_library():
+    return (
+        "import Mathlib.Data.Matrix.ColumnRowPartitioned\n"
+        + Path(__file__).with_name("MatrixProofs.lean").read_text()
+    )
+
+
+def _declaration(
+    c, name, calls=(), dimensions=(), proofs=(), *, abstract=False, composition=None
+):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
 
     def space(s):
+        if s == ONE:
+            return "(Fin 1)"
         if isinstance(s, DirectSum):
             return f"({space(s.left)} ⊕ {space(s.right)})"
         return "(Fin " + dims.setdefault(s, f"d{len(dims)}") + ")"
@@ -48,6 +65,8 @@ def translate(c):
     def emit(e):
         if type(e) is int:
             return f"({e} : Int)"
+        if isinstance(e, Scalar):
+            return f"({emit(e.args[0])} 0 0)"
         if e in names:
             return names[e]
         if isinstance(e, Int):
@@ -60,6 +79,8 @@ def translate(c):
             return f"({a})ᴴ"
         if e.op == "inv":
             return f"({a})⁻¹"
+        if e.op == "solve":
+            return f"(({a})⁻¹ * {rest[0]})"
         if e.op == "columns":
             return f"(Matrix.fromCols {a} {rest[0]})"
         op = {"mul": "*", "add": "+", "sub": "-"}[e.op]
@@ -67,6 +88,10 @@ def translate(c):
 
     def prop(p):
         a, *rest = map(emit, p.args)
+        if p.op == "posdef":
+            return f"Matrix.PosDef {a}"
+        if p.op == "injective":
+            return f"Function.Injective (Matrix.mulVec {a})"
         if p.op == "unit":
             return f"IsUnit {a}"
         op = {"=": "=", "≤": "≤", "<": "<"}[p.op]
@@ -90,6 +115,16 @@ def translate(c):
                 )
         elif p.op == "=":
             rewrites.append(f"h{i}")
+    if abstract:
+        for i, call in enumerate(calls):
+            names[call.result] = f"r{i}"
+            params.append(f"(r{i} : {typ(call.result)})")
+            required = proofs[call.index].target.requires
+            guards = call.guards[-len(required) :] if required else ()
+            implication = " → ".join(
+                [*(prop(p) for p in guards), " ∧ ".join(map(prop, call.ensures))]
+            )
+            params.append(f"(spec{i} : {implication})")
     goals = [prop(p) for p in c.defined + c.ensures]
     matrices = any(
         isinstance(x, Expr)
@@ -116,20 +151,84 @@ def translate(c):
             + ", ".join(rewrites)
             + "]) | omega"
         )
+        if proofs or any(
+            p.op in ("posdef", "injective") for p in (*c.requires, *c.ensures)
+        ):
+            imports = matrix_library()
+            rules = (
+                "Matrix.PosDef.isUnit",
+                "Matrix.PosDef.conjTranspose_mul_mul_same",
+                "Matrix.PosDef.isHermitian",
+                "AxiomProof.pythagoras",
+                "AxiomProof.residual_identity",
+                "AxiomProof.minimum",
+                "AxiomProof.orthogonal",
+                "AxiomProof.solve_eq",
+            )
+            search = "repeat' first | assumption" + "".join(
+                f" | apply {rule}" for rule in rules
+            )
+            tactic = f"first | (solve | {search}) | ({tactic})"
     else:
         imports = "import Std"
         tactic = "omega"
+    links = []
+    instantiations = []
+    equalities = []
+    if abstract:
+        # A later result must never justify an earlier call's precondition.
+        links.append(
+            "  revert " + " ".join(f"spec{i}" for i in range(len(calls))) + "\n"
+        )
+    base_tactic = tactic
+    for i, call in enumerate(calls):
+        target = proofs[call.index].target
+        if abstract:
+            labels = []
+            for j, guard in enumerate(call.guards):
+                label = f"guard{i}_{j}"
+                links.append(f"  have {label} : {prop(guard)} := by {tactic}\n")
+                labels.append(label)
+            args = labels[-len(target.requires) :] if target.requires else []
+            links.append(f"  intro spec{i}\n")
+            links.append(f"  have fact{i} := spec{i} {' '.join(args)}\n")
+            if len(call.ensures) > 1:
+                fields = ", ".join(f"fact{i}_{j}" for j in range(len(call.ensures)))
+                links.append(f"  obtain ⟨{fields}⟩ := fact{i}\n")
+            for j, p in enumerate(call.ensures):
+                if p.op == "=":
+                    label = f"fact{i}_{j}" if len(call.ensures) > 1 else f"fact{i}"
+                    equalities.append(label)
+            if equalities:
+                tactic = f"first | (solve | simp only [{', '.join(equalities)} ]) | ({base_tactic})"
+        else:
+            args = [dims.setdefault(s, f"d{len(dims)}") for s in dimensions[call.index]]
+            args.extend(map(emit, call.args))
+            links.append(f"  have fact{i} := helper{call.index} {' '.join(args)}\n")
+            premises = " ".join(f"p{j}" for j in range(len(target.requires)))
+            fact = f"(fact{i} {premises})" + ".2" * len(target.defined)
+            if premises:
+                fact = f"(fun {premises} => {fact})"
+            instantiations.extend((emit(call.actual), fact))
+    if composition is not None:
+        args = [dims.setdefault(s, f"d{len(dims)}") for s in composition]
+        args.extend(names.values())
+        args.extend(f"h{i}" for i in range(len(c.requires)))
+        args.extend(instantiations)
+        links.append(f"  exact composeProof {' '.join(args)}\n")
     params = [f"({d} : ℕ)" for d in dims.values()] + params
     statement = " ∧\n    ".join(goals)
     binders = " ".join(params)
-    return f"""{imports}
-
-theorem program {binders} :
+    # Split only conjunctions we emitted. Unfolding PosDef would split its
+    # definition before the congruence theorem has a chance to apply.
+    split = (
+        "  refine ⟨" + ", ".join(["?_"] * len(goals)) + "⟩\n" if len(goals) > 1 else ""
+    )
+    finish = f"{split}  all_goals {tactic}\n" if composition is None else ""
+    theorem = f"""theorem {name} {binders} :
     {statement} := by
-  repeat' apply And.intro
-  all_goals {tactic}
-#print axioms program
-"""
+{"".join(links)}{finish}"""
+    return imports, theorem, tuple(dims)
 
 
 @dataclass(frozen=True)
@@ -143,24 +242,31 @@ class Report:
     reused: bool = False
 
 
-def run_lean(source, theorem):
+def run_lean(source, theorem, *, folder=None, module=None):
+    if folder is None:
+        with TemporaryDirectory() as temp:
+            return run_lean(source, theorem, folder=Path(temp), module=module)
     project = _lean_project()
     lake = shutil.which("lake") or Path.home() / ".elan/bin/lake"
     if not Path(lake).is_file():
         raise RuntimeError("Install elan and prepare the Lean dependencies")
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "Program.lean"
-        path.write_text(source)
-        proc = subprocess.run(
-            [lake, "env", "lean", path],
-            cwd=project,
-            text=True,
-            capture_output=True,
-            check=False,
+    path = folder / f"{module or 'Program'}.lean"
+    path.write_text(source)
+    cmd = [lake, "env", "lean", "-R", folder]
+    env = os.environ.copy()
+    if module:
+        cmd.extend(["-o", path.with_suffix(".olean")])
+        env["LEAN_PATH"] = os.pathsep.join(
+            filter(None, (str(folder), env.get("LEAN_PATH")))
         )
+    proc = subprocess.run(
+        [*cmd, path], cwd=project, env=env, text=True, capture_output=True, check=False
+    )
     notes = proc.stdout + proc.stderr
     prefix = f"'{theorem}' depends on axioms: ["
-    for line in proc.stdout.splitlines():
+    # Lean wraps the axiom list for long qualified declaration names.
+    output = re.sub(r",\n[ \t]+", ", ", proc.stdout)
+    for line in output.splitlines():
         if proc.returncode:
             break
         if line == f"'{theorem}' does not depend on any axioms":
@@ -179,7 +285,7 @@ def run_lean(source, theorem):
     return Report("UNKNOWN", source, notes)
 
 
-def verify(fn, *inputs, ensures=None, requires=None, against=None):
+def verify(fn, *inputs, ensures=None, requires=None, against=None, forall=()):
     """Check a mathematical reference or a predicate contract."""
     if against is not None or hasattr(fn, "__axiom_impl__"):
         from .equivalence import verify_equivalence
@@ -187,13 +293,16 @@ def verify(fn, *inputs, ensures=None, requires=None, against=None):
         if requires is not None or ensures is not None:
             raise TypeError("decorated equivalence takes its contract from @ax.spec")
         return verify_equivalence(
-            fn, inputs, fn.__axiom_impl__ if against is None else against
+            fn, inputs, fn.__axiom_impl__ if against is None else against, forall=forall
         )
     if hasattr(fn, "__axiom__"):
         from .modular import Session
 
-        return Session().verify(fn, *inputs, requires=requires, ensures=ensures)
+        with Session() as session:
+            return session.verify(
+                fn, *inputs, requires=requires, ensures=ensures, forall=forall
+            )
     if ensures is None:
         raise TypeError("supply a postcondition")
-    c = contract(fn, *inputs, ensures=ensures, requires=requires)
+    c = contract(fn, *inputs, ensures=ensures, requires=requires, forall=forall)
     return run_lean(c.lean(), "program")

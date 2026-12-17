@@ -7,10 +7,12 @@ from typing import Any
 import sympy as sp
 from sympy.matrices.matrixbase import MatrixBase
 
-from .ir import DirectSum, Expr, Space
+from .ir import ONE, DirectSum, Expr, Scalar, Space
 
 
 def _dimension(space: Space, dimensions: dict[str, int]) -> int:
+    if space == ONE:
+        return 1
     if isinstance(space, DirectSum):
         return _dimension(space.left, dimensions) + _dimension(space.right, dimensions)
     name = space.name
@@ -33,9 +35,11 @@ def _matrix(value: Any, label: str) -> sp.Matrix:
 
 
 def evaluate(
-    expr: Expr, bindings: dict[str, MatrixBase], dimensions: dict[str, int]
-) -> sp.Matrix:
+    expr: Expr | Scalar, bindings: dict[str, MatrixBase], dimensions: dict[str, int]
+) -> sp.Matrix | sp.Rational:
     """Evaluate an operator expression over exact rational matrices."""
+    if isinstance(expr, Scalar):
+        return evaluate(expr.args[0], bindings, dimensions)[0, 0]
     if not isinstance(expr, Expr):
         raise TypeError("expr must be an axiom.ir Expr")
     m, n = _dimension(expr.codomain, dimensions), _dimension(expr.domain, dimensions)
@@ -55,6 +59,12 @@ def evaluate(
                 "inverse is undefined for a singular or nonsquare operator"
             )
         out = a.inv()
+    elif op == "solve":
+        a = evaluate(expr.args[0], bindings, dimensions)
+        b = evaluate(expr.args[1], bindings, dimensions)
+        if a.rows != a.cols or a.det() == 0:
+            raise ValueError("solve is undefined for a singular or nonsquare operator")
+        out = a.inv() * b
     elif op == "columns":
         left, right = (evaluate(x, bindings, dimensions) for x in expr.args)
         out = left.row_join(right)

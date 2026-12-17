@@ -11,6 +11,7 @@ From the repository root, choose one command in your target environment.
 ```sh
 python -m pip install .                # Core with SymPy
 python -m pip install '.[numerics]'    # Core with SymPy and NumPy
+python -m pip install '.[jax]'         # Optional JAX execution and audits
 ```
 
 For use in another project with uv, run `uv add /path/to/axiom` there.
@@ -58,7 +59,7 @@ error guarantee. The source translator and Python dependency tracking are truste
 
 Formal verification uses a trusted Lake project with mathlib. To use the pinned
 project shipped in the source repository, install elan, then run these commands
-in the repository root. The wheel itself contains Python code only.
+in the repository root. The wheel includes the Lean matrix lemmas. The Lean toolchain and mathlib are installed separately.
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
@@ -77,10 +78,49 @@ Only select a trusted project, since Lake can execute its configuration.
 |---|---|
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
-| Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible` |
-| Build linear expressions | `Space`, `LinearOperator`, `trace`, `identity`, `zero`, `columns`, `inv`, `solve` |
+| Write predicate contracts | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `injective` |
+| Build linear expressions | `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
+| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
+
+## JAX execution
+
+With the optional JAX extra, use `kernel = ax.jit(expanded, verify=True)`
+on the example above. Call `kernel(1.5)` for execution or
+`kernel.audit([(1.5,)])` for a compiled numerical check. Pass symbolic
+inputs when compiling operator programs. See the [JAX guide](README.md#compile-verified-programs-with-jax)
+for array reductions, mapmaking, precision and the limits of verification.
+
+## Operator contracts
+
+For a symbolically sized real vector, use `ax.vector("x", space)`. The result
+is a linear expression with a fixed one-dimensional domain. For a quadratic
+form, `ax.scalar(x.T @ W @ x)` extracts a real value for comparison.
+`ax.positive_definite(W)` includes symmetry. `ax.injective(P)` requires full
+column rank. Both predicates support exact rational checks and Lean translation.
+
+Use `ax.verify(fn, *inputs, forall=(competitor,))` with a decorated operator
+contract or an explicit postcondition. The postcondition receives the inputs,
+result and competitors in order. For a concrete check, build `ax.contract`
+with explicit `requires` and `ensures`, then pass bindings for every variable
+to its `check` method. The [mapmaker example](examples/mapmaker.py) demonstrates
+the universal proof.
+
+For nested `@ax.verified` operator calls, Lean checks the helper declarations
+and their applications in separate modules. Use `forall` only at the entry
+point. A session reuses the abstract caller proof across implementation edits
+that preserve the helper contract. Lean rechecks the changed implementation
+and its application. Inspect `report.steps` for reuse and diagnostics.
+Use `with ax.Session() as session:` or call `session.close()` to release
+temporary compiled modules. Successful reports include standalone Lean source.
+See the [incremental mapmaker](examples/incremental_mapmaker.py).
+
+You can also pass symbolic operators to `ax.verify(implementation, P, W)`
+for a source-backed `@ax.implements` comparison. Use an unannotated reference
+and source-backed named predicate functions. This path supports calls to
+other specifications. Calls to decorated implementations inside an operator
+source comparison are currently unsupported.
 
 ## Develop and build
 

@@ -4,11 +4,11 @@ import ast
 import inspect
 import textwrap
 from dataclasses import dataclass, replace
-from fractions import Fraction
 
-from . import array_ops
+from . import array_ir
+from .ir import Expr
 from .lean import Report, run_lean
-from .series import Series, pointwise
+from .series import Series
 
 
 @dataclass(frozen=True)
@@ -105,12 +105,29 @@ def _program(fn):
         raise ValueError("expected a source-backed function")
     node = nodes[0]
     args = node.args
+    decorators = node.decorator_list
+    if len(decorators) == 2:
+        # During @ax.jit decoration the inner implementation is still a plain
+        # function. Only the known outer JIT decorator may be skipped.
+        import axiom
+
+        outer = decorators[0]
+        outer = outer.func if isinstance(outer, ast.Call) else outer
+        if (
+            isinstance(outer, ast.Attribute)
+            and outer.attr == "jit"
+            and isinstance(outer.value, ast.Name)
+            and fn.__globals__.get(outer.value.id) is axiom
+        ) or (
+            isinstance(outer, ast.Name) and fn.__globals__.get(outer.id) is axiom.jit
+        ):
+            decorators = decorators[1:]
     if (
         args.kwonlyargs
         or args.vararg
         or args.kwarg
         or args.defaults
-        or len(node.decorator_list) > 1
+        or len(decorators) > 1
     ):
         raise ValueError(
             "expected positional inputs without defaults or extra decorators"
@@ -122,128 +139,29 @@ def _program(fn):
 
 
 def _lower(
-    fn, values, call, obligations, expansions, predicate=False, *, arithmetic=None
+    fn,
+    values,
+    call,
+    obligations,
+    expansions,
+    predicate=False,
+    *,
+    arithmetic=None,
+    operators=(),
+    programs=None,
 ):
-    params, body = _program(fn)
-    env = dict(zip(params, values, strict=True))
-    scope = inspect.getclosurevars(fn)
-    bindings = {**scope.globals, **scope.nonlocals}
-
-    def resolve(node):
-        if isinstance(node, ast.Name) and node.id not in env:
-            return bindings.get(node.id)
-        if isinstance(node, ast.Attribute) and node.attr == "sum":
-            import axiom
-
-            if resolve(node.value) is axiom:
-                return axiom.sum
-        return None
-
-    def emit(n):
-        if isinstance(n, ast.Name) and n.id in env:
-            return env[n.id]
-        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
-            v = Fraction(n.value)
-            if arithmetic:
-                return v
-            return (
-                f"(({v.numerator} : ℝ) / {v.denominator})"
-                if v.denominator != 1
-                else f"({v.numerator} : ℝ)"
-            )
-        if isinstance(n, ast.Subscript):
-            x = emit(n.value)
-            if arithmetic:
-                return x[ast.literal_eval(n.slice)]
-            for i in n.slice.elts if isinstance(n.slice, ast.Tuple) else [n.slice]:
-                if (
-                    not isinstance(x, tuple)
-                    or not isinstance(i, ast.Constant)
-                    or type(i.value) is not int
-                    or not 0 <= i.value < len(x)
-                ):
-                    raise ValueError("expected an in-bounds, nonnegative literal index")
-                x = x[i.value]
-            return x
-        if isinstance(n, ast.Attribute) and n.attr == "T":
-            x = emit(n.value)
-            if arithmetic:
-                return x.T
-            if isinstance(x, tuple):
-                return tuple(zip(*x, strict=True)) if isinstance(x[0], tuple) else x
-        if isinstance(n, ast.Call) and not n.keywords:
-            callee = resolve(n.func)
-            args = [emit(x) for x in n.args]
-            if arithmetic and callee is array_ops.sum:
-                return Fraction(array_ops.sum(*args))
-            if (
-                callee is array_ops.sum
-                and len(args) == 1
-                and isinstance(args[0], Series)
-            ):
-                return args[0].total(expansions)
-            if (
-                callee is array_ops.sum
-                and len(args) == 1
-                and isinstance(args[0], tuple)
-            ):
-                return array_ops.reduce_sum(args[0])
-            if inspect.isfunction(callee):
-                return call(callee, args)
-            raise ValueError("expected a direct call to an Axiom function")
-        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
-            item = emit(n.operand)
-            if arithmetic:
-                return -item
-            if isinstance(item, Series):
-                return pointwise(ast.Sub(), "(0 : ℝ)", item, None)
-            return array_ops.negate(item)
-        if isinstance(n, ast.BinOp):
-            exponent = n.right.value if isinstance(n.right, ast.Constant) else None
-            a, b = emit(n.left), emit(n.right)
-            if arithmetic:
-                return arithmetic(n.op, a, exponent if isinstance(n.op, ast.Pow) else b)
-            if isinstance(a, Series) or isinstance(b, Series):
-                if isinstance(n.op, ast.MatMult):
-                    if not isinstance(a, Series) or not isinstance(b, Series):
-                        raise TypeError("inner product needs two symbolic vectors")
-                    return pointwise(ast.Mult(), a, b, None).total(expansions)
-                return pointwise(n.op, a, b, exponent)
-            return array_ops.binary(n.op, a, b, exponent, obligations)
-        raise ValueError(f"unsupported expression: {ast.unparse(n)}")
-
-    for stmt in body[:-1]:
-        if (
-            not isinstance(stmt, ast.Assign)
-            or len(stmt.targets) != 1
-            or not isinstance(stmt.targets[0], ast.Name)
-        ):
-            raise ValueError("expected straight-line local assignments")
-        env[stmt.targets[0].id] = emit(stmt.value)
-    expr = body[-1].value
-    if not predicate:
-        return emit(expr)
-    if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
-        raise TypeError("expected a scalar comparison")
-    a, b = emit(expr.left), emit(expr.comparators[0])
-    if arithmetic:
-        return arithmetic(expr.ops[0], a, b)
-    if not isinstance(a, str) or not isinstance(b, str):
-        raise TypeError("expected scalar predicate operands")
-    op = type(expr.ops[0])
-    if op in (ast.Gt, ast.GtE):
-        a, b = b, a
-    symbol = {
-        ast.Gt: "<",
-        ast.Lt: "<",
-        ast.GtE: "≤",
-        ast.LtE: "≤",
-        ast.Eq: "=",
-        ast.NotEq: "≠",
-    }.get(op)
-    if not symbol:
-        raise ValueError("unsupported comparison")
-    return f"{a} {symbol} {b}"
+    if programs is None:
+        programs = {}
+    key = (fn, predicate)
+    if key not in programs:
+        programs[key] = array_ir.parse(fn, *_program(fn), predicate, operators)
+    return programs[key].evaluate(
+        values,
+        call,
+        arithmetic=arithmetic,
+        obligations=obligations,
+        expansions=expansions,
+    )
 
 
 def _equal(a, b):
@@ -333,7 +251,9 @@ class _Task:
     expansions: tuple
 
 
-def _compile(fn, ref, inputs, tasks, active):
+def _compile(fn, ref, inputs, tasks, active, programs=None):
+    if programs is None:
+        programs = {}
     if fn in active:
         raise ValueError("recursive calls require induction")
     if fn in tasks:
@@ -357,7 +277,7 @@ def _compile(fn, ref, inputs, tasks, active):
                     raise ValueError(
                         "mathematical specifications may only call other specs"
                     )
-                _compile(child, spec, (), tasks, stack)
+                _compile(child, spec, (), tasks, stack, programs)
                 if child not in children:
                     children.append(child)
             elif getattr(child, "__axiom_spec__", False):
@@ -378,7 +298,9 @@ def _compile(fn, ref, inputs, tasks, active):
                 )
             return lower(spec, actual, trail | {target})
 
-        return _lower(target, args, call, obligations, expansions, predicate)
+        return _lower(
+            target, args, call, obligations, expansions, predicate, programs=programs
+        )
 
     assumptions = []
     guard = getattr(fn, "__axiom_requires__", None)
@@ -462,14 +384,33 @@ theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
     return proof
 
 
-def verify_equivalence(fn, inputs, ref, cache=None):
+def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
+    if any(isinstance(x, Expr) for x in inputs):
+        from .operator_source import compile_operators
+
+        try:
+            source = compile_operators(fn, ref, inputs, forall).lean()
+        except (ValueError, TypeError, OSError, SyntaxError) as e:
+            return Report("UNSUPPORTED", "", str(e))
+        if cache is not None and source in cache:
+            return replace(cache[source], reused=True)
+        proof = run_lean(source, "program")
+        if cache is not None and proof.status == "PROVED":
+            cache[source] = proof
+        return proof
+    if forall:
+        raise TypeError("explicit competitors require operator inputs")
     tasks = {}
     try:
         _compile(fn, ref, inputs, tasks, set())
     except (ValueError, TypeError, OSError, SyntaxError, OverflowError) as e:
         return Report("UNSUPPORTED", "", str(e))
+    return check_tasks(fn, tasks, cache)
+
+
+def check_tasks(fn, tasks, cache=None):
     proofs = {}
     cache = {} if cache is None else cache
     for component, task in tasks.items():

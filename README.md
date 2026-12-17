@@ -4,7 +4,101 @@ See the [Python library guide](LIBRARY.md) for installation, the public API and 
 
 Run `uv sync` for the [core library](src/axiom) or `uv sync --extra numerics` to include NumPy.
 
+Axiom is a mathematical compiler for scientific Python. It uses Lean for proof, optional JAX for high-performance execution and exact rational arithmetic for numerical comparisons. See the [project roadmap](MEMORY.md).
+
 Axiom checks whether a mathematical program meets a specification supplied separately from its implementation. For every input satisfying the preconditions, the returned expression must be defined and satisfy every postcondition.
+
+## Compile verified programs with JAX
+
+Install the optional backend with `uv sync --extra jax` or
+`python -m pip install '.[jax]'`. Set `JAX_ENABLE_X64=1` before starting
+Python for float64 experiments. Lean is needed for verification and audits.
+JIT execution alone works without Lean.
+
+Save this example in a Python source file.
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+import jax
+import jax.numpy as jnp
+
+@ax.spec
+def energy(x: ax.Vector["n"]):
+    return anp.sum(x ** 2)
+
+@ax.jit(verify=True)
+@ax.implements(energy)
+def dot(x):
+    return x @ x
+
+x = jnp.arange(4.0)
+print(dot.proof.status)           # PROVED
+print(dot(x))                     # 14
+print(jax.grad(dot)(x))           # [0, 2, 4, 6]
+print(jax.vmap(dot)(jnp.stack([x, 2*x])))  # [14, 56]
+```
+
+The array frontend captures the straight-line program and its direct helper
+calls once. Lean translation, exact reference evaluation and JAX lowering use
+those captured instructions. Construct a new kernel after editing the source.
+`axiom.numpy` currently exposes `sum`. Use ordinary Python operators for the
+other supported array expressions.
+
+For the [operator mapmaker](examples/mapmaker.py), provide the symbolic inputs
+when building the kernel. Vectors are column matrices of shape `(n, 1)`.
+
+```python
+import axiom as ax
+import numpy as np
+from examples.mapmaker import mapmaker, d, P, W, m
+
+solve = ax.jit(mapmaker, d, P, W, forall=(m,), verify=True, dtype="float64")
+args = (np.array([[1.], [2.], [4.]]),
+        np.array([[1., 0.], [0., 1.], [1., 1.]]), np.diag([1., 2., 3.]))
+print(solve(*args))
+print(solve.audit([args]))
+```
+
+`ax.solve` stays explicit in the operator graph. Lean uses inverse
+multiplication with an invertibility obligation, while JAX uses
+`jax.numpy.linalg.solve`. The [normal product](examples/jax_normal.py)
+checks that applying three operators successively is equivalent to multiplying
+by the dense normal matrix. Its implementation avoids explicitly forming that
+matrix. The example still takes dense inputs.
+
+### What a kernel guarantees
+
+- `ax.jit(fn)` defaults to `NOT_CHECKED`. With `verify=True`, Axiom requires
+  a successful Lean check before constructing the JAX callable. JAX then
+  specializes on execution inputs. Repeated calls do not invoke Lean.
+- `kernel.ir` and `kernel.proof` describe the original mathematical program.
+  JAX lowering and device arithmetic are trusted. Gradients, batching and
+  further compilation do not acquire a proof of their own.
+- The kernel checks dimensions when tracing. Callers are responsible for
+  assumptions such as symmetry, positive definiteness and injectivity.
+- `kernel.audit(cases)` compares synchronized device results against exact
+  arithmetic on the original supplied values, including any loss from
+  conversion to the kernel dtype. For operator contracts the reference is
+  the exact implementation expression. For equivalence checks it is the
+  independent specification. The audit records device, JAX version, output
+  dtype, x64 setting and input shapes in `report.executions`.
+- An audit checks individual cases. It gives no universal floating-point
+  error bound. Set tolerances for the working precision. A requested
+  float64 kernel raises an error when JAX x64 is disabled.
+
+Run the compiled cancellation experiment and synchronized benchmark from the
+repository root with the optional backend installed.
+
+```sh
+JAX_ENABLE_X64=1 python -m examples.jax_audit
+JAX_ENABLE_X64=1 python -m examples.jax_benchmark
+```
+
+The benchmark checks outputs against handwritten JAX, times the first call
+separately and reports median warmed execution. First-call timing includes
+backend initialization and compilation effects. Treat results as local to the
+current device and software stack.
 
 ## Verify an implementation against a mathematical reference
 
@@ -65,6 +159,135 @@ responsible for establishing it on concrete data.
 - `@ax.implements(ref, requires=guard, ensures=post)` accepts named functions returning one scalar comparison each. The guard takes the inputs and must be total. The postcondition takes the inputs, the result and optionally extra universally quantified real scalars. Scalar division creates a nonzero obligation even if both formulas use the same denominator.
 - Use direct positional calls. Specs may call specs. Implementations may also call decorated implementations. Each caller must establish the helper's precondition at every call. A failed dependency leaves the caller `UNKNOWN`. Inspect `steps` for the child proof or counterexample.
 - A session reconstructs obligations on every pass and reuses successful checks in memory. Lean checks separate theorems. Python handles source translation, helper substitution and dependency tracking, all of which remain trusted. Ordinary calls skip contract checks. Numerical agreement and floating-point error bounds require separate evidence.
+
+## Verify a generalized least-squares mapmaker
+
+Run `python -m examples.mapmaker` with the [Lean environment](LIBRARY.md#lean-setup)
+configured. The [example](examples/mapmaker.py) proves that a linear solve
+minimizes a separately specified weighted residual over every competing map.
+
+```python
+import axiom as ax
+
+M, D = ax.Space("Map"), ax.Space("Data")
+P = ax.LinearOperator("P", M, D)
+W = ax.LinearOperator("W", D, D)
+d, m = ax.vector("d", D), ax.vector("m", M)
+
+@ax.spec
+def objective(x, d, P, W):
+    r = d - P @ x
+    return ax.scalar(r.T @ W @ r)
+
+@ax.verified(
+    requires=lambda d, P, W: (ax.positive_definite(W), ax.injective(P)),
+    ensures=lambda d, P, W, result, m:
+        objective(result, d, P, W) <= objective(m, d, P, W),
+)
+def mapmaker(d, P, W):
+    return ax.solve(P.T @ W @ P, P.T @ W @ d)
+
+report = ax.verify(mapmaker, d, P, W, forall=(m,))
+print(report.status)  # PROVED
+```
+
+The dimensions of `Map` and `Data` are independent natural numbers. Each
+`ax.vector` is a column with exactly one column index. `ax.scalar` extracts
+the sole entry of a 1 × 1 expression. The competitor `m` is universally
+quantified and passed only to the postcondition, after the result.
+
+Lean derives invertibility of \(P^T W P\) from symmetry and positive definiteness
+of \(W\) and injectivity of \(P\). It then derives the normal equations and
+residual orthogonality. The [matrix lemmas](src/axiom/MatrixProofs.lean) use
+orthogonality to establish the identity
+
+\[
+Q(m) = Q(\hat m) + (P(\hat m-m))^T W (P(\hat m-m)).
+\]
+
+The last term is nonnegative. Lean checks these steps together in the generated
+theorem, without expanding matrix entries. The theorem establishes exact
+optimality. It gives no error bound for a floating-point solver.
+
+This example traces pure Python on symbolic operators. For an exact check,
+supply rational SymPy column matrices for vectors, including the competitor,
+and dimensions keyed by space name. See the [exact tests](tests/test_mapmaker.py).
+
+### Verify a solver and its caller together
+
+The [composed mapmaker](examples/composed_mapmaker.py) delegates the solve
+to a helper whose contract only mentions the linear system.
+
+```python
+@ax.verified(
+    requires=lambda A, b: ax.invertible(A),
+    ensures=lambda A, b, result: ax.equal(A @ result, b),
+)
+def solve_system(A, b):
+    return ax.solve(A, b)
+```
+
+Run `python -m examples.composed_mapmaker`. Inspect `report.source` to see
+Lean prove the helper contract for arbitrary inputs, establish invertibility
+at the call site and apply the helper theorem. Repeated calls with the same
+input spaces share one declaration. Each call needs its own preconditions,
+even if its result is discarded.
+
+### Reuse a caller proof after a solver edit
+
+Run `python -m examples.incremental_mapmaker`. The [demo](examples/incremental_mapmaker.py)
+checks the original program twice, then adds a double transpose to the
+solver result. The change preserves the solver contract.
+
+| Lean check | First pass | Unchanged | Edited solver |
+|---|---|---|---|
+| Solver implementation | Proved | Reused | Proved |
+| Optimality from the solver contract | Proved | Reused | Reused |
+| Application to the concrete solver | Proved | Reused | Proved |
+
+The composition theorem quantifies over an arbitrary solver result subject
+to its contract. It must establish each guard before using that call's
+guarantees. An implementation detail omitted from the contract cannot
+justify the caller's proof. The final theorem imports the checked modules
+and instantiates the composition theorem with the concrete result.
+
+`report.steps` records each check and its `reused` flag. A successful
+`report.source` contains a standalone Lean program that can be checked after
+the session closes. In a `with ax.Session() as session:` block, Lean modules
+are kept in a private temporary directory until block exit. Only successful
+checks are cached. Start a fresh session when changing Lean or mathlib.
+
+Operator helpers accept symbolic matrices and vectors and can return a matrix,
+vector or scalar projection. Use `forall` on the outer contract. Nested helpers
+with additional quantified arguments and recursive calls are unsupported.
+The tracing restrictions of [predicate contracts](#predicate-contracts) apply.
+
+### Check an operator implementation from source
+
+Passing symbolic operators to `@ax.implements` verification uses the same typed
+expressions and Lean backend as operator contracts. For example, save this
+code in a Python file with the space declarations above.
+
+```python
+@ax.spec
+def normal(P, W):
+    return P.T @ W @ P
+
+@ax.implements(normal)
+def regrouped(P, W):
+    return P.T @ (W @ P)
+
+print(ax.verify(regrouped, P, W).status)  # PROVED
+```
+
+Use unannotated specifications for this interface. Source translation supports
+straight-line assignments, transpose, operator sums, differences, products,
+column concatenation, inverses, solves, scalar projections and calls to other
+specifications. It tracks inverse obligations even in discarded assignments.
+Named `requires` and `ensures` functions can use operator predicates and
+scalar comparisons. See the [source mapmaker test](tests/test_operator_calls.py)
+for simultaneous equivalence and optimality. Fixed arrays and pointwise
+`Vector["n"]` polynomials retain their existing specialized translations.
 
 ## Audit numerical accuracy
 
@@ -191,7 +414,7 @@ Here `ensures=ax.equal` compares the original argument to the final result. The 
 
 Normal calls such as `pipeline(5)` run Python. Verification traces each reachable decorated function once per pass, records each call separately and checks its preconditions even for discarded results. A shared helper has one proof step. Undecorated helpers are traced inline. Use `ax.verify(pipeline)` for a single pass or reuse a session to cache proofs after edits. A bare `@ax.verified` on the entry point takes its specification from `session.verify(pipeline, requires=..., ensures=...)`. Nested functions need their own postconditions.
 
-The decorator currently covers pure, acyclic, straight-line functions over mathematical integers with one integer result. Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
+Nested verification currently covers pure, acyclic, straight-line functions over mathematical integers with one integer result. Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
 
 ## Verify an explicit pipeline incrementally
 

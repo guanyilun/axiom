@@ -45,9 +45,10 @@ def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()
     for old, new in sorted(expansions, key=lambda e: -len(e[0])):
         rewrites += f"""  have expansion : {old} = {new} := by
     try simp only [Finset.mul_sum, ← Finset.sum_add_distrib]
-    apply Finset.sum_congr rfl
-    intro i _
-    ring
+    all_goals
+      apply Finset.sum_congr rfl
+      intro i _
+      ring
 {guard_rewrite}
   try rewrite [expansion]
   clear expansion

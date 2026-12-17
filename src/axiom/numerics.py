@@ -25,6 +25,9 @@ _OPS = {
 
 
 def _rational(x):
+    if hasattr(x, "as_numer_denom"):
+        a, b = x.as_numer_denom()
+        return Fraction(int(a), int(b))
     if isinstance(x, Fraction):
         return x
     if hasattr(x, "as_integer_ratio"):
@@ -56,10 +59,21 @@ class NumericalReport:
 
 
 @dataclass(frozen=True)
+class Execution:
+    backend: str
+    version: str
+    devices: tuple
+    dtype: str
+    shapes: tuple
+    x64_enabled: bool
+
+
+@dataclass(frozen=True)
 class Audit:
     formal: Report
     numerical: NumericalReport
     checked: int
+    executions: tuple[Execution, ...] = ()
 
     def __str__(self):
         r = self.numerical
@@ -67,6 +81,8 @@ class Audit:
             f"Exact arithmetic  {self.formal.status}",
             f"Numerical check   {r.status} after {self.checked} cases",
         ]
+        for e in self.executions:
+            lines.append(f"{e.backend} {e.version}  {e.devices}  {e.dtype}  {e.shapes}")
         if r.status != "PASSED":
             lines.extend(
                 [
@@ -83,6 +99,39 @@ class Audit:
         if r.detail:
             lines.append(r.detail)
         return "\n".join(lines)
+
+
+def _compare(args, expected, computed, rel, abs_tol):
+    import numpy as np
+
+    if expected.shape != computed.shape:
+        return NumericalReport(
+            "FAILED", args, detail="Output shape differs from specification"
+        )
+    for idx in np.ndindex(expected.shape):
+        target = _rational(expected[idx])
+        value = computed[idx]
+        if computed.dtype.kind not in "iuf" or not np.isfinite(value):
+            return NumericalReport(
+                "FAILED",
+                args,
+                target,
+                value,
+                index=idx,
+                detail="Nonfinite or unsupported result",
+            )
+        error = abs(_rational(value) - target)
+        if error > abs_tol + rel * abs(target):
+            return NumericalReport(
+                "FAILED",
+                args,
+                target,
+                value,
+                error,
+                error / abs(target) if target else None,
+                idx,
+            )
+    return NumericalReport("PASSED", args)
 
 
 def _prepare(fn, rtol, atol):
@@ -136,34 +185,7 @@ def _prepare(fn, rtol, atol):
                 computed = np.asarray(fn(*args))
         except ArithmeticError as exc:
             return NumericalReport("FAILED", args, detail=str(exc))
-        if expected.shape != computed.shape:
-            return NumericalReport(
-                "FAILED", args, detail="Output shape differs from specification"
-            )
-        for idx in np.ndindex(expected.shape):
-            target = _rational(expected[idx])
-            value = computed[idx]
-            if computed.dtype.kind not in "iuf" or not np.isfinite(value):
-                return NumericalReport(
-                    "FAILED",
-                    args,
-                    target,
-                    value,
-                    index=idx,
-                    detail="Nonfinite or unsupported result",
-                )
-            error = abs(_rational(value) - target)
-            if error > abs_tol + rel * abs(target):
-                return NumericalReport(
-                    "FAILED",
-                    args,
-                    target,
-                    value,
-                    error,
-                    error / abs(target) if target else None,
-                    idx,
-                )
-        return NumericalReport("PASSED", args)
+        return _compare(args, expected, computed, rel, abs_tol)
 
     return check
 
@@ -173,8 +195,27 @@ def check_numerics(fn, *args, rtol=1e-12, atol=0):
     return _prepare(fn, rtol, atol)(args)
 
 
-def audit(fn, cases, *, rtol=1e-12, atol=0):
-    """Check the theorem once, then stop at the first failing or invalid input."""
+def audit(fn, cases, *, rtol=1e-12, atol=0, backend=None, jit=None, dtype=None):
+    """Verify once and compare concrete executions with the exact reference."""
+    from .compilation import Kernel
+    from .compilation import jit as compile_jax
+
+    if backend not in (None, "numpy", "jax"):
+        raise ValueError("expected backend='numpy' or 'jax'")
+    if isinstance(fn, Kernel) or backend == "jax" or jit:
+        if backend == "numpy" or jit is False:
+            raise ValueError("JAX audits require a compiled kernel")
+        if isinstance(fn, Kernel):
+            if dtype is not None:
+                raise ValueError("set dtype when constructing the kernel")
+            kernel = fn
+        else:
+            kernel = compile_jax(fn, dtype=dtype)
+        from .backends.audit import compiled_audit
+
+        return compiled_audit(kernel, cases, rtol, atol)
+    if dtype is not None:
+        raise ValueError("dtype requires the JAX backend")
     check = _prepare(fn, rtol, atol)
     formal = verify(fn)
     count = 0

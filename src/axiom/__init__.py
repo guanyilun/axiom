@@ -3,10 +3,32 @@
 from importlib.metadata import version as _version
 
 from .array_ops import sum
-from .contracts import Contract, Int, Predicate, contract, equal, invertible
+from .compilation import Kernel, jit
+from .contracts import (
+    Contract,
+    Int,
+    Predicate,
+    contract,
+    equal,
+    injective,
+    invertible,
+    positive_definite,
+)
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .exact import certify_injectivity, check_certificate, evaluate
-from .ir import Expr, LinearOperator, Space, columns, identity, inv, solve, trace, zero
+from .ir import (
+    Expr,
+    LinearOperator,
+    Space,
+    columns,
+    identity,
+    inv,
+    scalar,
+    solve,
+    trace,
+    vector,
+    zero,
+)
 from .lean import Report, verify
 from .modular import Component, PipelineReport, Session, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
@@ -19,6 +41,7 @@ __all__ = [
     "Contract",
     "Expr",
     "Int",
+    "Kernel",
     "LinearOperator",
     "Matrix",
     "NumericalReport",
@@ -41,12 +64,17 @@ __all__ = [
     "evaluate",
     "identity",
     "implements",
+    "injective",
     "inv",
     "invertible",
+    "jit",
+    "positive_definite",
+    "scalar",
     "solve",
     "spec",
     "sum",
     "trace",
+    "vector",
     "verified",
     "verify",
     "zero",

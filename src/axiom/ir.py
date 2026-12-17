@@ -40,6 +40,7 @@ class Expr:
             "sub",
             "transpose",
             "columns",
+            "solve",
         }:
             raise ValueError(f"unknown expression operation: {self.op}")
 
@@ -71,7 +72,7 @@ class Expr:
         def visit(e):
             for a in e.args:
                 visit(a)
-            if e.op == "inv" and e.args[0] not in found:
+            if e.op in ("inv", "solve") and e.args[0] not in found:
                 found.append(e.args[0])
 
         visit(self)
@@ -86,6 +87,8 @@ class Expr:
             return f"0[{self.codomain.name}<-{self.domain.name}]"
         if self.op == "inv":
             return f"({self.args[0]})⁻¹"
+        if self.op == "solve":
+            return f"solve({self.args[0]}, {self.args[1]})"
         if self.op == "transpose":
             return f"({self.args[0]})ᵀ"
         symbols = {"columns": " | ", "mul": " @ ", "add": " + ", "sub": " - "}
@@ -115,7 +118,11 @@ def inv(expr):
 
 
 def solve(A, B):
-    return inv(A) @ B
+    if not isinstance(A, Expr) or not isinstance(B, Expr):
+        raise TypeError("solve expects operators")
+    if A.domain != A.codomain or A.codomain != B.codomain:
+        raise TypeError("solve requires a square operator matching the right hand side")
+    return Expr("solve", (A, B), B.domain, A.codomain)
 
 
 def _sum(op, left, right):
@@ -126,12 +133,12 @@ def _sum(op, left, right):
     return Expr(op, (left, right), left.domain, left.codomain)
 
 
-def trace(fn: Callable, *inputs: Expr) -> Expr:
+def trace(fn: Callable, *inputs: Expr) -> Expr | Scalar:
     if not callable(fn):
         raise TypeError("trace expects a callable")
     result = fn(*inputs)
-    if not isinstance(result, Expr):
-        raise TypeError("traced function must return an Expr")
+    if not isinstance(result, (Expr, Scalar)):
+        raise TypeError("traced function must return an Expr or Scalar")
     return result
 
 
@@ -145,3 +152,50 @@ def columns(a: Expr, b: Expr) -> Expr:
         DirectSum(f"({a.domain.name} ⊕ {b.domain.name})", a.domain, b.domain),
         a.codomain,
     )
+
+
+@dataclass(frozen=True)
+class _Singleton(Space):
+    """A fixed one-dimensional space, distinct from any named symbolic space."""
+
+
+ONE = _Singleton("1")
+
+
+def vector(name: str, space: Space) -> Expr:
+    """A column vector in a symbolic finite-dimensional real space."""
+    return LinearOperator(name, ONE, space)
+
+
+@dataclass(frozen=True)
+class Scalar:
+    """The unique real entry of a 1 × 1 expression."""
+
+    args: tuple[Expr]
+    op = "scalar"
+
+    def __post_init__(self):
+        (value,) = self.args
+        if not isinstance(value, Expr) or value.domain != ONE or value.codomain != ONE:
+            raise TypeError("scalar expects a 1 × 1 expression")
+
+    def __bool__(self):
+        raise TypeError("symbolic scalars cannot be used as booleans")
+
+    def __le__(self, other):
+        from .contracts import Predicate
+
+        if not isinstance(other, Scalar):
+            return NotImplemented
+        return Predicate("≤", (self, other))
+
+    def __lt__(self, other):
+        from .contracts import Predicate
+
+        if not isinstance(other, Scalar):
+            return NotImplemented
+        return Predicate("<", (self, other))
+
+
+def scalar(value: Expr) -> Scalar:
+    return Scalar((value,))
