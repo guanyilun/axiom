@@ -35,7 +35,7 @@ from .lean import Obligation, Report, verify
 from .modular import Component, PipelineReport, Session, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
 from .rewrites import register_rewrite, theorem
-from .terms import Sort, Term, sort_of, substitute, walk
+from .terms import Sort, Term, fold, sort_of, substitute, walk
 from .transformations import plan
 
 __version__ = _version("axiom-prototype")
@@ -71,6 +71,7 @@ __all__ = [
     "diagonal",
     "equal",
     "evaluate",
+    "fold",
     "identity",
     "implements",
     "injective",

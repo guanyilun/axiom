@@ -39,15 +39,18 @@ specification independently of the implementation being optimized.
 
 The first execution milestone supports optional JAX, proof-gated JIT,
 compiled audits, and a checked normal-product reassociation. Array programs
-share captured instructions across interpreters. Operators retain their typed
-expression graph with first-class solves. Both frontends expose
-a typed expression for inspection. Array lowering still consumes the instruction
-graph and symbolic sum proofs still use a specialized polynomial interpreter.
+use expression graphs with ordered assignments across formal, exact and JAX
+interpreters. The shared `fold` traversal also drives exact and JAX operator
+evaluation. Preserve discarded computations for definedness checks. Array
+shape inference, symbolic sums and Lean operator translation retain specialized
+logic. Operator graphs keep solves explicit.
 
 Local Lean-checked equalities can drive bounded search on integer and operator
-expressions. The selected rewrite gets a fresh proof on request. The current
-search ranks by expression size or a supplied score. Direct contracts expose
-individual proof obligations. See `examples/rewrite.py` and `LIBRARY.md`.
+expressions. Plan verification replays selected applications in Lean using
+specialized lemmas, explicit premises, congruence and transitivity. Each
+specialization is proved once within the generated source. Search ranks
+by expression size or a supplied score. Direct contracts expose individual
+proof obligations. See `examples/rewrite.py` and `LIBRARY.md`.
 
 Run `python -m examples.jax_benchmark` with `JAX_ENABLE_X64=1`. In one local
 JAX 0.12.1 CPU run, the synchronized medians over seven warmed calls were

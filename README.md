@@ -50,7 +50,7 @@ print(jax.vmap(dot)(jnp.stack([x, 2*x])))  # [14, 56]
 
 The array frontend captures the straight-line program and its direct helper
 calls once. Lean translation, exact reference evaluation and JAX lowering use
-those captured instructions. Construct a new kernel after editing the source.
+the same expression graph and preserve assignment order. Construct a new kernel after editing the source.
 `axiom.numpy` currently exposes `sum`. Use ordinary Python operators for the
 other supported array expressions.
 

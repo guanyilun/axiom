@@ -37,6 +37,28 @@ class JaxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             f(jnp.eye(2))
 
+    def test_shared_and_discarded_array_statements(self):
+        import numpy as np
+
+        @ax.spec
+        def twice(x: ax.Real):
+            return x + x
+
+        @ax.implements(twice)
+        def apply(x):
+            unused = 1 / x  # noqa: F841
+            shared = x + 0
+            return shared + shared
+
+        f = ax.jit(apply)
+        graph = f.ir.programs[apply, False]
+        self.assertIs(graph.expression.args[0], graph.expression.args[1])
+        self.assertIs(graph.expression.args[0], graph.statements[1])
+        self.assertEqual(graph.statements[0].sort, ax.Sort("real"))
+        self.assertEqual(float(f(np.array(3.0))), 6)
+        if os.getenv("AXIOM_LEAN"):
+            self.assertNotEqual(ax.verify(apply).status, "PROVED")
+
     def test_snapshot(self):
         import numpy as np
 

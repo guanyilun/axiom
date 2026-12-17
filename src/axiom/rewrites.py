@@ -38,6 +38,19 @@ class Rewrite:
     proof: Report
 
 
+@dataclass(frozen=True)
+class Application:
+    """A specialized lemma and the occurrence it rewrites in a larger expression."""
+
+    name: str
+    lemma: Contract
+    arguments: tuple
+    premises: tuple
+    backward: bool
+    path: tuple
+    result: object
+
+
 def register_rewrite(theorem, *inputs, direction="forward"):
     """Return a checked local rule. No process-wide registry is mutated."""
     if not isinstance(theorem, Theorem):
@@ -105,20 +118,40 @@ def _instantiate(rule, pattern, target, node, facts):
             return DirectSum(f"({a.name} ⊕ {b.name})", a, b)
         return spaces[s]
 
-    def build(x):
-        if x in values:
+    def build(x, *, formal=False):
+        if not formal and x in values:
             return values[x]
         if type(x) is int:
             return x
         attrs = {}
         if isinstance(x, Expr):
             attrs.update(domain=space(x.domain), codomain=space(x.codomain))
-        return replace(x, args=tuple(map(build, x.args)), **attrs)
+        return replace(x, args=tuple(build(a, formal=formal) for a in x.args), **attrs)
 
     if match(pattern, node):
         try:
             if all(build(p) in facts for p in (*c.requires, *c.defined)):
-                return build(target)
+                result = build(target)
+                if result == node:
+                    return None
+                # Specialize only the spaces. Keep lemma inputs universally
+                # quantified even when the matched arguments are composites.
+                lemma = Contract(
+                    tuple(build(x, formal=True) for x in c.inputs),
+                    build(c.output, formal=True),
+                    tuple(build(x, formal=True) for x in c.requires),
+                    tuple(build(x, formal=True) for x in c.defined),
+                    tuple(build(x, formal=True) for x in c.ensures),
+                )
+                return Application(
+                    rule.name,
+                    lemma,
+                    tuple(values[x] for x in c.inputs),
+                    tuple(build(x) for x in c.requires),
+                    pattern != c.ensures[0].args[0],
+                    (),
+                    result,
+                )
         except KeyError:
             # An extra dimension appearing only on the right has no binding.
             return None
@@ -129,9 +162,12 @@ def alternatives(node, rules, facts):
     """Yield one contextual rewrite at a time, in deterministic preorder."""
     for rule in rules:
         for pattern, target in rule.directions:
-            result = _instantiate(rule, pattern, target, node, facts)
-            if result is not None and result != node:
-                yield result, rule.name
+            step = _instantiate(rule, pattern, target, node, facts)
+            if step is not None:
+                yield step
     for i, arg in enumerate(getattr(node, "args", ())):
-        for child, name in alternatives(arg, rules, facts):
-            yield replace(node, args=(*node.args[:i], child, *node.args[i + 1 :])), name
+        for step in alternatives(arg, rules, facts):
+            result = replace(
+                node, args=(*node.args[:i], step.result, *node.args[i + 1 :])
+            )
+            yield replace(step, path=(i, *step.path), result=result)

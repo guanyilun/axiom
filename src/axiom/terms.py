@@ -38,3 +38,24 @@ def substitute(term, bindings):
     if not getattr(term, "args", ()):
         return term
     return replace(term, args=tuple(substitute(x, bindings) for x in term.args))
+
+
+def fold(term, visit, *, statements=()):
+    """Interpret a DAG bottom up, evaluating each shared node once by identity.
+
+    Earlier statements include computations whose results might be unused
+    but whose definedness must still be checked.
+    """
+    results = {}
+
+    def evaluate(node):
+        key = id(node)
+        if key not in results:
+            args = tuple(evaluate(x) for x in getattr(node, "args", ()))
+            # Retain the node even when statements is a generator.
+            results[key] = (node, visit(node, args))
+        return results[key][1]
+
+    for statement in statements:
+        evaluate(statement)
+    return evaluate(term)

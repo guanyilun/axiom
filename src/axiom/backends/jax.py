@@ -1,12 +1,11 @@
 """JAX interpretation of frozen array programs and typed linear expressions."""
 
-from functools import cache
-
 import jax
 import jax.numpy as jnp
 
 from ..ir import ONE, DirectSum, Scalar
 from ..numerics import _OPS
+from ..terms import fold
 
 
 def precision(dtype):
@@ -88,10 +87,9 @@ def operator_kernel(symbols, output, dtype):
         _, size = dimensions(symbols, args)
         env = dict(zip(symbols, args, strict=True))
 
-        @cache
-        def emit(node):
+        def emit(node, children):
             if isinstance(node, Scalar):
-                return emit(node.args[0])[0, 0]
+                return children[0][0, 0]
             if node.op == "var":
                 return env[node]
             if node.op == "id":
@@ -100,7 +98,7 @@ def operator_kernel(symbols, output, dtype):
                 return jnp.zeros(
                     (size(node.codomain), size(node.domain)), dtype=args[0].dtype
                 )
-            a, *rest = map(emit, node.args)
+            a, *rest = children
             if node.op == "diagonal":
                 return jnp.diag(a[:, 0])
             if node.op == "scale_rows":
@@ -120,6 +118,6 @@ def operator_kernel(symbols, output, dtype):
                 "sub": jnp.subtract,
             }[node.op](a, rest[0])
 
-        return emit(output)
+        return fold(output, emit)
 
     return kernel

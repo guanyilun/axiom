@@ -8,6 +8,7 @@ import sympy as sp
 from sympy.matrices.matrixbase import MatrixBase
 
 from .ir import ONE, DirectSum, Expr, Scalar, Space
+from .terms import fold
 
 
 def _dimension(space: Space, dimensions: dict[str, int]) -> int:
@@ -38,8 +39,12 @@ def evaluate(
     expr: Expr | Scalar, bindings: dict[str, MatrixBase], dimensions: dict[str, int]
 ) -> sp.Matrix | sp.Rational:
     """Evaluate an operator expression over exact rational matrices."""
+    return fold(expr, lambda node, args: _interpret(node, args, bindings, dimensions))
+
+
+def _interpret(expr, args, bindings, dimensions):
     if isinstance(expr, Scalar):
-        return evaluate(expr.args[0], bindings, dimensions)[0, 0]
+        return args[0][0, 0]
     if not isinstance(expr, Expr):
         raise TypeError("expr must be an axiom.ir Expr")
     m, n = _dimension(expr.codomain, dimensions), _dimension(expr.domain, dimensions)
@@ -53,33 +58,33 @@ def evaluate(
     elif op == "zero":
         out = sp.zeros(m, n)
     elif op == "inv":
-        a = evaluate(expr.args[0], bindings, dimensions)
+        a = args[0]
         if a.rows != a.cols or a.det() == 0:
             raise ValueError(
                 "inverse is undefined for a singular or nonsquare operator"
             )
         out = a.inv()
     elif op == "solve":
-        a = evaluate(expr.args[0], bindings, dimensions)
-        b = evaluate(expr.args[1], bindings, dimensions)
+        a = args[0]
+        b = args[1]
         if a.rows != a.cols or a.det() == 0:
             raise ValueError("solve is undefined for a singular or nonsquare operator")
         out = a.inv() * b
     elif op == "diagonal":
-        out = sp.diag(*evaluate(expr.args[0], bindings, dimensions))
+        out = sp.diag(*args[0])
     elif op in ("scale_rows", "scale_cols"):
-        a, b = (evaluate(x, bindings, dimensions) for x in expr.args)
+        a, b = args
         if op == "scale_rows":
             out = sp.Matrix(m, n, lambda i, j: a[i, 0] * b[i, j])
         else:
             out = sp.Matrix(m, n, lambda i, j: a[i, j] * b[j, 0])
     elif op == "columns":
-        left, right = (evaluate(x, bindings, dimensions) for x in expr.args)
+        left, right = args
         out = left.row_join(right)
     elif op == "transpose":
-        out = evaluate(expr.args[0], bindings, dimensions).T
+        out = args[0].T
     elif op in ("mul", "add", "sub"):
-        a, b = (evaluate(x, bindings, dimensions) for x in expr.args)
+        a, b = args
         out = a * b if op == "mul" else (a + b if op == "add" else a - b)
     else:
         raise ValueError(f"unknown expression operation {op!r}")

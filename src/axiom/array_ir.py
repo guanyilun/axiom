@@ -7,7 +7,7 @@ from fractions import Fraction
 
 from . import array_ops
 from .series import Series, pointwise
-from .terms import Sort, Term
+from .terms import Sort, Term, fold
 
 
 @dataclass(frozen=True)
@@ -31,18 +31,10 @@ def formal_sort(value):
 
 
 @dataclass(frozen=True)
-class Instruction:
-    op: str
-    args: tuple[int, ...]
-    value: object = None
-
-
-@dataclass(frozen=True)
 class Program:
     arity: int
-    instructions: tuple[Instruction, ...]
-    result: int
-    expression: ArrayTerm | None = None
+    statements: tuple[ArrayTerm, ...]
+    expression: ArrayTerm
 
     def evaluate(
         self,
@@ -54,15 +46,17 @@ class Program:
         literal=Fraction,
         obligations=None,
         expansions=None,
-        terms=None,
+        capture=False,
     ):
         if len(inputs) != self.arity:
             raise TypeError("wrong number of arguments")
-        slots = list(inputs)
-        for node in self.instructions:
-            args = [slots[i] for i in node.args]
+        typed = {}
+
+        def visit(node, args):
             op, value = node.op, node.value
-            if op == "call":
+            if op == "input":
+                out = inputs[value]
+            elif op == "call":
                 out = call(value, args)
             elif op == "tuple":
                 out = tuple(args)
@@ -88,21 +82,30 @@ class Program:
                 out = arithmetic(ast.Pow(), args[0], value)
             else:
                 out = arithmetic(value(), *args)
-            if terms is not None:
+            if capture:
                 sort = Sort("predicate") if op == "compare" else formal_sort(out)
-                terms.append(
-                    ArrayTerm(op, tuple(terms[i] for i in node.args), sort, value)
+                typed[id(node)] = ArrayTerm(
+                    op, tuple(typed[id(arg)] for arg in node.args), sort, value
                 )
-            slots.append(out)
-        return slots[self.result]
+            return out
+
+        result = fold(self.expression, visit, statements=self.statements)
+        if capture:
+            return result, Program(
+                self.arity,
+                tuple(typed[id(x)] for x in self.statements),
+                typed[id(self.expression)],
+            )
+        return result
 
 
 def parse(fn, params, body, predicate, operators):
     """Capture calls by identity once, before either backend runs."""
-    env = {name: i for i, name in enumerate(params)}
+    pending = Sort("unresolved")
+    env = {name: ArrayTerm("input", (), pending, i) for i, name in enumerate(params)}
     scope = inspect.getclosurevars(fn)
     bindings = {**scope.globals, **scope.nonlocals}
-    instructions = []
+    statements = []
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -118,8 +121,7 @@ def parse(fn, params, body, predicate, operators):
         return None
 
     def push(op, args=(), value=None):
-        instructions.append(Instruction(op, tuple(args), value))
-        return len(params) + len(instructions) - 1
+        return ArrayTerm(op, tuple(args), pending, value)
 
     def emit(n):
         if isinstance(n, ast.Name) and n.id in env:
@@ -177,11 +179,12 @@ def parse(fn, params, body, predicate, operators):
         ):
             raise ValueError("expected straight-line local assignments")
         env[stmt.targets[0].id] = emit(stmt.value)
+        statements.append(env[stmt.targets[0].id])
     expr = body[-1].value
     if predicate and (not isinstance(expr, ast.Compare) or len(expr.ops) != 1):
         raise TypeError("expected a scalar comparison")
     result = emit(expr)
-    return Program(len(params), tuple(instructions), result)
+    return Program(len(params), tuple(statements), result)
 
 
 def _formal(node, args, obligations, expansions):

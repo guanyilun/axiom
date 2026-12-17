@@ -1,5 +1,6 @@
 import os
 import unittest
+from dataclasses import replace
 from importlib.util import find_spec
 
 import axiom as ax
@@ -12,6 +13,17 @@ i, j = ax.Int("i"), ax.Int("j")
 
 
 class Terms(unittest.TestCase):
+    def test_shared_graph(self):
+        shared = P @ x
+        seen = []
+
+        def visit(node, args):
+            seen.append(node)
+            return 1 + sum(args)
+
+        self.assertEqual(ax.fold(shared + shared, visit), 7)
+        self.assertEqual(seen.count(shared), 1)
+
     def test_substitution(self):
         self.assertEqual(ax.substitute(i - j, {i: j, j: 1}), j - 1)
         self.assertEqual(ax.substitute(P @ x, {x: y}), P @ y)
@@ -66,6 +78,57 @@ class Rewrites(unittest.TestCase):
         self.assertEqual(
             choose(P @ (x + y), cost=lambda t: -len(list(ax.walk(t)))).output, total
         )
+
+    def test_replay_reuses_one_lemma_at_distinct_paths(self):
+        total = P @ x + P @ y
+        chosen = ax.plan((P, x, y), total + total, rules=(self.rule,))
+        self.assertEqual([step.path for step in chosen.applications], [(0,), (1,), ()])
+        report = chosen.verify()
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+        self.assertEqual(report.source.count("theorem rewriteLemma"), 1)
+        self.assertEqual(report.source.count("congrArg"), 2)
+        self.assertIn("Eq.trans chain1 change2", report.source)
+
+    def test_replay_rejects_wrong_occurrence(self):
+        total = P @ x + P @ y
+        chosen = ax.plan((P, x, y), total + total, rules=(self.rule,), max_candidates=2)
+        (step,) = chosen.applications
+        broken = replace(chosen, applications=(replace(step, path=(1,)),))
+        self.assertEqual(broken.verify().status, "UNKNOWN")
+
+    def test_backward_replay_and_builtin_lowering(self):
+        chosen = ax.plan(
+            (P, x, y),
+            P @ (x + y),
+            rules=(self.rule,),
+            cost=lambda term: -len(tuple(ax.walk(term))),
+        )
+        report = chosen.verify()
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+        self.assertIn("Eq.symm (rewriteLemma", report.source)
+        weights = ax.vector("w", Y)
+        A = ax.diagonal(weights) @ P
+        mixed = ax.plan(
+            (weights, P, x, y), A @ x + A @ y, rules=(self.rule,), optimize=True
+        )
+        self.assertEqual(mixed.rules, ("factor", "associate_vector", "scale_rows"))
+        report = mixed.verify()
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+
+    def test_replay_transfers_solve_obligations(self):
+        @ax.theorem(requires=lambda A, b: ax.invertible(A))
+        def cancel(A, b):
+            return ax.equal(A @ ax.solve(A, b), b)
+
+        A = ax.LinearOperator("A", X, X)
+        rule = ax.register_rewrite(cancel, A, x)
+        original = ax.solve(A, A @ ax.solve(A, x))
+        chosen = ax.plan((A, x), original, rules=(rule,))
+        self.assertEqual(chosen.output, ax.solve(A, x))
+        self.assertEqual(chosen.applications[0].premises, (ax.invertible(A),))
+        report = chosen.verify()
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+        self.assertEqual(report.obligations[0].kind, "definedness")
 
     def test_guarded_integer(self):
         @ax.theorem(requires=lambda i, j: ax.equal(i, j))

@@ -156,22 +156,17 @@ def _lower(
     if key not in programs:
         programs[key] = array_ir.parse(fn, *_program(fn), predicate, operators)
     program = programs[key]
-    terms = None
-    if arithmetic is None and program.expression is None:
-        terms = [
-            array_ir.ArrayTerm("input", (), array_ir.formal_sort(value), i)
-            for i, value in enumerate(values)
-        ]
+    capture = arithmetic is None and program.expression.sort.kind == "unresolved"
     result = program.evaluate(
         values,
         call,
         arithmetic=arithmetic,
         obligations=obligations,
         expansions=expansions,
-        terms=terms,
+        capture=capture,
     )
-    if terms is not None:
-        programs[key] = replace(program, expression=terms[program.result])
+    if capture:
+        result, programs[key] = result
     return result
 
 

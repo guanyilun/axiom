@@ -77,7 +77,7 @@ Only select a trusted project, since Lake can execute its configuration.
 | Task | Names under `axiom` |
 |---|---|
 | Specify real programs | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
-| Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `substitute` |
+| Inspect expressions | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |
 | Declare and apply local rules | `theorem`, `register_rewrite`, `plan` |
 | Inspect contract goals | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | Verify and reuse proofs | `verify`, `Session`, `Report`, `PipelineReport` |
@@ -137,8 +137,27 @@ Declare conditions with `@ax.theorem(requires=...)`. Instantiated premises and
 inverse obligations must occur in the available facts. These include
 `ax.plan(..., requires=(... ,))` and definedness of the original expression.
 The plan's certificate assumes those facts, checks definedness of its output
-and proves equality to the original. Lean checks the final statement afresh.
-A registered rule alone cannot guarantee that automation will prove a larger goal.
+and proves equality to the original. Inspect `choice.applications` for the
+selected steps. Each records its arguments, premises, direction, resulting
+expression and a path of zero-based child indices. An empty path selects the
+root. For example, the following search factors each half of a sum and then
+factors the whole expression.
+
+```python
+total = A @ x + A @ y
+choice = ax.plan((A, x, y), total + total, rules=(rule,))
+assert [step.path for step in choice.applications] == [(0,), (1,), ()]
+report = choice.verify()
+assert report.status == "PROVED"
+print(report.source)
+```
+
+Lean checks each distinct specialized lemma once per generated proof. It
+applies that lemma to the recorded arguments and premises, lifts equalities
+through their surrounding expressions with `congrArg`, and composes the steps
+by transitivity. Built-in lowering and definedness still use automation.
+The Python search supplies a proposed proof sequence. A wrong occurrence
+can fail verification even if another proof of the final equality exists.
 
 Search on integer and operator expressions visits at most `max_candidates=32`
 distinct expressions by default, including the original. It uses breadth-first
@@ -152,9 +171,27 @@ to require proofs of the original contract and final plan before execution.
 JIT takes premises from the original contract. With verification disabled,
 the final plan remains unchecked. Inspect `kernel.ir.expression` for the
 original expression and `kernel.plan.output` for the selected one.
-Array kernels also expose `kernel.ir.expression` for typed traversal. Array
-instructions and symbolic sum expansion still have separate interpreters,
-and custom rewrites currently apply only to integer and operator terms.
+Custom rewrites currently apply only to integer and operator terms.
+
+## Interpret an expression graph
+
+Array and operator kernels expose `kernel.ir.expression`. Use `ax.walk` to
+enumerate occurrences, or `ax.fold` to interpret each shared node once.
+The callback receives a node and the tuple of results from its children.
+
+```python
+def depth(node, children):
+    return 1 + max(children, default=0)
+
+print(ax.fold(choice.output, depth))
+```
+
+Array compilation retains the ordered assignment expressions as well as the
+return expression. The formal, exact and JAX interpreters visit assignments
+in order, including discarded results. This preserves definedness obligations
+for operations like division. Operator evaluation shares the same traversal
+in the exact and JAX backends. Array shape inference, symbolic sum expansion
+and the Lean translation of operators still use domain-specific logic.
 
 ## Inspect contract goals
 

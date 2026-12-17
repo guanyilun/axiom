@@ -6,7 +6,7 @@ from functools import cache
 from .contracts import Contract, Int, equal, invertible
 from .ir import ONE, Expr, Scalar
 from .lean import Report, check_contract
-from .rewrites import Rewrite, alternatives
+from .rewrites import Application, Rewrite, alternatives
 from .terms import walk
 
 
@@ -15,9 +15,10 @@ class Plan:
     output: Expr | Scalar | Int | int
     rules: tuple[str, ...]
     certificate: Contract
+    applications: tuple[Application, ...] = ()
 
     def verify(self) -> Report:
-        return check_contract(self.certificate)
+        return check_contract(self.certificate, applications=self.applications)
 
 
 def _lower(output):
@@ -84,18 +85,20 @@ def plan(
     for current in queue:
         if len(queue) >= max_candidates or not rules:
             break
-        for candidate, name in alternatives(current, rules, facts):
+        for step in alternatives(current, rules, facts):
+            candidate = step.result
             if candidate not in paths:
-                paths[candidate] = (*paths[current], name)
+                paths[candidate] = (*paths[current], step)
                 queue.append(candidate)
                 if len(queue) >= max_candidates:
                     break
     result = min(queue, key=cost)
-    applied = paths[result]
+    applications = paths[result]
+    applied = tuple(step.name for step in applications)
     if (optimize or not rules) and isinstance(result, (Expr, Scalar)):
         result, lowered = _lower(result)
         applied += lowered
     certificate = Contract(
         tuple(inputs), result, facts, _defined(result), (equal(result, output),)
     )
-    return Plan(result, applied, certificate)
+    return Plan(result, applied, certificate, applications)

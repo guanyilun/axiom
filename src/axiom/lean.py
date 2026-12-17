@@ -32,8 +32,17 @@ def _lean_project() -> Path:
     return project
 
 
-def translate(c):
-    imports, theorem, _ = _declaration(c, "program")
+def translate(c, *, applications=()):
+    lemmas = {}
+    declarations = []
+    for step in applications:
+        if step.lemma not in lemmas:
+            label = f"rewriteLemma{len(lemmas)}"
+            _, declaration, dims = _declaration(step.lemma, label)
+            lemmas[step.lemma] = (label, dims)
+            declarations.append(declaration)
+    imports, theorem, _ = _declaration(c, "program", replay=applications, lemmas=lemmas)
+    theorem = "".join(declarations) + theorem
     return f"{imports}\n\n{theorem}#print axioms program\n"
 
 
@@ -45,7 +54,16 @@ def matrix_library():
 
 
 def _declaration(
-    c, name, calls=(), dimensions=(), proofs=(), *, abstract=False, composition=None
+    c,
+    name,
+    calls=(),
+    dimensions=(),
+    proofs=(),
+    *,
+    abstract=False,
+    composition=None,
+    replay=(),
+    lemmas=None,
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -62,19 +80,26 @@ def _declaration(
             return "Int"
         return f"Matrix {space(e.codomain)} {space(e.domain)} ℝ"
 
-    def emit(e):
+    def emit(e, hole=None):
+        if hole == ():
+            return "z"
+
+        def child(i):
+            path = hole[1:] if hole and hole[0] == i else None
+            return emit(e.args[i], path)
+
         if type(e) is int:
             return f"({e} : Int)"
         if isinstance(e, Scalar):
-            return f"({emit(e.args[0])} 0 0)"
+            return f"({child(0)} 0 0)"
         if e in names:
             return names[e]
         if isinstance(e, Int):
             op = {"+": "+", "-": "-", "%": "%"}[e.name]
-            return f"({emit(e.args[0])} {op} {emit(e.args[1])})"
+            return f"({child(0)} {op} {child(1)})"
         if e.op in ("zero", "id"):
             return f"({int(e.op == 'id')} : {typ(e)})"
-        a, *rest = map(emit, e.args)
+        a, *rest = map(child, range(len(e.args)))
         if e.op == "diagonal":
             return f"(Matrix.diagonal (fun i => {a} i 0))"
         if e.op in ("scale_rows", "scale_cols"):
@@ -242,6 +267,38 @@ def _declaration(
         args.extend(f"h{i}" for i in range(len(c.requires)))
         args.extend(instantiations)
         links.append(f"  exact composeProof {' '.join(args)}\n")
+    if replay:
+        # The certificate is optimized = original. Build the forward proof
+        # one occurrence at a time, then reverse the complete chain.
+        before = c.ensures[0].args[1]
+        for i, step in enumerate(replay):
+            label, spaces = lemmas[step.lemma]
+            args = [dims.setdefault(s, f"d{len(dims)}") for s in spaces]
+            args.extend(map(emit, step.arguments))
+            args.extend(f"h{c.requires.index(p)}" for p in step.premises)
+            proof = f"({label} {' '.join(args)})" + ".2" * len(step.lemma.defined)
+            if step.backward:
+                proof = f"(Eq.symm {proof})"
+            if step.path:
+                focus = before
+                for index in step.path:
+                    focus = focus.args[index]
+                kind = (
+                    "Int"
+                    if type(focus) is int
+                    else "ℝ"
+                    if isinstance(focus, Scalar)
+                    else typ(focus)
+                )
+                proof = (
+                    f"congrArg (fun z : {kind} => {emit(before, step.path)}) {proof}"
+                )
+            links.append(
+                f"  have change{i} : {emit(before)} = {emit(step.result)} := {proof}\n"
+            )
+            chain = f"change{i}" if not i else f"Eq.trans chain{i - 1} change{i}"
+            links.append(f"  have chain{i} := {chain}\n")
+            before = step.result
     params = [f"({d} : ℕ)" for d in dims.values()] + params
     statement = " ∧\n    ".join(goals)
     binders = " ".join(params)
@@ -251,6 +308,14 @@ def _declaration(
         "  refine ⟨" + ", ".join(["?_"] * len(goals)) + "⟩\n" if len(goals) > 1 else ""
     )
     finish = f"{split}  all_goals {tactic}\n" if composition is None else ""
+    if replay:
+        # Only optional built-in lowering and definedness remain for automation.
+        finish = split + "".join(f"  · {tactic}\n" for _ in c.defined)
+        reverse = f"Eq.symm chain{len(replay) - 1}"
+        if before == c.output:
+            finish += f"  exact {reverse}\n"
+        else:
+            finish += f"  refine Eq.trans ?_ ({reverse})\n  {tactic}\n"
     theorem = f"""theorem {name} {binders} :
     {statement} := by
 {"".join(links)}{finish}"""
@@ -270,8 +335,8 @@ class Obligation:
 
         return tuple(
             dict.fromkeys(
-                name
-                for _, name in alternatives(
+                step.name
+                for step in alternatives(
                     self.expression, tuple(rules), self.assumptions
                 )
             )
@@ -309,8 +374,8 @@ def describe(c, report):
     return replace(report, obligations=tuple(items))
 
 
-def check_contract(c):
-    return describe(c, run_lean(c.lean(), "program"))
+def check_contract(c, *, applications=()):
+    return describe(c, run_lean(translate(c, applications=applications), "program"))
 
 
 def run_lean(source, theorem, *, folder=None, module=None):
