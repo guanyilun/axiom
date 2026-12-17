@@ -189,6 +189,60 @@ and injectivity premises can also exceed the current witness tactics.
 This search certifies failures of postconditions on defined inputs. It
 skips undefined points even though `ax.verify` also asks for definedness.
 
+## Discover properties and sufficient conditions
+
+`ax.discover` proposes properties from a captured program's types. It returns
+a dictionary of `Finding` objects. Each contains the exact `query`, its
+`report` and a shortcut to the report's `status`. For example, the sequential
+fit in the template experiment takes the second template as its data.
+A zero result would mean the fit removes that template completely.
+
+```python
+import axiom as ax
+from examples.template_removal import DIMS, FIXED, seq
+
+grid = {"dimensions": DIMS, "fixed": FIXED, "values": (1, 0), "limit": 8}
+finding = ax.discover(seq, properties="zero", **grid)["zero"]
+assert finding.status == "REFUTED"
+print(finding.report.counterexample["w"].T)  # [1, 1, 0]
+
+repair = ax.sufficient_conditions(finding.query, **grid)
+assert repair.status == "PROVED"
+for condition in repair.conditions:
+    print(condition.op, *condition.args)
+print(repair.example["w"].T)  # [1, 1, 1]
+```
+
+Omit `properties` to try all applicable templates or select names with a
+string or iterable. Integer and operator outputs support `zero`. Integers
+also support `nonnegative` and square operators support `self_adjoint`.
+For every input `x` matching the output sort and shape, `equals:x` asks
+whether the output equals that input. `idempotent:x` feeds the result back
+into the same argument, holds other inputs fixed and checks that the second
+call is defined and leaves the result unchanged.
+
+Both searches use the exact grid above. Supply dimensions for symbolic
+spaces. Only Lean can return `PROVED` or `REFUTED`. A proof also needs at
+least one exact passing example on the grid to screen out vacuous claims.
+This example is checked by the exact evaluator. Fixed bindings and grid
+sizes never become theorem assumptions. Use `ax.verify` directly to attempt
+a proof without a grid.
+
+`ax.sufficient_conditions` screens the original contract, then tries adding
+its total definedness requirements and up to `max_terms` extra predicates
+(default two). It considers zero equalities for total 1 × 1 products in the
+expression and strict or weak order comparisons between integer inputs or
+against zero. In this example it finds both fit invertibilities and
+`u.T @ diagonal(w) @ v = 0`. It retains the original hypotheses and goals.
+Inspect `repair.conditions` for just the added assumptions and `repair.query`
+for the complete conditional theorem.
+
+Search skips proposals that admit an observed failure or have no satisfying
+example. It returns the first proof within `max_attempts` verification calls
+(default eight). Conditions may be stronger than necessary. An `UNKNOWN`
+result leaves the question open, including when the grid misses all valid
+inputs or Lean cannot prove a candidate.
+
 ## JAX execution
 
 With the optional JAX extra, use `kernel = ax.jit(expanded, verify=True)`

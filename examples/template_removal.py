@@ -66,13 +66,9 @@ FIXED = {
     "v": sp.Matrix([-1, 0, 1]),
 }
 if __name__ == "__main__":
-    report = ax.find_counterexample(
-        query,
-        dimensions=DIMS,
-        fixed=FIXED,
-        values=(1, 0),
-        limit=8,
-    )
+    grid = {"dimensions": DIMS, "fixed": FIXED, "values": (1, 0), "limit": 8}
+    finding = ax.discover(seq, properties="zero", **grid)["zero"]
+    report = finding.report
     print("Sequential removal annihilates v", report.status)
     if report.status != "REFUTED":
         raise RuntimeError(report.diagnostics)
@@ -86,13 +82,13 @@ if __name__ == "__main__":
     assert seq_out == sp.Matrix([0, sp.Rational(1, 2), 1])
     assert joint_out == sp.zeros(3, 1)
 
-    conditional = ax.verify(restricted)
-    print(
-        "Sequential removal with orthogonal templates and defined fits",
-        conditional.status,
-    )
+    conditional = ax.sufficient_conditions(finding.query, **grid)
     if conditional.status != "PROVED":
-        raise RuntimeError(conditional.diagnostics)
+        raise RuntimeError(conditional.report.diagnostics)
+    print("Sequential removal under inferred conditions", conditional.status)
+    for condition in conditional.conditions:
+        print(" ", condition.op, *condition.args)
+    print("Satisfying mask", conditional.example["w"].T)
 
     theorem = ax.verify(joint_property())
     print("Joint removal annihilates T @ c under Gram invertibility", theorem.status)

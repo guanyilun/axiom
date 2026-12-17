@@ -40,9 +40,12 @@ execution. `ax.find_counterexample` checks bounded rational grid witnesses
 with Lean. The first experiment, `examples/template_removal.py`, refutes
 sequential template removal and proves joint removal for template-span data
 when the Gram matrix is invertible. No invertibility of the mask is needed.
-Lean also proves the sequential claim under supplied weighted orthogonality
-and individual fit invertibility. This is a regression case for future
-sufficient-condition discovery.
+`ax.discover` generates type-directed property queries. The bounded
+`ax.sufficient_conditions` search recovers weighted orthogonality from
+scalar products in the graph and fit invertibility from domain obligations.
+Lean proves the conditional claim. The exact evaluator supplies a satisfying
+input. Further work includes discovering new templates, minimizing conditions
+and certifying satisfiability in Lean.
 Abstract operators are currently symbolic matrices with stated assumptions.
 General external primitive contracts, array capture through this API and
 direct-sum witness certificates remain open.

@@ -18,8 +18,11 @@ map made entirely of the second template.
 For templates `[1, 1, 1]` and `[-1, 0, 1]`, search finds mask `[1, 1, 0]`.
 Lean checks that the proposed universal property fails. Exact arithmetic
 gives the sequential residual `[0, 1/2, 1]`. A joint fit leaves zero.
-Lean also proves the sequential claim under the additional conditions that
-both fits are defined and the templates satisfy `u.T @ W @ v = 0`.
+[Property discovery](LIBRARY.md#discover-properties-and-sufficient-conditions)
+finds sufficient conditions for the sequential claim. Both fits must be
+defined for the proposed proof, and the search adds `u.T @ W @ v = 0`.
+Lean proves the resulting theorem. The full mask `[1, 1, 1]` satisfies
+the inferred conditions.
 A separate Lean proof shows that joint fitting removes any input of the form
 `T @ c` whenever `T.T @ W @ T` is invertible. The mask itself may be singular.
 

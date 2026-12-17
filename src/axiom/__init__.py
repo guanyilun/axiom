@@ -16,6 +16,7 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
+from .discovery import Finding, discover, sufficient_conditions
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .exact import certify_injectivity, check_certificate, evaluate
 from .ir import (
@@ -49,6 +50,7 @@ __all__ = [
     "Component",
     "Contract",
     "Expr",
+    "Finding",
     "Int",
     "Kernel",
     "LinearOperator",
@@ -78,6 +80,7 @@ __all__ = [
     "columns",
     "contract",
     "diagonal",
+    "discover",
     "equal",
     "evaluate",
     "find_counterexample",
@@ -98,6 +101,7 @@ __all__ = [
     "sort_of",
     "spec",
     "substitute",
+    "sufficient_conditions",
     "sum",
     "theorem",
     "trace",
