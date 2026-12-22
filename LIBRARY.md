@@ -416,43 +416,6 @@ denominators for scalars and symbolic vectors. Random denominators are
 unsupported. Lean must also prove integrability of the result. An `UNKNOWN`
 status means the proof did not close and does not refute the claim.
 
-### Transfer a first moment to a captured estimator
-
-Run this example from the checkout. The [scientific claim](examples/unbiased.py)
-assumes fixed inputs `x, a, w`, observations `y = a*x + noise`, positive
-`sum(w*x**2)`, and integrable noise with zero mean in each component.
-
-```python
-import axiom as ax
-from axiom.frontends.python import from_source
-from examples.least_squares import fit_spec, positive
-from examples.unbiased import unbiased
-from examples.weighted_fit import weighted_fit
-
-program = weighted_fit()
-guard = from_source(positive, program.inputs)
-claim = unbiased.on(program, against=fit_spec, requires=guard)
-report = ax.Session().verify(claim)
-assert report.status == "PROVED" and report.composition_checked
-print(report.dependencies)
-```
-
-The final theorem `implementedMoment` proves the domain condition at every
-outcome, integrability of the captured result and its mean under the same
-probability measure. The two child reports check the reference moment and
-the program's equality to the reference on the supplied guard. Lean must
-also prove the guard from the scientific assumptions. For instance, a
-zero mean alone cannot justify requiring positive noise at every outcome.
-
-The theorem must compare `ax.expect(spec(...))` with a deterministic target.
-The selected `spec` must be that direct call and must also work with
-`from_source`. The estimator returns a real scalar. Inputs may be real
-scalars or vectors of one shared symbolic length. The optional guard is a
-total predicate program on the same ordered variables. Coverage currently
-means every outcome, including those of probability zero. The result applies
-to exact arithmetic. Numerical execution and data-dependent weights need
-their own analysis.
-
 ## Lean setup
 
 Formal verification uses a trusted Lake project with mathlib. To use the pinned

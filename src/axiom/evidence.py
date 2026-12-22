@@ -62,7 +62,7 @@ def _formal(report, sources):
     trusted = []
     if report.theorem:
         trusted = ["Lean kernel and imports", "Axiom translation to Lean"]
-    if report.scope in ("program_correctness", "implementation_moment"):
+    if report.scope == "program_correctness":
         trusted.append("The frozen program represents the intended computation")
     if any(a.reused for a in report.artifacts):
         trusted.append("Local compiled helper cache")
@@ -73,7 +73,6 @@ def _formal(report, sources):
     elif dependencies and report.scope in (
         "program_correctness",
         "implementation_property",
-        "implementation_moment",
     ):
         composition = "unproved"
     elif dependencies:

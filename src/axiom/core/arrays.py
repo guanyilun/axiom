@@ -108,20 +108,18 @@ RELATIONS = ("eq", "ne", "lt", "le", "gt", "ge")
 class Moment(Expr):
     """``expect(term) relation rhs`` on the shared outcome of a theorem.
 
-    A premise is an assumption about an input's mean. The arguments of a
-    direct call to the reference specification follow ``term`` and ``rhs``.
+    A premise is an assumption about an input's mean.
     """
 
     relation: str
     premise: bool
     term: Expr
     rhs: Expr
-    actuals: tuple[Expr, ...] = ()
     sort = BOOL
 
     @property
     def children(self):
-        return (self.term, self.rhs, *self.actuals)
+        return (self.term, self.rhs)
 
     def __post_init__(self):
         if self.relation not in RELATIONS:

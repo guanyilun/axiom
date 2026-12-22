@@ -2,9 +2,7 @@
 
 # ruff: noqa: F821 -- "n" is the shared symbolic vector length.
 import axiom as ax
-from axiom.frontends.python import from_source
-from examples.least_squares import fit_spec, positive
-from examples.weighted_fit import weighted_fit
+from examples.least_squares import fit_spec
 
 
 @ax.spec
@@ -22,15 +20,8 @@ def unbiased(
     return ax.expect(fit_spec(x, y, w)) == a
 
 
-def implemented_unbiased():
-    """Bind the claim to the same frozen estimator used for numerical lowering."""
-    program = weighted_fit()
-    guard = from_source(positive, program.inputs)
-    return unbiased.on(program, against=fit_spec, requires=guard)
-
-
 if __name__ == "__main__":
-    report = ax.verify(implemented_unbiased())
+    report = ax.verify(unbiased)
     print(report.status)
     if report.status != "PROVED":
         raise RuntimeError(report.diagnostics)

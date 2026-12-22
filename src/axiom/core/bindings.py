@@ -94,8 +94,8 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return Assume(a)
         case Tuple(), _:
             return Tuple(tuple(children))
-        case Moment(), (term, rhs, *actuals):
-            return replace(expr, term=term, rhs=rhs, actuals=tuple(actuals))
+        case Moment(), (term, rhs):
+            return replace(expr, term=term, rhs=rhs)
         case _ if "args" in getattr(expr, "__dataclass_fields__", ()):
             # Integer literals among the operands stay in place.
             fresh = iter(children)

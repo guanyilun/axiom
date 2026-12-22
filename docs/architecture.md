@@ -349,23 +349,6 @@ bound independently of the Python arithmetic. Its proof includes the general
 theorem. Concrete replay is intended for small inputs. The general theorem
 uses symbolic lengths and avoids enumerating samples.
 
-## First moments of captured programs
-
-The [transfer pass](../src/axiom/moment_transfer.py) connects a source theorem
-to a frozen program. The probability reader preserves the actual arguments
-of the selected call, including their dependence on the shared outcome.
-The program reader lowers the same specification on the program's formal
-variables. Lean checks equality of those two readings after instantiation.
-
-For a reference estimator `f`, a program `p`, and data `d(ω)`, the final
-certificate establishes the guard for every `ω`. It applies `programCorrect`
-at `d(ω)` and uses function extensionality to identify the two random
-variables. Rewriting by that equality transfers both integrability and the
-first moment. A successful pair of child proofs alone cannot certify this
-step. The [tests](../tests/foundations/test_moment_transfer.py) include a
-stronger guard, a changed numerator, a mismatched spec and a separately
-written Lean statement for weighted least squares.
-
 ## Where the tests are
 
 - **Native scalar capture.** The [tracing tests](../tests/foundations/test_tracing.py)

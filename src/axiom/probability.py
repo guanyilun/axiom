@@ -16,7 +16,6 @@ from .equivalence import (
     _validate,
 )
 from .lean import Report, run_lean
-from .program import Program
 from .series import Series
 
 
@@ -43,21 +42,6 @@ def assume(condition):
 @dataclass(frozen=True)
 class MomentClaim:
     body: Callable
-    reference: Callable | None = None
-    implementation: Program | None = None
-    guard: Program | None = None
-
-    def on(self, implementation, *, against, requires=None):
-        """Transfer the expected value of a direct spec call to a frozen program."""
-        if not isinstance(implementation, Program):
-            raise TypeError("expected a frozen Program")
-        if not getattr(against, "__axiom_spec__", False):
-            raise TypeError("against must be an @ax.spec function")
-        if requires is not None and not isinstance(requires, Program):
-            raise TypeError("requires must be a predicate Program")
-        return replace(
-            self, implementation=implementation, reference=against, guard=requires
-        )
 
 
 def theorem(body):
@@ -84,9 +68,7 @@ def _input(annotation):
 
 
 class _Moments:
-    def __init__(self, reference):
-        self.reference = reference
-        self.arguments = ()
+    def __init__(self):
         self.premises = []
         self.integrable = []
         self.params = []
@@ -124,15 +106,12 @@ class _Moments:
             if defined not in self.premises:
                 raise ValueError("mean assumptions must refer to a Random input")
         else:
-            if self.reference is not None and vector:
-                raise TypeError("moment transfer requires a scalar estimator")
-            self.conclusion = (term, operator, rhs)
             self.integrable.append(defined)
         return prefix + _comparison(f"(∫ ω, {term} ∂μ)", operator, rhs)
 
 
-def _compile(body, reference=None):
-    ctx = _Moments(reference)
+def _compile(body):
+    ctx = _Moments()
     labels, _ = _program(body)
     values = [
         ctx.variable(i, body.__annotations__.get(k)) for i, k in enumerate(labels)
@@ -248,18 +227,12 @@ def _check(source, theorem, scope, premises, cache):
     return proof
 
 
-def verify_moment(claim, cache=None, artifact_dir=None):
-    scope = "first_moment" if claim.implementation is None else "implementation_moment"
+def verify_moment(claim, cache=None):
+    scope = "first_moment"
     try:
-        ctx, obligations, result = _compile(claim.body, claim.reference)
+        ctx, obligations, result = _compile(claim.body)
         source = _source(ctx, obligations, result)
         premises = ("IsProbabilityMeasure μ", *ctx.premises)
-        if claim.implementation is not None:
-            from .moment_transfer import transfer
-
-            return transfer(
-                claim, ctx, obligations, source, premises, cache, artifact_dir
-            )
     except (ValueError, TypeError, SyntaxError, OSError, OverflowError) as exc:
         return Report("UNSUPPORTED", "", str(exc), scope=scope)
     return _check(source, "momentProof", scope, premises, cache)

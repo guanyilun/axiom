@@ -343,10 +343,7 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
         if kind is Apply:
             node = Apply(parameters["function"], nodes, value_sort(value))
         elif kind is Moment:
-            term, rhs, *actuals = nodes
-            node = Moment(
-                parameters["relation"], parameters["premise"], term, rhs, tuple(actuals)
-            )
+            node = Moment(parameters["relation"], parameters["premise"], *nodes)
         elif kind is Constant:
             node = Constant(parameters["value"])
         elif kind in (Binary, Unary):
@@ -428,22 +425,7 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
         if isinstance(left, ast.Call) and resolve(left.func) is expect:
             if left.keywords or len(left.args) != 1:
                 raise TypeError("expect takes one positional expression")
-            arg = left.args[0]
-            actuals = ()
-            if not premise and probability.reference is not None:
-                if (
-                    not isinstance(arg, ast.Call)
-                    or arg.keywords
-                    or resolve(arg.func) is not probability.reference
-                ):
-                    raise ValueError(
-                        "expect must directly call the selected specification"
-                    )
-                actuals = tuple(emit(x) for x in arg.args)
-                term = build(Apply, {"function": probability.reference}, actuals)
-            else:
-                term = emit(arg)
-            children = (term, emit(rhs), *actuals)
+            children = (emit(left.args[0]), emit(rhs))
             if type(op) not in RELATIONS and not dry:
                 raise ValueError("unsupported comparison")
             return build(

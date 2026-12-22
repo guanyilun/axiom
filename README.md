@@ -100,4 +100,4 @@ and [roadmap](MEMORY.md) for more.
 
 ## Scientific verification
 
-[Verify the first moment of a captured estimator](LIBRARY.md#transfer-a-first-moment-to-a-captured-estimator) and [export its proof evidence](LIBRARY.md#inspect-and-export-verification-evidence). The [unbiasedness example](examples/unbiased.py) checks weighted least squares with correlated, mean-zero noise.
+[Verify a first moment](LIBRARY.md#first-moments) and [export proof evidence](LIBRARY.md#inspect-and-export-verification-evidence). The [unbiasedness example](examples/unbiased.py) checks the weighted least-squares specification with correlated, mean-zero noise.

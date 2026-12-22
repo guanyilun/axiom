@@ -266,7 +266,7 @@ class Session:
         if isinstance(components, MomentClaim):
             if inputs or requires is not None or ensures is not None:
                 raise TypeError("give inputs and assumptions in the theorem")
-            return verify_moment(components, self._proved, self._artifact_dir)
+            return verify_moment(components, self._proved)
         if isinstance(components, Theorem):
             from .equivalence import verify_equivalence
 

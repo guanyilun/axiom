@@ -93,8 +93,6 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         return args[0]
     if kind is Moment:
         operator = _AST[params["relation"]]
-        if not params["premise"]:
-            ctx.probability.arguments = tuple(args[2:])
         return ctx.probability.moment(args[0], operator(), args[1], params["premise"])
     if kind is Tuple:
         return tuple(args)
