@@ -47,8 +47,6 @@ from .modular import Component, PipelineReport, Session, primitive, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
 from .operator_calls import ExternalLaw
 from .optimization import Optimization, Trial, optimize
-from .probability import Random, assume, expect
-from .probability import theorem as moment
 from .proposals import Proof
 from .rewrites import register_rewrite, theorem
 from .theorem import Theorem
@@ -78,7 +76,6 @@ __all__ = [
     "Predicate",
     "Program",
     "Proof",
-    "Random",
     "Real",
     "Report",
     "Session",
@@ -90,7 +87,6 @@ __all__ = [
     "Trial",
     "Vector",
     "__version__",
-    "assume",
     "audit",
     "capture",
     "certify_injectivity",
@@ -104,7 +100,6 @@ __all__ = [
     "equal",
     "evaluate",
     "evidence",
-    "expect",
     "find_counterexample",
     "fold",
     "helper",
@@ -114,7 +109,6 @@ __all__ = [
     "inv",
     "invertible",
     "jit",
-    "moment",
     "optimize",
     "plan",
     "positive_definite",

@@ -1,9 +1,9 @@
-"""Indexing, transposes, calls, tuples and moment statements of source programs."""
+"""Indexing, transposes, calls and tuples of source programs."""
 
 from dataclasses import dataclass, field
 
 from .expressions import Expr
-from .types import BOOL, REAL, Linear, Matrix, Product, Sort, Vector
+from .types import REAL, Linear, Matrix, Product, Sort, Vector
 
 _INDEX = "expected an in-bounds, nonnegative literal index"
 
@@ -99,46 +99,3 @@ class Tuple(Expr):
 
     def __post_init__(self):
         self._inherit_space(*self.items)
-
-
-RELATIONS = ("eq", "ne", "lt", "le", "gt", "ge")
-
-
-@dataclass(frozen=True)
-class Moment(Expr):
-    """``expect(term) relation rhs`` on the shared outcome of a theorem.
-
-    A premise is an assumption about an input's mean.
-    """
-
-    relation: str
-    premise: bool
-    term: Expr
-    rhs: Expr
-    sort = BOOL
-
-    @property
-    def children(self):
-        return (self.term, self.rhs)
-
-    def __post_init__(self):
-        if self.relation not in RELATIONS:
-            raise ValueError("unsupported comparison")
-        self._inherit_space(*self.children)
-
-
-@dataclass(frozen=True)
-class Assume(Expr):
-    """A hypothesis of a theorem, evaluated in statement order."""
-
-    condition: Expr
-    sort = BOOL
-
-    @property
-    def children(self):
-        return (self.condition,)
-
-    def __post_init__(self):
-        self._inherit_space(self.condition)
-        if self.condition.sort is not BOOL:
-            raise TypeError("expected a predicate")

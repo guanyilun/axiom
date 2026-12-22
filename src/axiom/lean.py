@@ -625,11 +625,10 @@ def verify(
     lemmas=(),
 ):
     """Check a mathematical reference or a predicate contract."""
-    from .probability import MomentClaim
     from .program import Program as ScientificProgram
     from .theorem import Theorem as Property
 
-    if isinstance(fn, (ScientificProgram, MomentClaim, Property)):
+    if isinstance(fn, (ScientificProgram, Property)):
         from .modular import Session
 
         if forall or libraries or lemmas:

@@ -16,14 +16,12 @@ from ..core import (
     BOOL,
     REAL,
     Apply,
-    Assume,
     Binary,
     Constant,
     Expr,
     Index,
     Let,
     Matrix,
-    Moment,
     Power,
     Product,
     Transpose,
@@ -61,7 +59,6 @@ class Context:
     literal: Callable = Fraction
     obligations: list | None = None
     expansions: dict | None = None
-    probability: object = None
 
 
 def head(node: Expr) -> tuple[type, dict]:
@@ -77,9 +74,7 @@ def head(node: Expr) -> tuple[type, dict]:
             return Index, {"index": node.index}
         case Apply():
             return Apply, {"function": node.function}
-        case Moment():
-            return Moment, {"relation": node.relation, "premise": node.premise}
-        case Transpose() | Tuple() | Assume():
+        case Transpose() | Tuple():
             return type(node), {}
     raise TypeError(f"cannot interpret {type(node).__name__}")
 
@@ -88,12 +83,6 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
     """Evaluate one node from its operands' values."""
     if kind is Apply:
         return ctx.call(params["function"], args)
-    if kind is Assume:
-        ctx.probability.premises.append(args[0])
-        return args[0]
-    if kind is Moment:
-        operator = _AST[params["relation"]]
-        return ctx.probability.moment(args[0], operator(), args[1], params["premise"])
     if kind is Tuple:
         return tuple(args)
     if ctx.arithmetic is None:

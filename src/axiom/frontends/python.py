@@ -11,13 +11,11 @@ from ..array_ops import sum as vector_sum
 from ..core import (
     REAL,
     Apply,
-    Assume,
     Binary,
     Constant,
     Expr,
     Index,
     Let,
-    Moment,
     Power,
     Transpose,
     Tuple,
@@ -100,7 +98,7 @@ def _parse(fn):
 
 
 def program(fn):
-    """Shared source validation for existing array and probability lowering."""
+    """Shared source validation for array lowering."""
     _, names, body = _parse(fn)
     return names, body
 
@@ -280,9 +278,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
     return SourceTree(result, tuple(spans))
 
 
-def lower_program(
-    fn, params, body, values, ctx, predicate, operators, *, probability=None
-):
+def lower_program(fn, params, body, values, ctx, predicate, operators):
     """Lower the array subset of ``fn`` while evaluating it on ``values``.
 
     Returns the value and a typed program. Each statement is bound by a strict
@@ -290,11 +286,11 @@ def lower_program(
     evaluates it once and a discarded statement still runs.
     """
     # Report unsupported source before any evaluation, as a separate parse would.
-    _walk(fn, params, body, predicate, operators, probability, None, None)
-    return _walk(fn, params, body, predicate, operators, probability, values, ctx)
+    _walk(fn, params, body, predicate, operators, None, None)
+    return _walk(fn, params, body, predicate, operators, values, ctx)
 
 
-def _walk(fn, params, body, predicate, operators, probability, values, ctx):
+def _walk(fn, params, body, predicate, operators, values, ctx):
     from ..backends.interpret import ARITHMETIC, RELATIONS, step, value_sort
 
     dry = ctx is None
@@ -315,11 +311,7 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
     scope = inspect.getclosurevars(fn)
     bindings = {**scope.globals, **scope.nonlocals}
     statements = []
-    allowed = (
-        ("sum", "expect", "assume")
-        if probability is not None
-        else (operators or ("sum",))
-    )
+    allowed = operators or ("sum",)
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -342,8 +334,6 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
         value = step(kind, parameters, tuple(v for _, v in children), ctx)
         if kind is Apply:
             node = Apply(parameters["function"], nodes, value_sort(value))
-        elif kind is Moment:
-            node = Moment(parameters["relation"], parameters["premise"], *nodes)
         elif kind is Constant:
             node = Constant(parameters["value"])
         elif kind in (Binary, Unary):
@@ -414,43 +404,7 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
                 return build(Unary, {"op": "neg"}, [emit(n.operand)])
         raise ValueError(f"unsupported expression: {ast.unparse(n)}")
 
-    def comparison(expr, premise=False):
-        from ..probability import expect
-
-        if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
-            raise TypeError("expected a single comparison")
-        left = expr.left
-        rhs = expr.comparators[0]
-        op = expr.ops[0]
-        if isinstance(left, ast.Call) and resolve(left.func) is expect:
-            if left.keywords or len(left.args) != 1:
-                raise TypeError("expect takes one positional expression")
-            children = (emit(left.args[0]), emit(rhs))
-            if type(op) not in RELATIONS and not dry:
-                raise ValueError("unsupported comparison")
-            return build(
-                Moment,
-                {"relation": RELATIONS.get(type(op)), "premise": premise},
-                children,
-            )
-        if not premise:
-            raise TypeError("expected ax.expect(expression) on the left")
-        return binary(op, (emit(left), emit(rhs)), RELATIONS, "unsupported comparison")
-
     for stmt in body[:-1]:
-        if probability is not None and isinstance(stmt, ast.Expr):
-            from ..probability import assume
-
-            node = stmt.value
-            if (
-                isinstance(node, ast.Call)
-                and resolve(node.func) is assume
-                and not node.keywords
-                and len(node.args) == 1
-            ):
-                condition = comparison(node.args[0], True)
-                statements.append(("assumption", build(Assume, {}, [condition])))
-                continue
         if (
             not isinstance(stmt, ast.Assign)
             or len(stmt.targets) != 1
@@ -462,7 +416,7 @@ def _walk(fn, params, body, predicate, operators, probability, values, ctx):
     expr = body[-1].value
     if predicate and (not isinstance(expr, ast.Compare) or len(expr.ops) != 1):
         raise TypeError("expected a scalar comparison")
-    result, value = comparison(expr) if probability is not None else emit(expr)
+    result, value = emit(expr)
     if dry:
         return None
     for name, (node, _) in reversed(statements):

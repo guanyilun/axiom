@@ -240,8 +240,6 @@ class Session:
     def verify(
         self, components, *inputs, requires=None, ensures=None, forall=(), against=None
     ):
-        from .probability import MomentClaim, verify_moment
-
         context = _proof_context()
         if context is None or context != self._context:
             self.close()
@@ -250,7 +248,7 @@ class Session:
         from .program import Program
         from .theorem import Theorem
 
-        if forall and isinstance(components, (Program, MomentClaim, Theorem)):
+        if forall and isinstance(components, (Program, Theorem)):
             raise TypeError("forall requires an operator contract")
         if isinstance(components, Program):
             from .backends.programs import verify_program
@@ -263,10 +261,6 @@ class Session:
         if against is not None:
             raise TypeError("Session.verify accepts against only for a Program")
 
-        if isinstance(components, MomentClaim):
-            if inputs or requires is not None or ensures is not None:
-                raise TypeError("give inputs and assumptions in the theorem")
-            return verify_moment(components, self._proved)
         if isinstance(components, Theorem):
             from .equivalence import verify_equivalence
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Assume, Index, Moment, Transpose, Tuple
+from .arrays import Index, Transpose, Tuple
 from .expressions import Binary, Expr, Power, Require, Unary, Var
 from .traversal import sort_of
 from .types import BOOL
@@ -90,12 +90,8 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return replace(expr, body=a)
         case Index() | Transpose(), (a,):
             return replace(expr, arg=a)
-        case Assume(), (a,):
-            return Assume(a)
         case Tuple(), _:
             return Tuple(tuple(children))
-        case Moment(), (term, rhs):
-            return replace(expr, term=term, rhs=rhs)
         case _ if "args" in getattr(expr, "__dataclass_fields__", ()):
             # Integer literals among the operands stay in place.
             fresh = iter(children)

@@ -42,7 +42,7 @@ today. Partial operands are retained when cancellation would erase their checks.
 | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
 | `core/predicates.py` | Symbolic integers and named predicates of operator contracts |
 | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
-| `core/arrays.py` | Literal indexing, transposes, calls, tuples and moment statements of source programs |
+| `core/arrays.py` | Literal indexing, transposes, calls and tuples of source programs |
 | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
 
 The obligations layer depends on binding and traversal. Both use the
@@ -86,12 +86,14 @@ with `Binary("eq", a, b)`. Never branch on a symbolic value.
   `exists x, 1/x = 0` requires `forall x, x != 0` before its truth is considered.
   This conservative rule also excludes `exists x, 1/x = 1` over all reals.
   A future restricted-domain existential needs a separate specification.
-- Random sorts share one `ProbabilitySpace()` instance per theorem. Random
+- A `Random(value, space)` sort is a function of one outcome on a shared
+  `ProbabilitySpace()`. Two random variables on the same space are jointly
+  defined, not independent; no distributional assumption is implicit. Random
   expressions retain their space through predicates, binders, requirements and
-  expectations. Combining different spaces raises a type error. Random
-  inputs are assumed integrable as in the [semantics](semantics.md).
-  Products are not presumed integrable. Expectation creates an explicit
-  integrability goal for its operand.
+  expectations. Combining different spaces raises a type error. Random inputs
+  are integrable, componentwise for vectors. Products are not presumed
+  integrable, so an expectation creates an explicit integrability goal for
+  its operand. No public API constructs these claims yet.
 
 ```pycon
 >>> from axiom.core import ProbabilitySpace, Random, Unary, Vector

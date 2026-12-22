@@ -113,7 +113,6 @@ def _lower(
     arithmetic=None,
     operators=(),
     programs=None,
-    probability=None,
 ):
     if programs is None:
         programs = {}
@@ -122,7 +121,6 @@ def _lower(
         arithmetic,
         obligations=obligations,
         expansions=expansions,
-        probability=probability,
     )
     key = (fn, predicate)
     if key in programs:
@@ -134,7 +132,6 @@ def _lower(
         ctx,
         predicate,
         operators,
-        probability=probability,
     )
     return result
 

@@ -1,6 +1,6 @@
 """The one mathematical representation shared by frontends, transforms and backends."""
 
-from .arrays import Apply, Assume, Index, Moment, Transpose, Tuple
+from .arrays import Apply, Index, Transpose, Tuple
 from .bindings import (
     Let,
     Quantifier,
@@ -53,7 +53,6 @@ __all__ = [
     "ONE",
     "REAL",
     "Apply",
-    "Assume",
     "Binary",
     "Constant",
     "DirectSum",
@@ -65,7 +64,6 @@ __all__ = [
     "Linear",
     "LinearOperator",
     "Matrix",
-    "Moment",
     "Operator",
     "Power",
     "Predicate",

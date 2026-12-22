@@ -69,19 +69,6 @@ helper: it calls `fn` once with the supplied expressions and requires an
 expression result. Expressions are immutable. Using an expression as a Python
 truth value raises `TypeError`; it never performs an implicit comparison.
 
-### 1.4 Random inputs
-
-`Random[T]` denotes an integrable function on one arbitrary outcome space
-carrying one probability measure. For `T = Real` it is a real-valued
-(`Ω → ℝ`) function; for `T = Vector["n"]` it is `Ω → (Fin n → ℝ)`. Only
-those two inner shapes are supported in a moment theorem. Two `Random`
-inputs are functions of the same outcome, not independent draws. No
-independence, identical-distribution or Gaussian assumption is implicit.
-
-Integrability is componentwise: each random scalar must be integrable, and for
-a random vector each coordinate function must be integrable. For a fixed
-deterministic input, the value does not depend on the outcome.
-
 ## 2. Source language, bindings and calls
 
 ### 2.1 Source-backed programs
@@ -92,13 +79,11 @@ the same name, and must have a body ending in `return`. It may have positional
 parameters only, with no defaults, keyword-only parameters, `*args` or
 `**kwargs`. At most the declaration decorator is present. A leading docstring
 is ignored. Statements before the final return must be straight-line local
-assignments of one name, except that a moment theorem body may also contain
-`ax.assume(comparison)` statements. Branches, loops, side effects, nested
+assignments of one name. Branches, loops, side effects, nested
 definitions, exceptions and arbitrary expression statements are outside the
 source subset.
 
-`@ax.spec` and `@ax.implements` preserve ordinary Python calls. In contrast,
-`@ax.theorem` binds the decorated name to a non-callable `MomentClaim`.
+`@ax.spec` and `@ax.implements` preserve ordinary Python calls.
 Verification of these declarations reads source without executing the body.
 The separate operator tracing interface in section 1.3 executes a function
 on symbolic inputs.
@@ -140,10 +125,9 @@ every call. In the `@spec`/`@implements` route an undecorated Python helper, a m
 an external function or an opaque call is unsupported; it is not guessed or inlined.
 Recursive calls are rejected unless a future induction rule is supplied.
 
-The common Axiom constructs `ax.sum`, `ax.expect` and `ax.assume` are
-recognized only when they resolve to the imported `axiom` module. `ax.sum`
-reduces a finite tuple or symbolic vector total; `ax.expect` and `ax.assume`
-are legal only in the moment-theorem root described in section 5.3. Ordinary
+The Axiom construct `ax.sum` is recognized only when it resolves to the
+imported `axiom` module. It reduces a finite tuple or symbolic vector to its
+total. Ordinary
 Python comprehension, mutation, indexing with computed indices and dynamic
 lengths are not part of the source subset. Literal indices must be
 nonnegative, in bounds and constant integers; shape dimensions must be
@@ -249,23 +233,6 @@ the domain-coverage obligation `D(x) -> G_f(x)`. If the implementation proof fai
 the transferred claim is not proved. A cached reference proof never rescues
 an implementation or coverage failure.
 
-### 5.3 Moment theorems
-
-A `@ax.theorem` body denotes a first-moment claim. At least one `Random` input
-is required. Its annotations must use `Real` or `Vector["n"]`. The body is
-straight-line assignments, `ax.assume(comparison)` hypotheses and one final
-comparison. `ax.expect(expression)` must appear on the left of the final
-comparison, and the right side must be deterministic (contain no outcome
-variable). An assumption about an expectation must use `ax.expect` and must
-refer to a `Random` input; random denominator obligations are unsupported.
-
-For every probability space, fixed input and jointly defined integrable
-random input, the stated hypotheses **imply** definedness of the expressions,
-integrability of the quantity being averaged and the final comparison.
-For example, the shared-noise fixture assumes zero mean. Constant noise
-equal to one violates that premise and need not satisfy the conclusion.
-Require total premises in the new IR to prevent circular domain reasoning.
-
 ## 6. Public compatibility and status names
 
 The public import surface remains those names documented in `LIBRARY.md`,
@@ -301,7 +268,7 @@ the UTF-8 bytes of the named value. The required fields are:
 
 - `schema`: the literal `axiom-proof-artifact/1`.
 - `claim_id`: a stable identifier for the exact claim.
-- `kind`: `implementation`, `specification`, `moment` or `transfer`.
+- `kind`: `implementation`, `specification` or `transfer`.
 - `statement`: the exact universal statement, including sorts, binders,
   assumptions, definedness obligations and conclusion.
 - `assumptions`: ordered binder/assumption entries with stable identities.
@@ -408,27 +375,7 @@ nonzero obligation is not established; the expected status is `UNKNOWN`, not
 disequality obligation). A guard `x > 0` is admissible because it returns one
 total comparison. A guard containing a division is not admissible.
 
-### 8.3 Shared-noise fixture
-
-```python
-@ax.theorem
-def shared_noise(a: ax.Real, noise: ax.Random[ax.Real]):
-    ax.assume(ax.expect(noise) == 0)
-    return ax.expect(a + noise + noise) == a
-```
-
-Input meaning: `a` is one fixed real and `noise : Ω → ℝ` is one integrable
-random variable on one probability space, not two independent copies. The
-hypothesis is `∫ noise dμ = 0`; the conclusion is `∫ (a + noise + noise) dμ
-= a`, with integrability of the expression proved. Expected result:
-`PROVED`.
-
-Two inputs `n1`, `n2` of type `Random[Real]` are likewise two jointly defined
-functions on the same `Ω` and `μ`; the theorem does not assume their product
-is integrable or that `E[n1*n2] = E[n1]*E[n2]`. An independence-only claim is
-therefore not proved and is expected to be `UNKNOWN`, not silently accepted.
-
-### 8.4 Unsupported-call fixture
+### 8.3 Unsupported-call fixture
 
 ```python
 def helper(x):
@@ -450,7 +397,7 @@ returns `UNSUPPORTED` with the source diagnostic
 does not resolve to a recognized direct Axiom function gives an unsupported
 diagnostic of the form `expected a direct call to an Axiom function`.
 
-### 8.5 Theorem and guarded square fixture
+### 8.4 Theorem and guarded square fixture
 
 ```python
 @ax.spec
@@ -479,7 +426,7 @@ that implies `x > 0`, and that domain is itself total and admissible, the
 same transfer can be proved. A cached proof of the reference claim cannot
 repair the failed coverage obligation.
 
-### 8.6 Operator and predicate-interface fixture
+### 8.5 Operator and predicate-interface fixture
 
 ```python
 X = ax.Space("X")
@@ -503,7 +450,7 @@ the counterexample `{'i': 0, 'n': 2}` for the implementation that returns `i`
 and fails the equation. This route uses mathematical integers and its grid
 search supplies examples but never proves a universal statement.
 
-### 8.7 Pipeline and numerical fixtures
+### 8.6 Pipeline and numerical fixtures
 
 An explicit component chain `increment(x) = x + 1` followed by
 `decrement(y) = y - 1`, with `decrement` requiring `y > 0`, has the composition

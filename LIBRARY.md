@@ -382,40 +382,6 @@ operation, ambiguous comparison or possible zero denominator raises
 The Lean replay currently specializes to the weighted fit. A Python analysis
 alone does not produce a proof.
 
-## First moments
-
-```python
-import axiom as ax
-
-@ax.moment
-def shift(a: ax.Real, noise: ax.Random[ax.Real]):
-    ax.assume(ax.expect(noise) == 0)
-    return ax.expect(a + noise) == a
-
-report = ax.verify(shift)
-print(report.status)  # PROVED
-print(report.source)  # Includes the integrability hypothesis and goal
-```
-
-In this first version, `Random[T]` assumes integrable inputs. Each input is
-a function of the same outcome on an arbitrary probability space. For
-`Random[Vector["n"]]`, integrability and equality of expectations apply
-componentwise. Independence is never implicit. Ordinary inputs remain fixed.
-
-Use `@ax.moment` for a symbolic first-moment claim. With a `Random` input
-annotation, `@ax.theorem` also selects first-moment verification. State deterministic
-assumptions and means of individual random inputs with `ax.assume`. Return
-one comparison with `ax.expect(expression)` on the left and a deterministic
-target on the right. The body may call annotated `@ax.spec` functions.
-The verifier reads source without running the theorem. Both `ax.verify`
-and `Session.verify` accept these claims. The separate `ax.Theorem(...).on`
-interface applies to deterministic specification properties.
-
-Proof search targets affine expressions, finite sums and deterministic
-denominators for scalars and symbolic vectors. Random denominators are
-unsupported. Lean must also prove integrability of the result. An `UNKNOWN`
-status means the proof did not close and does not refute the claim.
-
 ## Lean setup
 
 Formal verification uses a trusted Lake project with mathlib. To use the pinned

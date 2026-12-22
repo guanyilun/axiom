@@ -121,25 +121,6 @@ def unseen_rational_split_bad(x):
     return 1 + 1 / x
 
 
-@ax.theorem
-def shared_noise_control(a: ax.Real, noise: ax.Random[ax.Real]):
-    ax.assume(ax.expect(noise) == 0)
-    return ax.expect(a + noise + noise) == a
-
-
-@ax.theorem
-def duplicate_noise_product_control(noise: ax.Random[ax.Real]):
-    ax.assume(ax.expect(noise) == 0)
-    return ax.expect(noise * noise) == 0
-
-
-@ax.theorem
-def two_noise_product_control(x: ax.Random[ax.Real], y: ax.Random[ax.Real]):
-    ax.assume(ax.expect(x) == 0)
-    ax.assume(ax.expect(y) == 0)
-    return ax.expect(x * y) == 0
-
-
 @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
 class ControlOracle(unittest.TestCase):
     def test_swapped_arguments_are_not_proved(self):
@@ -205,13 +186,6 @@ class ControlOracle(unittest.TestCase):
 
     def test_false_claim_is_not_proved(self):
         self.assertEqual(ax.verify(false_square_claim).status, "UNKNOWN")
-
-    def test_duplicate_noise_is_shared_not_independent(self):
-        self.assertEqual(ax.verify(shared_noise_control).status, "PROVED")
-        single = ax.verify(duplicate_noise_product_control)
-        self.assertEqual(single.status, "UNKNOWN")
-        self.assertIn("(x0 ω) * (x0 ω)", single.source)
-        self.assertEqual(ax.verify(two_noise_product_control).status, "UNKNOWN")
 
     def test_unseen_alternative_to_least_squares(self):
         self.assertEqual(ax.verify(unseen_rational_split_ok).status, "PROVED")

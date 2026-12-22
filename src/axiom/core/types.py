@@ -57,7 +57,7 @@ class Random:
         if not isinstance(self.space, ProbabilitySpace):
             raise TypeError("expected a probability space")
         if self.value is not REAL and self.value != Vector("n"):
-            raise TypeError("first moments require real scalars or symbolic vectors")
+            raise TypeError("random values must be real scalars or symbolic vectors")
 
 
 @dataclass(frozen=True)
