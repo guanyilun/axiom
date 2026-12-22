@@ -42,6 +42,82 @@ SPECS = {
             ("anp.sqrt(x)", "anp.sqrt(x) + 0", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    "abs": {
+        "inside": [(Fraction(-3, 2), sp.Rational(3, 2)), (0, 0), (Fraction(2), 2)],
+        "outside": [],
+        "claims": [
+            ("anp.abs(x * y)", "anp.abs(x) * anp.abs(y)", None, {"PROVED"}),
+            ("x * x", "anp.abs(x) * anp.abs(x)", None, {"PROVED"}),
+            ("x", "anp.abs(x)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "exp": {
+        "inside": [
+            (0, 1),
+            (Fraction(1), sp.E),
+            (Fraction(-1, 2), sp.exp(sp.Rational(-1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.exp(x + y)", "anp.exp(x) * anp.exp(y)", None, {"PROVED"}),
+            ("x + 1", "anp.exp(x)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "log": {
+        "inside": [
+            (Fraction(1), 0),
+            (Fraction(2), sp.log(2)),
+            (Fraction(1, 3), -sp.log(3)),
+        ],
+        "outside": [Fraction(0), Fraction(-1, 2)],
+        "claims": [
+            ("anp.log(x * x)", "anp.log(x) + anp.log(x)", "x > 0", {"PROVED"}),
+            ("x - 1", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
+            # Lean's log is total, so this proves only if the domain is missing.
+            ("anp.log(x)", "anp.log(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "sin": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.sin(1)),
+            (Fraction(-1, 2), -sp.sin(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            (
+                "1",
+                "anp.sin(x) * anp.sin(x) + anp.cos(x) * anp.cos(x)",
+                None,
+                {"PROVED"},
+            ),
+            (
+                "anp.sin(x + y)",
+                "anp.sin(x) * anp.cos(y) + anp.cos(x) * anp.sin(y)",
+                None,
+                {"PROVED"},
+            ),
+            ("x", "anp.sin(x)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "cos": {
+        "inside": [
+            (0, 1),
+            (Fraction(1), sp.cos(1)),
+            (Fraction(-1, 2), sp.cos(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            (
+                "anp.cos(x + y)",
+                "anp.cos(x) * anp.cos(y) - anp.sin(x) * anp.sin(y)",
+                None,
+                {"PROVED"},
+            ),
+            ("anp.cos(x)", "anp.cos(0 - x)", None, {"PROVED"}),
+            ("anp.sin(x)", "anp.sin(0 - x)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
 }
 
 

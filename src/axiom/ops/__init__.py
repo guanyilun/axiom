@@ -103,4 +103,5 @@ def lemmas_for(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(found))
 
 
-from . import sqrt as _sqrt  # noqa: F401  Register the built-in functions.
+# Register the built-in functions.
+from . import abs, cos, exp, log, sin, sqrt  # noqa: F401

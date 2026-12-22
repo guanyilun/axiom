@@ -39,6 +39,22 @@ def _tactic(goal, assumptions, candidates, competitor):
             # tracelessness.  Try only after the cheap linear tactics fail.
             hypotheses = ", ".join(f"h{i}" for i in range(len(assumptions)))
             tactic += f" | (field_simp <;> nlinarith [{hypotheses}])"
+        # Identities of registered functions, e.g. exp (a + b) = exp a * exp b:
+        # rewrite with the facts each function supplies, then normalize. A
+        # strict hypothesis 0 < t also supplies t ≠ 0, which log_mul needs.
+        lemmas = ops.lemmas_for(goal)
+        if lemmas:
+            facts = ", ".join(
+                (
+                    *lemmas,
+                    *(f"h{i}.ne'" for i, a in enumerate(assumptions) if " < " in a),
+                )
+            )
+            tactic += (
+                f" | (simp only [{facts}] <;> ring_nf)"
+                f" | (ring_nf <;> simp [{facts}] <;> ring_nf)"
+                f" | (simp [{facts}] <;> ring_nf)"
+            )
         # `grind` handles nonlinear polynomial identities that need a
         # hypothesis (e.g. trace = 0) and rational coefficients.
         return tactic + " | grind"

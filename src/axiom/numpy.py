@@ -3,6 +3,11 @@
 from .array_ops import sum
 from .ops import get as _get
 
+abs = _get("abs")
+cos = _get("cos")
+exp = _get("exp")
+log = _get("log")
+sin = _get("sin")
 sqrt = _get("sqrt")
 
-__all__ = ["sqrt", "sum"]
+__all__ = ["abs", "cos", "exp", "log", "sin", "sqrt", "sum"]
