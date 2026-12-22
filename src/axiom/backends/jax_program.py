@@ -9,6 +9,7 @@ operands rule out an exact zero.
 
 import operator
 
+from .. import ops
 from ..core import ONE, DirectSum
 from ..numerical import NumericalProgram
 
@@ -158,6 +159,12 @@ def run(program: NumericalProgram, args, *, check: bool):
             value = operands[0] * operands[1]
         elif op == "scale_cols":
             value = operands[0] * operands[1].T
+        elif ops.get(op) is not None:
+            function = ops.get(op)
+            (a,) = operands
+            value = getattr(jnp, function.jax)(a)
+            if check and function.valid is not None:
+                valid = valid & jnp.all(function.valid(jnp, a))
         else:
             value = _OPERATORS[op](*operands)
             if op == "eq":

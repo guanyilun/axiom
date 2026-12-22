@@ -7,6 +7,7 @@ from fractions import Fraction
 
 from .equivalence import _compile, _guard_args, _lower, _shapes
 from .lean import Report, verify
+from .ops import OutsideDomain
 
 _OPS = {
     ast.Add: operator.add,
@@ -25,6 +26,9 @@ _OPS = {
 
 
 def _rational(x):
+    if getattr(x, "is_Rational", None) is False:
+        # An irrational exact value, approximated far below any tolerance.
+        return Fraction(str(x.evalf(60)))
     if hasattr(x, "as_numer_denom"):
         a, b = x.as_numer_denom()
         return Fraction(int(a), int(b))
@@ -186,6 +190,8 @@ def _prepare(fn, rtol, atol):
             return NumericalReport(
                 "OUT_OF_DOMAIN", args, detail="Reference divides by zero"
             )
+        except OutsideDomain as exc:
+            return NumericalReport("OUT_OF_DOMAIN", args, detail=str(exc))
         try:
             with np.errstate(all="ignore"):
                 computed = np.asarray(fn(*args))

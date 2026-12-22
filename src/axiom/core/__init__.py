@@ -9,6 +9,8 @@ from .bindings import (
     replace_operand,
     substitute,
 )
+from .elementwise import Function, function
+from .elementwise import register as register_function
 from .expressions import Binary, Constant, Expr, Power, Require, Unary, Var
 from .obligations import obligations
 from .operators import (
@@ -58,6 +60,7 @@ __all__ = [
     "DirectSum",
     "Entry",
     "Expr",
+    "Function",
     "Index",
     "Int",
     "Let",
@@ -84,6 +87,7 @@ __all__ = [
     "diagonal",
     "fold",
     "free_vars",
+    "function",
     "identity",
     "integer",
     "inv",
@@ -91,6 +95,7 @@ __all__ = [
     "obligations",
     "operands",
     "rebuild",
+    "register_function",
     "replace_operand",
     "scalar",
     "shape_of",

@@ -14,13 +14,21 @@ class Architecture(unittest.TestCase):
     def test_core_dependencies(self):
         allowed = {
             "types": set(),
-            "expressions": {"types"},
+            "elementwise": set(),
+            "expressions": {"elementwise", "types"},
             "traversal": {"expressions", "types"},
             "predicates": {"expressions", "types"},
             "operators": {"expressions", "predicates", "types"},
             "arrays": {"expressions", "types"},
             "bindings": {"arrays", "expressions", "traversal", "types"},
-            "obligations": {"bindings", "expressions", "traversal"},
+            "obligations": {
+                "arrays",
+                "bindings",
+                "elementwise",
+                "expressions",
+                "traversal",
+                "types",
+            },
         }
         allowed["__init__"] = set(allowed)
         paths = list((PACKAGE / "core").glob("*.py"))

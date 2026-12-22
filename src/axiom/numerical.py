@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
 
+from . import ops
 from .core import (
     BOOL,
     ONE,
@@ -207,6 +208,8 @@ def lower(
                 return append(_OPERATORS[op], args)
             case Require():
                 return append("require", [emit(c, scope) for c in node.children])
+            case Unary(op=op) if ops.get(op) is not None:
+                return append(op, [emit(node.arg, scope)])
             case Unary(op="neg" | "not" | "sum") | Binary():
                 return append(node.op, [emit(c, scope) for c in node.children])
         raise TypeError(f"unsupported numerical expression: {type(node).__name__}")

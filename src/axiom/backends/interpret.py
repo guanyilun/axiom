@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Number
 
-from .. import array_ops
+from .. import array_ops, ops
 from ..core import (
     BOOL,
     REAL,
@@ -99,8 +99,10 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         if ctx.reduction:
             return ctx.reduction(args[0])
         return Fraction(array_ops.sum(args[0]))
-    if kind is Unary:
+    if kind is Unary and params["op"] == "neg":
         return -args[0]
+    if kind is Unary:
+        return ops.get(params["op"]).evaluate(args[0])
     if kind is Power:
         return ctx.arithmetic(ast.Pow(), args[0], params["exponent"])
     return ctx.arithmetic(_AST[params["op"]](), *args)
@@ -132,6 +134,8 @@ def _formal(kind, params, args, obligations, expansions):
         if not isinstance(a, tuple):
             raise TypeError("sum expects an array")
         return array_ops.reduce_sum(a)
+    if kind is Unary and params["op"] != "neg":
+        return _function_text(ops.get(params["op"]), a, obligations)
     if kind is Unary:
         return (
             pointwise(ast.Sub(), "(0 : ℝ)", a, None)
@@ -151,6 +155,18 @@ def _formal(kind, params, args, obligations, expansions):
             return pointwise(ast.Mult(), a, b, None).total(expansions)
         return pointwise(operator, a, b, exponent)
     return array_ops.binary(operator, a, b, exponent, obligations)
+
+
+def _function_text(function, a, obligations):
+    """Apply a function entrywise as Lean text, recording its domain conditions."""
+    if isinstance(a, tuple):
+        return tuple(_function_text(function, x, obligations) for x in a)
+    if not isinstance(a, str):
+        raise TypeError(f"{function.name} of symbolic vectors is unsupported")
+    condition = function.domain_text(a)
+    if condition is not None and obligations is not None:
+        obligations.append(condition)
+    return f"({function.lean} {a})"
 
 
 def evaluate(program, values, ctx: Context):

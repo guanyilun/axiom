@@ -78,6 +78,14 @@ class _Proxy:
     def _axiom_sum(self):
         return self._tape.record(Unary("sum", self._tape.operand(self)))
 
+    def _axiom_apply(self, name):
+        """Record a registered elementwise function such as ``anp.sqrt``."""
+        arg = self._tape.operand(self)
+        if arg.sort is not REAL:
+            # Backends of captured programs apply functions to real scalars.
+            raise TypeError(f"{name} expects a real scalar")
+        return self._tape.record(Unary(name, arg))
+
     def __matmul__(self, other):
         a, b = self._tape.operand(self), self._tape.operand(other)
         if a.sort != Vector("n") or b.sort != a.sort:

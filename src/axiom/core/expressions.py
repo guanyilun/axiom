@@ -6,6 +6,7 @@ from fractions import Fraction
 from functools import cached_property
 from typing import Literal
 
+from .elementwise import function
 from .types import (
     BOOL,
     INT,
@@ -162,7 +163,8 @@ def _fixed(sort: Sort) -> bool:
 
 @dataclass(frozen=True)
 class Unary(Expr):
-    op: Literal["sum", "expect", "integrable", "neg", "not"]
+    # Or the name of a registered elementwise function, such as "sqrt".
+    op: str
     arg: Expr
     sort: Sort = field(init=False)
 
@@ -185,6 +187,8 @@ class Unary(Expr):
             result = a
         elif self.op == "not" and a is BOOL:
             result = BOOL
+        elif function(self.op) is not None and (a is REAL or _fixed(a)):
+            result = a
         else:
             raise TypeError(f"invalid {self.op} operand: {a}")
         object.__setattr__(self, "sort", result)

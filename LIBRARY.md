@@ -355,6 +355,41 @@ The [weighted least-squares example](docs/architecture.md#weighted-least-squares
 uses the same interfaces for vectors with shared symbolic length. Supply
 `n` to `lower` to specialize the program for JAX.
 
+## Use elementwise functions
+
+`axiom.numpy` provides real functions that work in every layer: specifications,
+captured programs, Lean proofs, exact evaluation, JAX kernels and numerical
+audits. A partial function adds its definedness condition as a goal, as
+division adds a nonzero denominator.
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def shifted(x: ax.Real, y: ax.Real):
+    return x + y * y
+
+
+def nonnegative(x, y):
+    return x >= 0
+
+
+@ax.implements(shifted, requires=nonnegative)
+def via_sqrt(x, y):
+    return anp.sqrt(x) * anp.sqrt(x) + y * y
+```
+
+`ax.verify(via_sqrt)` proves `0 ≤ x` from the precondition and then the
+identity. Without `requires`, the definedness goal fails. Under `ax.jit`,
+`kernel.checked(...)` reports a false flag for arguments outside the domain.
+
+Available now: `sqrt` (domain `x ≥ 0`). Each function is one module in
+`src/axiom/ops/` that gives its Lean name, imports, domain, exact value, NumPy
+and JAX names and runtime check; `tests/test_ops.py` holds its reference points
+and Lean claims and runs the same checks for every registered function.
+
 ## Derive a conditional rounding bound
 
 Run this example from a checkout. It requires Lean for the replay and works
@@ -424,7 +459,7 @@ enables optional tests. Normal verification calls do not need that flag.
 | Build linear expressions | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
 | Select a measured implementation | `optimize`, `Optimization`, `Trial` |
-| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum` |
+| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy.sum`, `axiom.numpy.sqrt` |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
 
 ## Read a result

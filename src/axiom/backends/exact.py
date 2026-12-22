@@ -4,6 +4,7 @@ import operator
 from collections.abc import Mapping
 from fractions import Fraction
 
+from .. import ops
 from ..core import (
     BOOL,
     REAL,
@@ -96,6 +97,11 @@ def evaluate(
                 return -visit(node.arg, scope)
             case Unary(op="not"):
                 return not visit(node.arg, scope)
+            case Unary(op=op) if ops.get(op) is not None and node.sort is REAL:
+                try:
+                    return ops.get(op).evaluate(visit(node.arg, scope))
+                except ops.OutsideDomain as exc:
+                    raise DomainError(str(exc)) from exc
             case Binary():
                 a, b = visit(node.left, scope), visit(node.right, scope)
                 if node.op == "div" and b == 0:

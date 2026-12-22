@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 
+from .. import ops
 from ..core import (
     BOOL,
     REAL,
@@ -81,6 +82,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"(-{child(node.arg)})"
         case Unary(op="not"):
             return f"(¬ {child(node.arg)})"
+        case Unary(op=op) if ops.get(op) is not None and node.sort is REAL:
+            return f"({ops.get(op).lean} {child(node.arg)})"
         case Binary() if node.sort == _VECTOR:
 
             def at(arg):
@@ -133,4 +136,6 @@ def imports_for(parameters):
 
 def render(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Standalone Lean source. Only use result at inputs satisfying defined."""
-    return imports_for(parameters) + definitions(expr, parameters)
+    body = definitions(expr, parameters)
+    extra = "".join(f"import {m}\n" for m in ops.imports_for(body))
+    return imports_for(parameters) + extra + body

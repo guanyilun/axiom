@@ -1,5 +1,6 @@
 """Proof search for the real arithmetic fragment. Lean checks each candidate."""
 
+from . import ops
 from .lean import run_lean
 
 IMPORTS = """import Mathlib.LinearAlgebra.Matrix.PosDef
@@ -83,4 +84,6 @@ theorem realProof {params} {binders} :
 #print axioms realProof
 """
     )
-    return run_lean(source, "realProof")
+    # Functions such as Real.sqrt bring their own modules.
+    extra = "".join(f"import {m}\n" for m in ops.imports_for(source))
+    return run_lean(source.replace(IMPORTS, IMPORTS + extra, 1), "realProof")

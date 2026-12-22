@@ -7,6 +7,7 @@ import textwrap
 from dataclasses import dataclass
 from hashlib import sha256
 
+from .. import ops
 from ..array_ops import sum as vector_sum
 from ..core import (
     REAL,
@@ -175,20 +176,21 @@ def _read(fn, parameters, on_call) -> SourceTree:
             )
         )
 
-    def is_sum(func):
+    def target(func):
         # Resolve by identity without executing arbitrary attribute lookups.
         scope = inspect.getclosurevars(fn)
         bindings = {**scope.globals, **scope.nonlocals}
         match func:
             case ast.Name(id=name) if name not in env:
-                return bindings.get(name) is vector_sum
-            case ast.Attribute(value=ast.Name(id=name), attr="sum") if name not in env:
+                return bindings.get(name)
+            case ast.Attribute(value=ast.Name(id=name), attr=attr) if name not in env:
                 module = bindings.get(name)
-                return (
-                    module is sys.modules["axiom"]
-                    and vars(module).get("sum") is vector_sum
-                )
-        return False
+                if module in (sys.modules["axiom"], sys.modules["axiom.numpy"]):
+                    return vars(module).get(attr)
+        return None
+
+    def is_sum(func):
+        return target(func) is vector_sum
 
     def read(node, path):
         mark(node, path)
@@ -212,6 +214,15 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 on_call is None and is_sum(func)
             ):
                 return Unary("sum", read(arg, path + (0,)))
+            case ast.Call(func=func, args=[arg], keywords=[]) if (
+                on_call is None and ops.of(target(func)) is not None
+            ):
+                value = read(arg, path + (0,))
+                if value.sort is not REAL:
+                    raise TypeError(
+                        f"{ops.of(target(func)).name} expects a real scalar"
+                    )
+                return Unary(ops.of(target(func)).name, value)
             case ast.BinOp(left=a, op=ast.MatMult(), right=b):
                 mark(node, path + (0,))
                 left = read(a, path + (0, 0))
@@ -311,7 +322,9 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     scope = inspect.getclosurevars(fn)
     bindings = {**scope.globals, **scope.nonlocals}
     statements = []
-    allowed = operators or ("sum",)
+    from .. import ops
+
+    allowed = operators or ("sum", *ops.names())
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -322,8 +335,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             from .. import numpy as axnp
 
             owner = resolve(node.value)
-            if owner is axiom or (owner is axnp and node.attr == "sum"):
-                return getattr(owner, node.attr)
+            if owner is axiom or owner is axnp:
+                return getattr(owner, node.attr, None)
         return None
 
     def build(kind, parameters, children):
@@ -370,6 +383,11 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 if operators or len(args) != 1:
                     raise TypeError("sum expects one array")
                 return build(Unary, {"op": "sum"}, args)
+            function = ops.of(child)
+            if function is not None:
+                if operators or len(args) != 1:
+                    raise TypeError(f"{function.name} expects one argument")
+                return build(Unary, {"op": function.name}, args)
             if not inspect.isfunction(child):
                 raise ValueError("expected a direct call to an Axiom function")
             return build(Apply, {"function": child}, args)
