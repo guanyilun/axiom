@@ -11,7 +11,9 @@ from axiom.core import (
     REAL,
     Binary,
     Constant,
+    Expr,
     Let,
+    Linear,
     Matrix,
     Power,
     ProbabilitySpace,
@@ -21,11 +23,11 @@ from axiom.core import (
     Unary,
     Var,
     Vector,
+    fold,
     free_vars,
     obligations,
     substitute,
 )
-from axiom.frontends.linear import Linear
 from axiom.transforms import simplify
 
 zero = Constant(0)
@@ -105,23 +107,25 @@ class Bindings(unittest.TestCase):
         claim = Quantifier("forall", x, Binary("eq", i, Constant(0, INT)))
         self.assertEqual(free_vars(claim), {i})
         with self.assertRaises(TypeError):
-            substitute(claim, i, x)
+            substitute(claim, {i: x})
 
     def test_capture_and_shadowing(self):
         x, y = Var("x", REAL), Var("x", REAL)
         q = Quantifier("forall", y, Binary("eq", x, y))
         with self.assertRaisesRegex(ValueError, "capture"):
-            substitute(q, x, y)
-        self.assertEqual(substitute(q, y, one), q)
-        self.assertEqual(substitute(q, Var("unused", REAL), y), q)
-        self.assertEqual(free_vars(substitute(q, x, one)), set())
+            substitute(q, {x: y})
+        self.assertEqual(substitute(q, {y: one}), q)
+        self.assertEqual(substitute(q, {Var("unused", REAL): y}), q)
+        self.assertEqual(free_vars(substitute(q, {x: one})), set())
 
     def test_power_preserves_partial_base(self):
         x = Var("x", REAL)
         base = Binary("div", one, x)
         power = Power(base, 0)
         self.assertEqual(obligations(power), obligations(base))
-        self.assertEqual(substitute(power, x, zero), Power(Binary("div", one, zero), 0))
+        self.assertEqual(
+            substitute(power, {x: zero}), Power(Binary("div", one, zero), 0)
+        )
         for exponent in (-1, True, 1.5):
             with self.assertRaises(TypeError):
                 Power(x, exponent)
@@ -162,7 +166,7 @@ class Rewrites(unittest.TestCase):
         self.assertEqual(obligations(result), (check,))
         self.assertEqual(free_vars(result), {x})
         self.assertEqual(
-            obligations(substitute(result, x, zero)), (Binary("ne", zero, zero),)
+            obligations(substitute(result, {x: zero})), (Binary("ne", zero, zero),)
         )
         self.assertFalse(hasattr(result, "term"))
 
@@ -193,16 +197,24 @@ class Rewrites(unittest.TestCase):
         self.assertEqual(free_vars(node), {x})
         self.assertEqual(obligations(node), ())
         simplified = simplify(node)
-        replaced = substitute(node, x, one)
+        replaced = substitute(node, {x: one})
         for tree in [simplified, replaced]:
             self.assertIs(tree.left, tree.right)
 
-    def test_operator_adapter(self):
+    def test_operators_are_core_nodes(self):
         space = ax.Space("X")
         a = ax.LinearOperator("A", space, space)
-        inv = Linear(ax.inv(a))
-        result = inv.T.columns(Linear(a))
-        self.assertEqual(result.expression, ax.columns(ax.inv(a).T, a))
+        b = ax.LinearOperator("B", space, space)
+        result = ax.columns(ax.inv(a).T, a)
+        self.assertIsInstance(result, Expr)
+        self.assertEqual(result.sort, Linear(space, result.domain))
         self.assertEqual(result.obligations(), (a,))
-        self.assertEqual(result.codomain, space)
-        self.assertEqual(result.domain, result.expression.domain)
+        self.assertEqual(ax.LinearOperator("A", space, space), a)
+        self.assertEqual(substitute(result, {a: b}), ax.columns(ax.inv(b).T, b))
+        self.assertEqual(fold(ax.inv(a) @ a, lambda node, args: 1 + sum(args)), 4)
+        u = ax.vector("u", space)
+        entry = ax.scalar(u.T @ u)
+        self.assertIs(entry.sort, REAL)
+        self.assertIs(Binary("mul", entry, one).sort, REAL)
+        with self.assertRaises(TypeError):
+            substitute(result, {a: u})

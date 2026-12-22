@@ -7,8 +7,8 @@ import numpy as np
 import sympy as sp
 
 from ..compilation import ArrayProgram
+from ..core import ONE
 from ..exact import evaluate
-from ..ir import ONE
 from ..numerics import (
     Audit,
     Execution,
@@ -17,6 +17,8 @@ from ..numerics import (
     _compare,
     _rational,
 )
+from .interpret import Context
+from .interpret import evaluate as evaluate_program
 from .jax import dimensions
 
 
@@ -41,13 +43,11 @@ def _expected(ir, inputs):
                 raise ValueError("input violates shape or symmetry contract")
 
         def run(fn, args, predicate=False):
-            return ir.programs[fn, predicate].evaluate(
-                args, run, arithmetic=_arithmetic
-            )
+            ctx = Context(run, arithmetic=_arithmetic)
+            return evaluate_program(ir.programs[fn, predicate], args, ctx)
 
-        if ir.guard is not None and not run(
-            ir.guard, exact[: ir.programs[ir.guard, True].arity], True
-        ):
+        guard = ir.programs.get((ir.guard, True))
+        if guard is not None and not run(ir.guard, exact[: len(guard.inputs)], True):
             raise ZeroDivisionError("Precondition is false")
         return run(ir.reference, exact)
 

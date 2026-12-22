@@ -3,9 +3,9 @@
 import jax
 import jax.numpy as jnp
 
-from ..ir import ONE, DirectSum, Scalar
+from ..core import ONE, DirectSum, Entry, fold
 from ..numerics import _OPS
-from ..terms import fold
+from .interpret import Context, evaluate
 
 
 def precision(dtype):
@@ -30,14 +30,13 @@ def arrays(inputs, dtype):
 
 
 def array_kernel(root, programs, shapes, dtype):
-    def evaluate(fn, args):
-        return programs[fn, False].evaluate(
-            args,
-            evaluate,
-            arithmetic=lambda op, a, b: _OPS[type(op)](a, b),
-            reduction=jnp.sum,
-            literal=lambda x: x,
-        )
+    ctx = Context(
+        lambda fn, args: evaluate(programs[fn, False], args, ctx),
+        arithmetic=lambda op, a, b: _OPS[type(op)](a, b),
+        reduction=jnp.sum,
+        # Pass Python literals so JAX keeps its weak typing rules.
+        literal=lambda x: int(x) if x.denominator == 1 else float(x),
+    )
 
     def kernel(*inputs):
         args = arrays(inputs, dtype)
@@ -49,7 +48,9 @@ def array_kernel(root, programs, shapes, dtype):
                 dims = (length,)
             if arg.shape != dims:
                 raise ValueError(f"input shape {arg.shape} does not match {dims}")
-        return jnp.asarray(evaluate(root, args), dtype=args[0].dtype)
+        return jnp.asarray(
+            evaluate(programs[root, False], args, ctx), dtype=args[0].dtype
+        )
 
     return kernel
 
@@ -88,7 +89,7 @@ def operator_kernel(symbols, output, dtype):
         env = dict(zip(symbols, args, strict=True))
 
         def emit(node, children):
-            if isinstance(node, Scalar):
+            if isinstance(node, Entry):
                 return children[0][0, 0]
             if node.op == "var":
                 return env[node]

@@ -975,9 +975,10 @@ checks are specific to these cases, precision and device.
 
 ## Interpret an expression graph
 
-Array and operator kernels expose `kernel.ir.expression`. Use `ax.walk` to
-enumerate occurrences, or `ax.fold` to interpret each shared node once.
-The callback receives a node and the tuple of results from its children.
+Array and operator kernels expose `kernel.ir.expression`, an `axiom.core`
+expression whose nodes carry sorts such as `ax.Sort("array", (3,))`. Use
+`ax.walk` to enumerate occurrences, or `ax.fold` to interpret each shared node
+once. The callback receives a node and the tuple of results from its children.
 
 ```python
 def depth(node, children):

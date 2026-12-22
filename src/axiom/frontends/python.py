@@ -8,7 +8,23 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from ..array_ops import sum as vector_sum
-from ..core import REAL, Binary, Constant, Expr, Let, Power, Unary, Var, Vector
+from ..core import (
+    REAL,
+    Apply,
+    Assume,
+    Binary,
+    Constant,
+    Expr,
+    Index,
+    Let,
+    Moment,
+    Power,
+    Transpose,
+    Tuple,
+    Unary,
+    Var,
+    Vector,
+)
 from ..program import Program
 
 
@@ -217,6 +233,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
                     mark(a, path + (1, 0))
                     mark(a, path + (1, 1))
                     return Let(temp, base, Binary("mul", temp, temp))
+                if base.sort is not REAL:
+                    raise TypeError("expected a real base and a natural exponent")
                 return Power(base, n)
             case ast.BinOp(left=a, op=op, right=b) if type(op) in _ARITH:
                 return Binary(
@@ -260,3 +278,211 @@ def _read(fn, parameters, on_call) -> SourceTree:
     for var, value in reversed(bindings):
         result = Let(var, value, result)
     return SourceTree(result, tuple(spans))
+
+
+def lower_program(
+    fn, params, body, values, ctx, predicate, operators, *, probability=None
+):
+    """Lower the array subset of ``fn`` while evaluating it on ``values``.
+
+    Returns the value and a typed program. Each statement is bound by a strict
+    ``Let``; later uses share the statement's node, so an interpreter
+    evaluates it once and a discarded statement still runs.
+    """
+    # Report unsupported source before any evaluation, as a separate parse would.
+    _walk(fn, params, body, predicate, operators, probability, None, None)
+    return _walk(fn, params, body, predicate, operators, probability, values, ctx)
+
+
+def _walk(fn, params, body, predicate, operators, probability, values, ctx):
+    from ..backends.interpret import ARITHMETIC, RELATIONS, step, value_sort
+
+    dry = ctx is None
+    if not dry and len(values) != len(params):
+        raise TypeError("wrong number of arguments")
+    inputs = (
+        ()
+        if dry
+        else tuple(
+            Var(name, value_sort(v)) for name, v in zip(params, values, strict=True)
+        )
+    )
+    env = (
+        dict.fromkeys(params, (None, None))
+        if dry
+        else {p: (x, v) for p, x, v in zip(params, inputs, values, strict=True)}
+    )
+    scope = inspect.getclosurevars(fn)
+    bindings = {**scope.globals, **scope.nonlocals}
+    statements = []
+    allowed = (
+        ("sum", "expect", "assume")
+        if probability is not None
+        else (operators or ("sum",))
+    )
+
+    def resolve(node):
+        if isinstance(node, ast.Name) and node.id not in env:
+            return bindings.get(node.id)
+        if isinstance(node, ast.Attribute) and node.attr in allowed:
+            import axiom
+
+            from .. import numpy as axnp
+
+            owner = resolve(node.value)
+            if owner is axiom or (owner is axnp and node.attr == "sum"):
+                return getattr(owner, node.attr)
+        return None
+
+    def build(kind, parameters, children):
+        """Evaluate first, so failures keep the interpreter's diagnostics."""
+        if dry:
+            return None, None
+        nodes = tuple(n for n, _ in children)
+        value = step(kind, parameters, tuple(v for _, v in children), ctx)
+        if kind is Apply:
+            node = Apply(parameters["function"], nodes, value_sort(value))
+        elif kind is Moment:
+            term, rhs, *actuals = nodes
+            node = Moment(
+                parameters["relation"], parameters["premise"], term, rhs, tuple(actuals)
+            )
+        elif kind is Constant:
+            node = Constant(parameters["value"])
+        elif kind in (Binary, Unary):
+            node = kind(parameters["op"], *nodes)
+        elif kind is Power:
+            node = Power(*nodes, parameters["exponent"])
+        elif kind is Index:
+            node = Index(*nodes, parameters["index"])
+        elif kind is Tuple:
+            node = Tuple(nodes)
+        else:
+            node = kind(*nodes)
+        return node, value
+
+    def binary(op, children, table, unsupported):
+        # Like the interpreter, reject an unknown operator only when evaluating it.
+        if type(op) not in table:
+            if dry:
+                return None, None
+            raise ValueError(unsupported)
+        return build(Binary, {"op": table[type(op)]}, children)
+
+    def emit(n):
+        if isinstance(n, ast.Name) and n.id in env:
+            return env[n.id]
+        if operators and isinstance(n, ast.Tuple):
+            return build(Tuple, {}, [emit(x) for x in n.elts])
+        if isinstance(n, ast.Attribute) and n.attr == "T":
+            return build(Transpose, {}, [emit(n.value)])
+        if isinstance(n, ast.Call) and not n.keywords:
+            child = resolve(n.func)
+            args = [emit(x) for x in n.args]
+            if child is vector_sum:
+                if operators or len(args) != 1:
+                    raise TypeError("sum expects one array")
+                return build(Unary, {"op": "sum"}, args)
+            if not inspect.isfunction(child):
+                raise ValueError("expected a direct call to an Axiom function")
+            return build(Apply, {"function": child}, args)
+        if isinstance(n, ast.BinOp):
+            if isinstance(n.op, ast.Pow):
+                if (
+                    operators
+                    or not isinstance(n.right, ast.Constant)
+                    or type(n.right.value) is not int
+                ):
+                    raise ValueError("power requires a literal integer")
+                return build(Power, {"exponent": n.right.value}, [emit(n.left)])
+            children = [emit(n.left), emit(n.right)]
+            return binary(n.op, children, ARITHMETIC, "unsupported binary operator")
+        if (
+            isinstance(n, ast.Compare)
+            and len(n.ops) == 1
+            and (operators or (predicate and n is body[-1].value))
+        ):
+            children = [emit(n.left), emit(n.comparators[0])]
+            return binary(n.ops[0], children, RELATIONS, "unsupported comparison")
+        if not operators:
+            if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+                return build(Constant, {"value": n.value}, [])
+            if isinstance(n, ast.Subscript):
+                index = ast.literal_eval(n.slice)
+                indices = index if isinstance(index, tuple) else (index,)
+                if not indices or any(type(i) is not int or i < 0 for i in indices):
+                    raise ValueError("expected an in-bounds, nonnegative literal index")
+                return build(Index, {"index": index}, [emit(n.value)])
+            if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+                return build(Unary, {"op": "neg"}, [emit(n.operand)])
+        raise ValueError(f"unsupported expression: {ast.unparse(n)}")
+
+    def comparison(expr, premise=False):
+        from ..probability import expect
+
+        if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+            raise TypeError("expected a single comparison")
+        left = expr.left
+        rhs = expr.comparators[0]
+        op = expr.ops[0]
+        if isinstance(left, ast.Call) and resolve(left.func) is expect:
+            if left.keywords or len(left.args) != 1:
+                raise TypeError("expect takes one positional expression")
+            arg = left.args[0]
+            actuals = ()
+            if not premise and probability.reference is not None:
+                if (
+                    not isinstance(arg, ast.Call)
+                    or arg.keywords
+                    or resolve(arg.func) is not probability.reference
+                ):
+                    raise ValueError(
+                        "expect must directly call the selected specification"
+                    )
+                actuals = tuple(emit(x) for x in arg.args)
+                term = build(Apply, {"function": probability.reference}, actuals)
+            else:
+                term = emit(arg)
+            children = (term, emit(rhs), *actuals)
+            if type(op) not in RELATIONS and not dry:
+                raise ValueError("unsupported comparison")
+            return build(
+                Moment,
+                {"relation": RELATIONS.get(type(op)), "premise": premise},
+                children,
+            )
+        if not premise:
+            raise TypeError("expected ax.expect(expression) on the left")
+        return binary(op, (emit(left), emit(rhs)), RELATIONS, "unsupported comparison")
+
+    for stmt in body[:-1]:
+        if probability is not None and isinstance(stmt, ast.Expr):
+            from ..probability import assume
+
+            node = stmt.value
+            if (
+                isinstance(node, ast.Call)
+                and resolve(node.func) is assume
+                and not node.keywords
+                and len(node.args) == 1
+            ):
+                condition = comparison(node.args[0], True)
+                statements.append(("assumption", build(Assume, {}, [condition])))
+                continue
+        if (
+            not isinstance(stmt, ast.Assign)
+            or len(stmt.targets) != 1
+            or not isinstance(stmt.targets[0], ast.Name)
+        ):
+            raise ValueError("expected straight-line local assignments")
+        env[stmt.targets[0].id] = emit(stmt.value)
+        statements.append((stmt.targets[0].id, env[stmt.targets[0].id]))
+    expr = body[-1].value
+    if predicate and (not isinstance(expr, ast.Compare) or len(expr.ops) != 1):
+        raise TypeError("expected a scalar comparison")
+    result, value = comparison(expr) if probability is not None else emit(expr)
+    if dry:
+        return None
+    for name, (node, _) in reversed(statements):
+        result = Let(Var(name, node.sort), node, result)
+    return value, Program(inputs, result)

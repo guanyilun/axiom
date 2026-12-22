@@ -52,8 +52,8 @@ class JaxTests(unittest.TestCase):
 
         f = ax.jit(apply)
         graph = f.ir.programs[apply, False]
-        self.assertIs(graph.expression.args[0], graph.expression.args[1])
-        self.assertIs(graph.expression.args[0], graph.statements[1])
+        self.assertIs(graph.expression.left, graph.expression.right)
+        self.assertIs(graph.expression.left, graph.statements[1])
         self.assertEqual(graph.statements[0].sort, ax.Sort("real"))
         self.assertEqual(float(f(np.array(3.0))), 6)
         if os.getenv("AXIOM_LEAN"):

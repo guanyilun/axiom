@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 from inspect import signature
 
 from .contracts import Contract, contract, invertible, walk
-from .ir import Expr, LinearOperator, Scalar, _partial_operations, scalar
+from .core import Entry, LinearOperator, Operator, scalar, substitute
+from .core.operators import _partial_operations
 from .libraries import LeanTheorem
-from .terms import substitute
 
 
 @dataclass(frozen=True)
@@ -28,9 +28,9 @@ class Call:
     index: int
     args: tuple
     guards: tuple
-    result: Expr
+    result: Operator
     ensures: tuple
-    actual: Expr
+    actual: Operator
     laws: tuple[int, ...]
 
 
@@ -40,7 +40,7 @@ class Proof:
     target: Contract
     calls: tuple[Call, ...]
     abstract: Contract
-    result: Expr | None
+    result: Operator | None
     guarantees: tuple
     external: bool
     laws: tuple[ExternalLaw, ...]
@@ -69,7 +69,7 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
         def invoke(child, args):
             if component.external:
                 raise TypeError("primitive models must be leaves")
-            if not args or not all(isinstance(x, Expr) for x in args):
+            if not args or not all(isinstance(x, Operator) for x in args):
                 raise TypeError("operator helpers require operator or vector arguments")
             for arg in args:
                 for node in walk(arg):
@@ -98,7 +98,7 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             guards = [invertible(a) for arg in args for a in arg.obligations()]
             guards.extend(substitute(p, mapping) for p in target.requires)
             ensures = tuple(substitute(p, mapping) for p in child_proof.guarantees)
-            is_scalar = isinstance(target.output, Scalar)
+            is_scalar = isinstance(target.output, Entry)
             actual = target.output.args[0] if is_scalar else target.output
             actual = substitute(substitute(actual, mapping), bindings)
             concrete_args = tuple(substitute(x, bindings) for x in args)
@@ -141,13 +141,13 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
             output = body(*formals)
             result, guarantees = None, ()
             if fn is not root:
-                if not isinstance(output, (Expr, Scalar)):
+                if not isinstance(output, (Operator, Entry)):
                     raise TypeError(
                         "operator helpers must return an operator, vector or scalar"
                     )
-                value = output.args[0] if isinstance(output, Scalar) else output
+                value = output.args[0] if isinstance(output, Entry) else output
                 result = LinearOperator("$result", value.domain, value.codomain)
-                projected = scalar(result) if isinstance(output, Scalar) else result
+                projected = scalar(result) if isinstance(output, Entry) else result
                 spec = contract(
                     lambda *xs: projected,
                     *formals,
@@ -219,7 +219,7 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
     if any(
         x.name.startswith("$")
         for x in (*inputs, *forall)
-        if isinstance(x, Expr) and x.op == "var"
+        if isinstance(x, Operator) and x.op == "var"
     ):
         raise ValueError("reserved operator input name")
     visit(root, inputs, forall)

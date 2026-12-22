@@ -15,8 +15,11 @@ class Architecture(unittest.TestCase):
         allowed = {
             "types": set(),
             "expressions": {"types"},
-            "traversal": {"expressions"},
-            "bindings": {"expressions", "types"},
+            "traversal": {"expressions", "types"},
+            "predicates": {"expressions", "types"},
+            "operators": {"expressions", "predicates", "types"},
+            "arrays": {"expressions", "types"},
+            "bindings": {"arrays", "expressions", "traversal", "types"},
             "obligations": {"bindings", "expressions", "traversal"},
         }
         allowed["__init__"] = set(allowed)

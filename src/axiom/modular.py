@@ -6,10 +6,9 @@ from functools import wraps
 from inspect import Parameter, signature
 
 from .contracts import Contract, Int, Predicate, contract, integer, walk
-from .ir import Expr
+from .core import Operator, substitute
 from .lean import Report, _proof_context, describe, run_lean, translate
 from .libraries import LeanTheorem, environment
-from .terms import substitute
 
 
 @dataclass(frozen=True)
@@ -279,7 +278,7 @@ class Session:
         if getattr(getattr(components, "__axiom__", None), "external", False):
             raise TypeError("verify an operator pipeline that calls the primitive")
         if hasattr(components, "__axiom__") and any(
-            isinstance(x, Expr) for x in inputs
+            isinstance(x, Operator) for x in inputs
         ):
             from .operator_calls import trace_graph
 

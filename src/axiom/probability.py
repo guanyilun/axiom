@@ -5,7 +5,7 @@ import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from .array_ir import comparison_text as _comparison
+from .array_ops import comparison_text as _comparison
 from .equivalence import (
     Real,
     Vector,

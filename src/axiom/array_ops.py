@@ -100,3 +100,23 @@ def sum(values):
             raise ValueError("ragged matrix")
         return builtins_sum(builtins_sum(row) for row in values)
     return builtins_sum(values)
+
+
+def comparison_text(a, operator, b):
+    """Render a scalar comparison as Lean text, writing > and ≥ as < and ≤."""
+    value = type(operator)
+    if not isinstance(a, str) or not isinstance(b, str):
+        raise TypeError("expected scalar predicate operands")
+    if value in (ast.Gt, ast.GtE):
+        a, b = b, a
+    symbol = {
+        ast.Gt: "<",
+        ast.Lt: "<",
+        ast.GtE: "≤",
+        ast.LtE: "≤",
+        ast.Eq: "=",
+        ast.NotEq: "≠",
+    }.get(value)
+    if not symbol:
+        raise ValueError("unsupported comparison")
+    return f"{a} {symbol} {b}"

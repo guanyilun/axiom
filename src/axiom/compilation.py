@@ -5,8 +5,8 @@ from functools import partial
 from types import MappingProxyType
 
 from .array_rewrites import ArrayPlan, plan_array
+from .core import Operator
 from .equivalence import _compile, _shapes, check_tasks
-from .ir import Expr
 from .lean import Report, check_contract
 from .modular import Session, _calls
 from .operator_calls import trace_graph
@@ -63,7 +63,7 @@ class Kernel:
 
 
 def _operators(fn, inputs, forall):
-    if not all(isinstance(x, Expr) for x in (*inputs, *forall)):
+    if not all(isinstance(x, Operator) for x in (*inputs, *forall)):
         raise TypeError("expected symbolic operator inputs")
     if hasattr(fn, "__axiom__"):
         graph = trace_graph(fn, inputs, None, None, forall, _calls)
@@ -119,7 +119,7 @@ def jit(
 
     dtype = backend.precision(dtype)
     optimization = None
-    if any(isinstance(x, Expr) for x in inputs):
+    if any(isinstance(x, Operator) for x in inputs):
         ir, prove = _operators(fn, inputs, tuple(forall))
         output = ir.contract.output
         if optimize or rules:

@@ -10,12 +10,14 @@ from .types import (
     BOOL,
     INT,
     REAL,
+    Matrix,
     ProbabilitySpace,
     Random,
     Scalar,
     Sort,
     Vector,
     arithmetic,
+    matmul,
 )
 
 
@@ -100,7 +102,20 @@ class Constant(Leaf):
 @dataclass(frozen=True)
 class Binary(Expr):
     op: Literal[
-        "add", "sub", "mul", "div", "eq", "ne", "lt", "le", "and", "or", "implies"
+        "add",
+        "sub",
+        "mul",
+        "div",
+        "matmul",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "and",
+        "or",
+        "implies",
     ]
     left: Expr
     right: Expr
@@ -115,12 +130,18 @@ class Binary(Expr):
         a, b = self.left.sort, self.right.sort
         if self.op in ("add", "sub", "mul"):
             result = arithmetic(a, b)
-        elif (
-            self.op == "div"
-            and b is REAL
+        elif self.op == "div" and (
+            b is REAL
             and (a is REAL or isinstance(a, Random) and a.value is REAL)
+            or _fixed(a)
+            and (b is REAL or _fixed(b))
+            or a is REAL
+            and _fixed(b)
         ):
-            result = a
+            # Fixed-size arrays divide entrywise. Denominators are never random.
+            result = arithmetic(a, b)
+        elif self.op == "matmul":
+            result = matmul(a, b)
         elif a == b and self._predicate_accepts(a):
             result = BOOL
         else:
@@ -130,9 +151,13 @@ class Binary(Expr):
     def _predicate_accepts(self, sort: Sort) -> bool:
         if self.op in ("eq", "ne"):
             return True
-        if self.op in ("lt", "le"):
+        if self.op in ("lt", "le", "gt", "ge"):
             return sort in (REAL, INT)
         return self.op in ("and", "or", "implies") and sort is BOOL
+
+
+def _fixed(sort: Sort) -> bool:
+    return isinstance(sort, Matrix) or isinstance(sort, Vector) and sort.length != "n"
 
 
 @dataclass(frozen=True)
@@ -148,7 +173,7 @@ class Unary(Expr):
     def __post_init__(self):
         self._inherit_space(self.arg)
         a = self.arg.sort
-        if self.op == "sum" and isinstance(a, Vector):
+        if self.op == "sum" and isinstance(a, Vector | Matrix):
             result = REAL
         elif self.op == "sum" and isinstance(a, Random) and isinstance(a.value, Vector):
             result = Random(REAL, a.space)
@@ -171,16 +196,20 @@ class Power(Expr):
 
     base: Expr
     exponent: int
-    sort = REAL
 
     def __post_init__(self):
         self._inherit_space(self.base)
         if (
-            self.base.sort is not REAL
+            not (self.base.sort is REAL or isinstance(self.base.sort, Vector | Matrix))
             or type(self.exponent) is not int
             or self.exponent < 0
         ):
-            raise TypeError("expected a real base and a natural exponent")
+            raise TypeError("expected a real or array base and a natural exponent")
+
+    @property
+    def sort(self):
+        """Powers of arrays are entrywise."""
+        return self.base.sort
 
     @property
     def children(self):

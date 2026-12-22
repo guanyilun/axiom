@@ -1,10 +1,13 @@
 """Strict lets and quantifiers. A binder scopes its body only."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Literal
 
-from .expressions import Binary, Expr, Leaf, Power, Require, Unary, Var
+from .arrays import Assume, Index, Moment, Transpose, Tuple
+from .expressions import Binary, Expr, Power, Require, Unary, Var
+from .traversal import sort_of
 from .types import BOOL
 
 
@@ -85,41 +88,90 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return Let(expr.var, a, b)
         case Quantifier(), (a,):
             return replace(expr, body=a)
+        case Index() | Transpose(), (a,):
+            return replace(expr, arg=a)
+        case Assume(), (a,):
+            return Assume(a)
+        case Tuple(), _:
+            return Tuple(tuple(children))
+        case Moment(), (term, rhs, *actuals):
+            return replace(expr, term=term, rhs=rhs, actuals=tuple(actuals))
+        case _ if "args" in getattr(expr, "__dataclass_fields__", ()):
+            # Integer literals among the operands stay in place.
+            fresh = iter(children)
+            args = tuple(next(fresh) if isinstance(a, Expr) else a for a in expr.args)
+            return replace(expr, args=args)
         case _:
             raise TypeError("unsupported reconstruction")
 
 
-def substitute(expr: Expr, target: Var, value: Expr) -> Expr:
-    """Replace free occurrences only. Reject a replacement that would be captured."""
-    if (
-        not isinstance(target, Var)
-        or not isinstance(value, Expr)
-        or target.sort != value.sort
-    ):
-        raise TypeError("substitution must preserve the variable sort")
-    incoming = free_vars(value)
+def substitute(expr, mapping: Mapping) -> Expr:
+    """Replace free occurrences simultaneously, preserving each sort.
 
-    results: dict[int, Expr] = {}
+    Keys are variables, which match by identity, or closed terms such as
+    operator symbols and integers, which match structurally. A matched
+    occurrence is replaced whole. Binders shadow their variable, and a
+    replacement that a binder would capture is rejected.
+    """
+    for target, value in mapping.items():
+        if sort_of(target) != sort_of(value):
+            raise TypeError("substitution changes the mathematical sort")
+    return _substitute(expr, dict(mapping))
 
-    def visit(node: Expr) -> Expr:
-        if target not in free_vars(node):
+
+def _substitute(expr, mapping: dict):
+    if not mapping:
+        return expr
+    only_vars = all(isinstance(k, Var) for k in mapping)
+    targets = frozenset(mapping) if only_vars else None
+    results: dict[int, object] = {}
+
+    def visit(node):
+        if only_vars:
+            if not isinstance(node, Expr) or not targets & free_vars(node):
+                return node
+        elif node in mapping:
+            return mapping[node]
+        if not isinstance(node, Expr):
             return node
         if id(node) not in results:
-            results[id(node)] = rewrite(node)
-        return results[id(node)]
+            results[id(node)] = (node, rewrite(node))
+        return results[id(node)][1]
 
-    def rewrite(node: Expr) -> Expr:
-        if isinstance(node, Leaf):
-            return value if node is target else node
+    def rewrite(node):
+        if isinstance(node, Var):
+            return mapping.get(node, node)
         if isinstance(node, Let | Quantifier):
-            body = node.body
-            if node.var is not target and target in free_vars(body):
-                if node.var in incoming:
-                    raise ValueError("replacement would capture a free variable")
-                body = visit(body)
+            inner = {k: v for k, v in mapping.items() if k is not node.var}
+            body = _substitute(node.body, inner)
+            # Only replacements that occur in the body can be captured.
+            incoming = frozenset().union(
+                *(
+                    free_vars(v)
+                    for k, v in inner.items()
+                    if isinstance(v, Expr)
+                    and (not isinstance(k, Var) or k in free_vars(node.body))
+                )
+            )
+            if body is not node.body and node.var in incoming:
+                raise ValueError("replacement would capture a free variable")
             if isinstance(node, Let):
                 return Let(node.var, visit(node.value), body)
             return replace(node, body=body)
+        if "args" in getattr(node, "__dataclass_fields__", ()):
+            args = tuple(map(visit, node.args))
+            if all(a is b for a, b in zip(args, node.args, strict=True)):
+                return node
+            return replace(node, args=args)
         return rebuild(node, tuple(map(visit, node.children)))
 
     return visit(expr)
+
+
+def replace_operand(expr, i: int, value):
+    """Replace one ordered operand, revalidating the node."""
+    if "args" in getattr(expr, "__dataclass_fields__", ()):
+        return replace(expr, args=(*expr.args[:i], value, *expr.args[i + 1 :]))
+    children = list(expr.children)
+    children[i] = value
+    return rebuild(expr, tuple(children))

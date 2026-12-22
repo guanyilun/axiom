@@ -3,9 +3,8 @@
 from dataclasses import replace
 
 from .contracts import Contract, Int
-from .ir import DirectSum, Expr
+from .core import DirectSum, Operator, walk
 from .lean import Report, _declaration, run_lean
-from .terms import walk
 
 
 def _matrix(a):
@@ -38,7 +37,7 @@ def _source(c, env, dimensions, failed):
             args.append(f"x{i}")
         constants = ", ".join(args)
         calc = f"norm_num [{constants}, Matrix.mul_apply, Matrix.conjTranspose_apply, Matrix.diagonal_apply, Matrix.one_apply, Fin.sum_univ_succ]"
-        matrices = any(isinstance(x, Expr) for x in c.inputs)
+        matrices = any(isinstance(x, Operator) for x in c.inputs)
         if not matrices:
             calc = f"norm_num [{constants}]"
         units = {}
@@ -69,7 +68,7 @@ def _source(c, env, dimensions, failed):
                 args.append(units[p])
             else:
                 tactic = calc
-                if p.op == "=" and isinstance(p.args[0], Expr):
+                if p.op == "=" and isinstance(p.args[0], Operator):
                     tactic = "ext i j <;> fin_cases i <;> fin_cases j <;> " + calc
                 if p.op == "positive_entries":
                     tactic = "intro i; fin_cases i <;> " + calc
@@ -86,7 +85,7 @@ def _source(c, env, dimensions, failed):
                 + "] at bad"
             )
         goal = c.ensures[failed]
-        if goal.op == "=" and isinstance(goal.args[0], Expr):
+        if goal.op == "=" and isinstance(goal.args[0], Operator):
             a, b = (c.value(x, env, dimensions) for x in goal.args)
             i, j = next(
                 (i, j)
@@ -108,7 +107,7 @@ def _source(c, env, dimensions, failed):
         return "\n".join(lines)
 
     if any(
-        isinstance(x, Expr) and isinstance(x.domain, DirectSum)
+        isinstance(x, Operator) and isinstance(x.domain, DirectSum)
         for root in (*c.inputs, *c.requires, *c.defined, *c.ensures)
         for x in walk(root)
     ):

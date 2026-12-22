@@ -87,7 +87,11 @@ class _Proxy:
     def __pow__(self, exponent):
         if self._var.sort == Vector("n") and type(exponent) is int and exponent == 2:
             return self * self
-        return self._tape.record(Power(self._tape.operand(self), exponent))
+        base = self._tape.operand(self)
+        if base.sort is not REAL:
+            # Backends of captured programs support only real powers.
+            raise TypeError("expected a real base and a natural exponent")
+        return self._tape.record(Power(base, exponent))
 
     def __eq__(self, other):
         return self._binary("eq", other)

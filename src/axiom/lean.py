@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .contracts import Contract, Int, contract, walk
-from .ir import ONE, DirectSum, Expr, Scalar
+from .core import ONE, DirectSum, Entry, Operator
 from .libraries import LeanEnvironment, environment, lake_executable
 from .operator_calls import ExternalLaw
 
@@ -132,7 +132,7 @@ def _declaration(
 
         if type(e) is int:
             return f"({e} : Int)"
-        if isinstance(e, Scalar):
+        if isinstance(e, Entry):
             return f"({child(0)} 0 0)"
         if e in names:
             return names[e]
@@ -191,7 +191,7 @@ def _declaration(
             pending.append((i, prop(p), len(rewrites)))
         if (
             p.op in ("unit", "=")
-            and isinstance(p.args[0], Expr)
+            and isinstance(p.args[0], Operator)
             and p.args[0].op == "mul"
         ):
             left, right = map(emit, p.args[0].args)
@@ -222,7 +222,7 @@ def _declaration(
             params.append(f"(spec{i} : {implication})")
     goals = [prop(p) for p in c.defined + c.ensures]
     matrices = any(
-        isinstance(x, Expr)
+        isinstance(x, Operator)
         for root in (*c.inputs, *c.requires, c.output, *c.ensures, *derived)
         for x in walk(root)
     )
@@ -244,7 +244,7 @@ def _declaration(
         ]
         search = None
         scaling = any(
-            isinstance(x, Expr) and x.op in ("scale_rows", "scale_cols")
+            isinstance(x, Operator) and x.op in ("scale_rows", "scale_cols")
             for root in (*c.requires, c.output, *c.ensures, *derived)
             for x in walk(root)
         )
@@ -405,7 +405,7 @@ def _declaration(
                     "Int"
                     if type(focus) is int
                     else "ℝ"
-                    if isinstance(focus, Scalar)
+                    if isinstance(focus, Entry)
                     else typ(focus)
                 )
                 proof = (

@@ -3,109 +3,43 @@
 from dataclasses import dataclass
 from itertools import product
 
+from .core import ONE, Entry, Int, Operator, Predicate, integer, walk
 from .exact import evaluate
-from .ir import Expr, Scalar
-from .terms import Sort, Term, walk
-
-
-@dataclass(frozen=True)
-class Int(Term):
-    """An unbounded mathematical integer, or a symbolic integer expression."""
-
-    sort = Sort("integer")
-    name: str
-    args: tuple = ()
-
-    def __post_init__(self):
-        if not isinstance(self.name, str) or not self.name:
-            raise TypeError("expected a variable name")
-
-    def __bool__(self):
-        raise TypeError("symbolic integer in Python control flow")
-
-    def __add__(self, other):
-        return Int("+", (self, integer(other)))
-
-    def __radd__(self, other):
-        return self + other
-
-    def __mod__(self, divisor):
-        if type(divisor) is not int or divisor <= 0:
-            raise TypeError("expected a positive integer literal for the modulus")
-        return Int("%", (self, divisor))
-
-    def __sub__(self, other):
-        return Int("-", (self, integer(other)))
-
-    def __rsub__(self, other):
-        return Int("-", (integer(other), self))
-
-    def __le__(self, other):
-        return Predicate("≤", (self, integer(other)))
-
-    def __lt__(self, other):
-        return Predicate("<", (self, integer(other)))
-
-    def __ge__(self, other):
-        return Predicate("≤", (integer(other), self))
-
-    def __gt__(self, other):
-        return Predicate("<", (integer(other), self))
-
-
-def integer(x):
-    if isinstance(x, Int) or type(x) is int:
-        return x
-    raise TypeError("expected an integer")
-
-
-@dataclass(frozen=True)
-class Predicate(Term):
-    sort = Sort("predicate")
-    op: str
-    args: tuple
-
-    def __bool__(self):
-        raise TypeError(
-            "symbolic predicates cannot drive Python control flow. Return a tuple for multiple conditions."
-        )
 
 
 def equal(lhs, rhs):
-    if isinstance(lhs, Expr) and isinstance(rhs, Expr):
+    if isinstance(lhs, Operator) and isinstance(rhs, Operator):
         if (lhs.domain, lhs.codomain) != (rhs.domain, rhs.codomain):
             raise TypeError("equality requires the same input and output spaces")
-    elif not (isinstance(lhs, Scalar) and isinstance(rhs, Scalar)):
+    elif not (isinstance(lhs, Entry) and isinstance(rhs, Entry)):
         integer(lhs)
         integer(rhs)
     return Predicate("=", (lhs, rhs))
 
 
 def invertible(a):
-    if not isinstance(a, Expr) or a.domain != a.codomain:
+    if not isinstance(a, Operator) or a.domain != a.codomain:
         raise TypeError("invertibility requires a square operator")
     return Predicate("unit", (a,))
 
 
 def positive_definite(a):
     """Require a real symmetric positive definite square operator."""
-    if not isinstance(a, Expr) or a.domain != a.codomain:
+    if not isinstance(a, Operator) or a.domain != a.codomain:
         raise TypeError("positive definiteness requires a square operator")
     return Predicate("posdef", (a,))
 
 
 def positive_entries(weights):
     """Require each entry of a real column vector to be strictly positive."""
-    from .ir import ONE
-
-    if not isinstance(weights, Expr) or weights.domain != ONE:
+    if not isinstance(weights, Operator) or weights.domain != ONE:
         raise TypeError("positive_entries expects a column vector")
     return Predicate("positive_entries", (weights,))
 
 
 def injective(a):
     """Require an operator to have trivial kernel."""
-    if not isinstance(a, Expr):
+    if not isinstance(a, Operator):
         raise TypeError("injectivity requires an operator")
     return Predicate("injective", (a,))
 
@@ -129,7 +63,7 @@ class Contract:
 
     def value(self, term, bindings, dimensions=None):
         def val(x):
-            if isinstance(x, (Expr, Scalar)):
+            if isinstance(x, (Operator, Entry)):
                 return evaluate(x, bindings, dimensions or {})
             if type(x) is int:
                 return x
@@ -195,7 +129,7 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
     forall = tuple(forall)
     variables = (*inputs, *forall)
     if not inputs or not all(
-        isinstance(x, Int) and not x.args or isinstance(x, Expr) and x.op == "var"
+        isinstance(x, Int) and not x.args or isinstance(x, Operator) and x.op == "var"
         for x in variables
     ):
         raise TypeError("pass symbolic input variables")
@@ -203,7 +137,7 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
         raise ValueError("duplicate input name")
     pre = () if requires is None else predicates(requires(*inputs))
     output = fn(*inputs)
-    if not isinstance(output, (Expr, Scalar)):
+    if not isinstance(output, (Operator, Entry)):
         integer(output)
     post = predicates(ensures(*inputs, output, *forall))
     obligations = {}
@@ -213,7 +147,7 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
             if (
                 isinstance(x, Int)
                 and not x.args
-                or isinstance(x, Expr)
+                or isinstance(x, Operator)
                 and x.op == "var"
             ) and x not in scope:
                 raise ValueError(f"undeclared input {x.name}")
@@ -221,14 +155,14 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
             isinstance(root, Predicate)
             and root in pre
             and any(
-                isinstance(x, Expr) and x.op in ("inv", "solve") for x in walk(root)
+                isinstance(x, Operator) and x.op in ("inv", "solve") for x in walk(root)
             )
         ):
             raise ValueError("preconditions must be total; inverse in precondition")
         for e in root.args if isinstance(root, Predicate) else (root,):
-            if isinstance(e, Scalar):
+            if isinstance(e, Entry):
                 e = e.args[0]
-            if isinstance(e, Expr):
+            if isinstance(e, Operator):
                 for a in e.obligations():
                     obligations[invertible(a)] = None
     return Contract(variables, output, pre, tuple(obligations), post)

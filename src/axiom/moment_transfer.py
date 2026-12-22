@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .array_ir import comparison_text as _comparison
+from .array_ops import comparison_text as _comparison
 from .backends.calls import split_imports
 from .backends.programs import verify_program
 from .core import REAL, Vector

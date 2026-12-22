@@ -4,15 +4,14 @@ from dataclasses import dataclass, replace
 from functools import cache
 
 from .contracts import Contract, Int, equal, invertible
-from .ir import ONE, Expr, Scalar
+from .core import ONE, Entry, Operator, walk
 from .lean import Report, check_contract
 from .rewrites import Application, Rewrite, alternatives
-from .terms import walk
 
 
 @dataclass(frozen=True)
 class Plan:
-    output: Expr | Scalar | Int | int
+    output: Operator | Entry | Int | int
     rules: tuple[str, ...]
     certificate: Contract
     applications: tuple[Application, ...] = ()
@@ -28,12 +27,14 @@ def _lower(output):
     def product(left, right):
         if left.op == "diagonal":
             rules.append("scale_rows")
-            return Expr(
+            return Operator(
                 "scale_rows", (left.args[0], right), right.domain, right.codomain
             )
         if right.op == "diagonal":
             rules.append("scale_cols")
-            return Expr("scale_cols", (left, right.args[0]), left.domain, left.codomain)
+            return Operator(
+                "scale_cols", (left, right.args[0]), left.domain, left.codomain
+            )
         return left @ right
 
     @cache
@@ -52,9 +53,11 @@ def _lower(output):
 
 
 def _defined(term):
-    if isinstance(term, Scalar):
+    if isinstance(term, Entry):
         term = term.args[0]
-    return tuple(map(invertible, term.obligations())) if isinstance(term, Expr) else ()
+    return (
+        tuple(map(invertible, term.obligations())) if isinstance(term, Operator) else ()
+    )
 
 
 def _size(term):
@@ -120,7 +123,7 @@ def operator_paths(output, rules, requires, max_candidates):
 
 def operator_plan(inputs, output, result, facts, applications, lower):
     applied = tuple(step.name for step in applications)
-    if lower and isinstance(result, (Expr, Scalar)):
+    if lower and isinstance(result, (Operator, Entry)):
         result, lowered = _lower(result)
         applied += lowered
     certificate = Contract(

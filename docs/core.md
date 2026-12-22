@@ -1,9 +1,11 @@
 # The mathematical core
 
-This is an internal construction API. The [scalar transfer example](../LIBRARY.md#replay-a-scalar-proof)
+This is an internal construction API and the only representation of
+mathematics in Axiom. Linear operators, contract predicates, captured
+programs and source-parsed `@ax.spec` and `@ax.implements` functions are all
+`axiom.core` expressions. The [scalar transfer example](../LIBRARY.md#replay-a-scalar-proof)
 uses this API to check the implementation, reference and predicate together
-in Lean. Other verification paths still use their existing representations. Calling a transform alone
-establishes no theorem.
+in Lean. Calling a transform alone establishes no theorem.
 
 ## One expression carries its domain
 
@@ -33,26 +35,35 @@ today. Partial operands are retained when cancellation would erase their checks.
 
 | Owner | Module | Contract |
 |---|---|---|
-| Coordinator | `core/types.py` | Scalar, shape, symmetry and shared probability-space rules |
+| Coordinator | `core/types.py` | Scalar, shape, symmetry, operator-space and shared probability-space rules |
 | Coordinator | `core/expressions.py` | Immutable value and predicate nodes with inferred sorts |
 | Graph implementer | `core/traversal.py` | Memoized bottom-up traversal, once per shared node |
 | Scope implementer | `core/bindings.py` | Lexical scope, traversal, rebuilding and substitution |
 | Domain implementer | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
 | Rewrite implementer | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
-| Compatibility implementer | `frontends/linear.py` | Opaque, lossless access to existing operator trees |
+| Coordinator | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
+| Coordinator | `core/arrays.py` | Literal indexing, transposes, calls, tuples and moment statements of source programs |
 
 The obligations layer depends on binding and traversal. Both use the
 expression layer, which depends on types. Use `fold(root, step)` and
 `rebuild(node, children)` from `axiom.core` to visit a graph and revalidate
 rewritten nodes. The traversal memo is local to a single pass. The core
-depends only on the standard library. Transforms depend on core. The legacy
-adapter depends on the existing operator module and keeps its tree intact.
+depends only on the standard library. Transforms depend on core. Operator
+expressions are core nodes of sort `Linear(codomain, domain)`, so `fold`,
+`walk` and `substitute` treat them like any other expression.
 No layer here imports Lean, NumPy or the source parser. Public decorators,
 source locations, status, diagnostic text and cache keys belong to the
 surrounding pipeline. A frontend must retain source spans per occurrence,
 including identical subexpressions at different locations.
 
 ## Construction and binding
+
+There are two kinds of leaf. A `Var` is a bound input whose identity is the
+instance, so two variables with the same name are different. An operator
+symbol such as `LinearOperator("A", X, Y)` is a free constant that compares by
+structure, so two symbols with the same name and spaces denote one operator.
+`substitute(expr, mapping)` accepts either kind as a key, replaces matches
+simultaneously, preserves sorts and rejects capture by a binder.
 
 Use `Var(name, sort)`, `Constant(value, sort=REAL)`, `Unary(op, arg)`,
 `Binary(op, left, right)`, `Power(real_base, natural_exponent)`, `Require(condition, value)`, `Let(var, value, body)`
@@ -106,9 +117,14 @@ coordinator owns these signatures. Changes go through review before dispatch.
 | Exact | `backends/exact.py: evaluate(expr: Expr, values: Mapping[Var, Fraction]) -> Union[Fraction, bool]` | Compare to hand-computed fractions. Undefined inputs raise a domain error even after cancellation. |
 | Lean | `backends/lean.py: render(expr: Expr, parameters: tuple[Var, ...]) -> str` | Render a closed definition with all domain goals, check against a separately written proposition, and reject missing parameters. |
 
-The first round excludes named calls, matrix indexing, general array
-lowering and probability emission. Before extending the fragment, specify a
-typed node, its sort rule, source mapping, binding behavior, domain and
-consumer tests. Unsupported operations must fail explicitly. The existing
-routes remain available until parity is demonstrated. See the
+These interfaces cover scalars and symbolic vectors. The source verifier
+behind `@ax.spec` and `@ax.implements` lowers a larger fragment with
+`frontends/python.py: lower_program`, which builds each node and evaluates it
+at once with the interpreter in `backends/interpret.py`. That interpreter
+produces Lean terms, exact values, JAX arrays or operator expressions, and
+evaluates the cached program again for calls and kernels. Each statement is a
+strict `Let`, and later uses share the statement's node. Before extending
+either fragment, specify a typed node, its sort rule, source mapping, binding
+behavior, domain and consumer tests. Unsupported operations must fail
+explicitly. See the
 [team workflow](../workflows/foundations/README.md) for the approval process.

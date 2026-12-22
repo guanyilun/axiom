@@ -4,9 +4,10 @@ import ast
 import inspect
 from dataclasses import dataclass, replace
 
-from . import array_ir
+from .backends.interpret import Context, evaluate
+from .core import Operator
+from .frontends.python import lower_program
 from .frontends.python import program as _program
-from .ir import Expr
 from .lean import Obligation, Report, describe, run_lean
 from .series import Series
 from .theorem import Theorem
@@ -116,24 +117,25 @@ def _lower(
 ):
     if programs is None:
         programs = {}
-    key = (fn, predicate)
-    if key not in programs:
-        programs[key] = array_ir.parse(
-            fn, *_program(fn), predicate, operators, probability=probability
-        )
-    program = programs[key]
-    capture = arithmetic is None and program.expression.sort.kind == "unresolved"
-    result = program.evaluate(
-        values,
+    ctx = Context(
         call,
-        arithmetic=arithmetic,
+        arithmetic,
         obligations=obligations,
         expansions=expansions,
-        capture=capture,
         probability=probability,
     )
-    if capture:
-        result, programs[key] = result
+    key = (fn, predicate)
+    if key in programs:
+        return evaluate(programs[key], values, ctx)
+    result, programs[key] = lower_program(
+        fn,
+        *_program(fn),
+        values,
+        ctx,
+        predicate,
+        operators,
+        probability=probability,
+    )
     return result
 
 
@@ -279,9 +281,8 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
             return lower(spec, actual, trail | {target})
 
         if program is not None:
-            return program.evaluate(
-                args, call, obligations=obligations, expansions=expansions
-            )
+            ctx = Context(call, obligations=obligations, expansions=expansions)
+            return evaluate(program, args, ctx)
         return _lower(
             target, args, call, obligations, expansions, predicate, programs=programs
         )
@@ -337,6 +338,8 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
             "precondition" if obligation in helper_guards else "definedness"
         )
     candidates = [reference] if isinstance(reference, str) and post is not None else []
+    # Compare expressions of different programs over one set of inputs.
+    shared = (original or programs.get((fn, False)) or programs[ref, False]).inputs
     tasks[fn] = _Task(
         labels,
         names,
@@ -351,10 +354,12 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
         ()
         if claim
         else (
-            (original if original is not None else programs[ref, False]).expression,
-            programs[fn, False].expression,
+            (
+                original if original is not None else programs[ref, False]
+            ).expression_over(shared),
+            programs[fn, False].expression_over(shared),
         ),
-        (programs[guard, True].expression,) if guard is not None else (),
+        (programs[guard, True].expression_over(shared),) if guard is not None else (),
     )
 
 
@@ -410,7 +415,7 @@ theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
 def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
-    if any(isinstance(x, Expr) for x in inputs):
+    if any(isinstance(x, Operator) for x in inputs):
         from .operator_source import compile_operators
 
         try:
