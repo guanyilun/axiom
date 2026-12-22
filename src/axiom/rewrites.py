@@ -27,6 +27,22 @@ def theorem(fn=None, *, requires=None):
     """Declare a predicate over symbolic inputs for verification or rewriting."""
     if fn is None:
         return partial(theorem, requires=requires)
+    # Preserve the scientific decorator for explicitly annotated random inputs.
+    from .probability import Random
+    from .probability import theorem as moment
+
+    if any(
+        isinstance(a, Random)
+        or (
+            isinstance(a, str)
+            and a.startswith(("Random[", "ax.Random[", "axiom.Random["))
+        )
+        for k, a in fn.__annotations__.items()
+        if k != "return"
+    ):
+        if requires is not None:
+            raise TypeError("declare moment assumptions with ax.assume")
+        return moment(fn)
     return Theorem(fn, requires)
 
 

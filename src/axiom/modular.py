@@ -7,7 +7,7 @@ from inspect import Parameter, signature
 
 from .contracts import Contract, Int, Predicate, contract, integer, walk
 from .ir import Expr
-from .lean import Report, describe, run_lean
+from .lean import Report, _proof_context, describe, run_lean, translate
 from .libraries import LeanTheorem, environment
 from .terms import substitute
 
@@ -75,7 +75,9 @@ def _validate(value, scope):
 def _implementation(inputs, result, spec, output):
     _validate(output, inputs)
     goals = tuple(substitute(p, {result: output}) for p in spec.ensures)
-    return Contract(inputs, output, spec.requires, (), goals).lean()
+    return translate(
+        Contract(inputs, output, spec.requires, (), goals), with_assumptions=True
+    )
 
 
 @dataclass(frozen=True)
@@ -165,7 +167,7 @@ def _composition(inputs, result, calls, target, output):
     goal = parts.pop()
     for part in reversed(parts):
         goal = f"{part} (\n    {goal})"
-    return f"""import Std
+    source = f"""import Std
 
 theorem pipeline {binders} :
     {goal} := by
@@ -173,12 +175,15 @@ theorem pipeline {binders} :
   all_goals omega
 #print axioms pipeline
 """
+    return source, tuple(emit(p) for p in target.requires)
 
 
 class Session:
     """Keep successful Lean checks in memory for the life of this session."""
 
-    def __init__(self):
+    def __init__(self, *, artifact_dir=None):
+        self._context = None
+        self._artifact_dir = artifact_dir
         self._proved = {}
         self._artifacts = None
 
@@ -195,7 +200,8 @@ class Session:
     def __exit__(self, *exc):
         self.close()
 
-    def _check(self, name, source, dependencies=()):
+    def _check(self, name, unit, dependencies=()):
+        source, assumptions = unit
         reused = source in self._proved
         if not reused:
             proof = run_lean(source, "pipeline" if dependencies else "program")
@@ -203,6 +209,12 @@ class Session:
                 self._proved[source] = proof
         else:
             proof = self._proved[source]
+        proof = replace(
+            proof,
+            reused=reused,
+            assumptions=assumptions,
+            scope="pipeline_contract" if dependencies else "component_contract",
+        )
         return Step(name, proof, reused, dependencies)
 
     def _verify_operators(self, proofs):
@@ -218,13 +230,52 @@ class Session:
             finally:
                 artifacts.close()
         if len(proofs) == 1:
-            step = self._check(proofs[0].name, proofs[0].target.lean())
+            step = self._check(
+                proofs[0].name, translate(proofs[0].target, with_assumptions=True)
+            )
             return describe(proofs[0].target, replace(step.proof, reused=step.reused))
         if self._artifacts is None:
             self._artifacts = Artifacts()
         return self._artifacts.verify(proofs)
 
-    def verify(self, components, *inputs, requires=None, ensures=None, forall=()):
+    def verify(
+        self, components, *inputs, requires=None, ensures=None, forall=(), against=None
+    ):
+        from .probability import MomentClaim, verify_moment
+
+        context = _proof_context()
+        if context is None or context != self._context:
+            self.close()
+            self._context = context
+
+        from .program import Program
+        from .theorem import Theorem
+
+        if forall and isinstance(components, (Program, MomentClaim, Theorem)):
+            raise TypeError("forall requires an operator contract")
+        if isinstance(components, Program):
+            from .backends.programs import verify_program
+
+            if inputs or ensures is not None:
+                raise TypeError("Program verification takes only against and requires")
+            return verify_program(
+                components, against, requires, self._proved, self._artifact_dir
+            )
+        if against is not None:
+            raise TypeError("Session.verify accepts against only for a Program")
+
+        if isinstance(components, MomentClaim):
+            if inputs or requires is not None or ensures is not None:
+                raise TypeError("give inputs and assumptions in the theorem")
+            return verify_moment(components, self._proved, self._artifact_dir)
+        if isinstance(components, Theorem):
+            from .equivalence import verify_equivalence
+
+            if requires is not None or ensures is not None:
+                raise TypeError(
+                    "supply the specification and predicates on the theorem"
+                )
+            return verify_equivalence(components, inputs, components.spec, self._proved)
         if getattr(getattr(components, "__axiom__", None), "external", False):
             raise TypeError("verify an operator pipeline that calls the primitive")
         if hasattr(components, "__axiom__") and any(

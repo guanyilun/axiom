@@ -19,19 +19,29 @@ def _tactic(goal, assumptions, candidates, competitor):
             if premise.startswith("(0 : ℝ) < "):
                 coefficient = premise.split(" < ")[1]
                 square = f"({competitor} - {candidates[0]}) ^ 2"
-                return f"""apply sub_nonneg.mp
-    have identity : {rhs} - {lhs} = {coefficient} * {square} := by
-      generalize {coefficient} = curvature at h{i} ⊢
-      have nz := ne_of_gt h{i}
-      field_simp [nz]
-      ring
-    rw [identity]
-    exact mul_nonneg (le_of_lt h{i}) (sq_nonneg _)"""
+                return f"""first
+      | apply sub_nonneg.mp
+        have identity : {rhs} - {lhs} = {coefficient} * {square} := by
+          generalize {coefficient} = curvature at h{i} ⊢
+          have nz := ne_of_gt h{i}
+          field_simp [nz]
+          ring
+        rw [identity]
+        exact mul_nonneg (le_of_lt h{i}) (sq_nonneg _)
+      | first | assumption | positivity | linarith | nlinarith | grind"""
     if goal.startswith("∀ i : Fin n, "):
         return "intro i; first | rfl | ring1 | (field_simp <;> ring1)"
     if " = " in goal:
-        return "first | assumption | rfl | ring1 | (field_simp <;> ring1) | linarith"
-    return "first | assumption | positivity | linarith | nlinarith"
+        tactic = "first | assumption | rfl | ring1 | (field_simp <;> ring1) | linarith"
+        if assumptions:
+            # Nonlinear polynomial identities that need the hypotheses, e.g.
+            # tracelessness.  Try only after the cheap linear tactics fail.
+            hypotheses = ", ".join(f"h{i}" for i in range(len(assumptions)))
+            tactic += f" | (field_simp <;> nlinarith [{hypotheses}])"
+        # `grind` handles nonlinear polynomial identities that need a
+        # hypothesis (e.g. trace = 0) and rational coefficients.
+        return tactic + " | grind"
+    return "first | assumption | positivity | linarith | nlinarith | grind"
 
 
 def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()):

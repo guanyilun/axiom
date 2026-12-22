@@ -97,3 +97,7 @@ Axiom is a **research prototype**. It supports a [subset of Python](LIBRARY.md#c
 Use it alongside your existing tests and review the assumptions behind each
 proof. See the [examples guide](EXAMPLES.md), [API reference](LIBRARY.md#public-api)
 and [roadmap](MEMORY.md) for more.
+
+## Scientific verification
+
+[Verify the first moment of a captured estimator](LIBRARY.md#transfer-a-first-moment-to-a-captured-estimator) and [export its proof evidence](LIBRARY.md#inspect-and-export-verification-evidence). The [unbiasedness example](examples/unbiased.py) checks weighted least squares with correlated, mean-zero noise.

@@ -124,6 +124,8 @@ class Artifacts:
         return replace(
             report,
             source=source,
+            scope="operator_composition",
+            composition_checked=report.status in ("PROVED", "CONDITIONAL"),
             steps=tuple(steps),
             dependencies=tuple(dependencies),
             external_laws=proofs[-1].laws,

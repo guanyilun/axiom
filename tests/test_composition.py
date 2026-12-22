@@ -3,7 +3,14 @@ import unittest
 from importlib.util import find_spec
 
 import axiom as ax
-from examples.least_squares import fast_objective, fit, objective, positive
+from examples.least_squares import (
+    fast_objective,
+    fit,
+    minimum,
+    normal_equation,
+    objective,
+    positive,
+)
 
 
 @ax.spec
@@ -71,12 +78,19 @@ class LeanComposition(unittest.TestCase):
         report = session.verify(fast_objective)
         self.assertEqual(report.status, "PROVED", report.diagnostics)
         self.assertEqual(report.dependencies, (("fused_inner", "PROVED"),))
-        result = session.verify(fit)
+        self.assertEqual(session.verify(minimum).status, "PROVED")
+        result = session.verify(minimum.on(fit))
+        self.assertTrue(result.reused)
         self.assertEqual(result.status, "PROVED", result.diagnostics)
         self.assertIn("Fin n → ℝ", result.source)
         self.assertIn(" ≤ ", result.source)
         self.assertEqual(result.obligations[-1].kind, "postcondition")
-        self.assertTrue(result.steps[0].reused)
+        # fit is new here, but fast_objective already proved fused_inner.
+        self.assertFalse(result.steps[0].reused)
+        self.assertTrue(result.steps[0].steps[0].reused)
+        normal = session.verify(normal_equation.on(fit))
+        self.assertEqual(normal.status, "PROVED", normal.diagnostics)
+        self.assertTrue(normal.steps[0].reused)
         self.assertTrue(session.verify(fit).reused)
 
     def test_callee_guard_even_if_unused(self):

@@ -1,0 +1,208 @@
+"""Immutable nodes. Constructors infer result sorts from validated inputs."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from fractions import Fraction
+from functools import cached_property
+from typing import Literal
+
+from .types import (
+    BOOL,
+    INT,
+    REAL,
+    ProbabilitySpace,
+    Random,
+    Scalar,
+    Sort,
+    Vector,
+    arithmetic,
+)
+
+
+class Expr(ABC):
+    """A symbolic expression. Equality is structural, never a mathematical claim."""
+
+    sort: Sort
+    space: ProbabilitySpace | None = None
+
+    def _inherit_space(self, *operands: "Expr") -> None:
+        """Keep the sampling context even when a result is a scalar or predicate."""
+        space = None
+        for child in operands:
+            if not isinstance(child, Expr):
+                raise TypeError("expected expression operands")
+            if child.space is not None:
+                if space is not None and child.space is not space:
+                    raise TypeError("expressions need a shared probability space")
+                space = child.space
+        object.__setattr__(self, "space", space)
+
+    @property
+    @abstractmethod
+    def children(self) -> tuple["Expr", ...]: ...
+
+    @cached_property
+    def free_variables(self) -> frozenset["Var"]:
+        """Immutable subtrees share their variable analysis across traversals."""
+        return frozenset().union(*(child.free_variables for child in self.children))
+
+    def __bool__(self):
+        raise TypeError("symbolic expressions have no Python truth value")
+
+
+class Leaf(Expr):
+    @property
+    def children(self) -> tuple[Expr, ...]:
+        return ()
+
+
+@dataclass(frozen=True, eq=False)
+class Var(Leaf):
+    """The instance is its binding identity. Names are only display hints."""
+
+    name: str
+    sort: Sort
+
+    @property
+    def free_variables(self) -> frozenset["Var"]:
+        return frozenset([self])
+
+    def __post_init__(self):
+        if (
+            not isinstance(self.name, str)
+            or not self.name
+            or not isinstance(self.sort, Sort)
+        ):
+            raise TypeError("expected a named, sorted variable")
+        if isinstance(self.sort, Random):
+            object.__setattr__(self, "space", self.sort.space)
+
+
+@dataclass(frozen=True)
+class Constant(Leaf):
+    value: Fraction | float | bool
+    sort: Scalar = REAL
+
+    def __post_init__(self):
+        if self.sort is REAL and type(self.value) in (int, float, Fraction):
+            object.__setattr__(self, "value", Fraction(self.value))
+        elif (
+            self.sort is INT
+            and type(self.value) is int
+            or self.sort is BOOL
+            and type(self.value) is bool
+        ):
+            return
+        else:
+            raise TypeError("literal and sort disagree")
+
+
+@dataclass(frozen=True)
+class Binary(Expr):
+    op: Literal[
+        "add", "sub", "mul", "div", "eq", "ne", "lt", "le", "and", "or", "implies"
+    ]
+    left: Expr
+    right: Expr
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return self.left, self.right
+
+    def __post_init__(self):
+        self._inherit_space(*self.children)
+        a, b = self.left.sort, self.right.sort
+        if self.op in ("add", "sub", "mul"):
+            result = arithmetic(a, b)
+        elif (
+            self.op == "div"
+            and b is REAL
+            and (a is REAL or isinstance(a, Random) and a.value is REAL)
+        ):
+            result = a
+        elif a == b and self._predicate_accepts(a):
+            result = BOOL
+        else:
+            raise TypeError(f"invalid {self.op} operands: {a}, {b}")
+        object.__setattr__(self, "sort", result)
+
+    def _predicate_accepts(self, sort: Sort) -> bool:
+        if self.op in ("eq", "ne"):
+            return True
+        if self.op in ("lt", "le"):
+            return sort in (REAL, INT)
+        return self.op in ("and", "or", "implies") and sort is BOOL
+
+
+@dataclass(frozen=True)
+class Unary(Expr):
+    op: Literal["sum", "expect", "integrable", "neg", "not"]
+    arg: Expr
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        a = self.arg.sort
+        if self.op == "sum" and isinstance(a, Vector):
+            result = REAL
+        elif self.op == "sum" and isinstance(a, Random) and isinstance(a.value, Vector):
+            result = Random(REAL, a.space)
+        elif self.op == "expect" and isinstance(a, Random):
+            result = a.value
+        elif self.op == "integrable" and isinstance(a, Random):
+            result = BOOL
+        elif self.op == "neg" and a is not BOOL:
+            result = a
+        elif self.op == "not" and a is BOOL:
+            result = BOOL
+        else:
+            raise TypeError(f"invalid {self.op} operand: {a}")
+        object.__setattr__(self, "sort", result)
+
+
+@dataclass(frozen=True)
+class Power(Expr):
+    """Evaluate the base once even when the exponent is zero."""
+
+    base: Expr
+    exponent: int
+    sort = REAL
+
+    def __post_init__(self):
+        self._inherit_space(self.base)
+        if (
+            self.base.sort is not REAL
+            or type(self.exponent) is not int
+            or self.exponent < 0
+        ):
+            raise TypeError("expected a real base and a natural exponent")
+
+    @property
+    def children(self):
+        return (self.base,)
+
+
+@dataclass(frozen=True)
+class Require(Expr):
+    """Evaluation requires the condition even if the return value is constant."""
+
+    condition: Expr
+    value: Expr
+
+    def __post_init__(self):
+        self._inherit_space(*self.children)
+        if self.condition.sort is not BOOL:
+            raise TypeError("expected a predicate")
+
+    @property
+    def sort(self):
+        return self.value.sort
+
+    @property
+    def children(self):
+        return self.condition, self.value

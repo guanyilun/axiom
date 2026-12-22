@@ -79,7 +79,9 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         return _lower(target, args, call, (), {}, arithmetic=binary, operators=names)
 
     def require(*args):
-        guard = lower(fn.__axiom_requires__, args)
+        from .equivalence import _guard_args
+
+        guard = lower(fn.__axiom_requires__, _guard_args(fn.__axiom_requires__, args))
         if obligations:
             raise ValueError("preconditions must be total")
         return guard

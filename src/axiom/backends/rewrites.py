@@ -1,0 +1,92 @@
+"""Replay a chain of exact rewrites in one Lean unit."""
+
+from dataclasses import replace
+
+from ..core import Vector
+from ..lean import Report, run_lean
+from ..transforms.exact import UNRESTRICTED, ExactStep
+from .lean import _term, binders, definitions, imports_for
+
+
+def assumptions(step):
+    if step.guard == UNRESTRICTED:
+        return ()
+    env = {v: f"x{i}" for i, v in enumerate(step.source.inputs)}
+    return (_term(step.guard, env),)
+
+
+def _claim(i, j, args):
+    a, b = f"P{i}", f"P{j}"
+    return (
+        f"({a}.defined{args} ↔ {b}.defined{args}) ∧\n"
+        f"    ({a}.defined{args} → {a}.result{args} = {b}.result{args})"
+    )
+
+
+def certificate(first: ExactStep, *rest: ExactStep) -> str:
+    """Use the first guard as the chain's domain. Check all later guards."""
+    steps = (first, *rest)
+    inputs = first.source.inputs
+    params, args = binders(inputs)
+    parts = [imports_for(inputs)]
+    vector_proof = ""
+    if any(isinstance(x.sort, Vector) for x in inputs):
+        parts.append("import Mathlib.Tactic.Ring\n")
+        vector_proof = """
+    | (funext i; ring1)
+    | (apply Finset.sum_congr rfl; intro i _; ring1)
+    | ring1"""
+
+    def define(name, expr):
+        parts.append(f"namespace {name}\n{definitions(expr, inputs)}end {name}\n")
+
+    define("P0", first.source.body)
+    for i, step in enumerate(steps):
+        if i and steps[i - 1].target != step.source:
+            raise ValueError(f"disconnected rewrite at step {i}")
+        j = i + 1
+        define(f"P{j}", step.target.body)
+        define(f"G{i}", step.guard)
+        parts.append(f"""
+theorem edge{i} {params} (hg : G{i}.result{args}) :
+    {_claim(i, j, args)} := by
+  unfold G{i}.result at hg
+  unfold P{i}.defined P{j}.defined P{i}.result P{j}.result
+  constructor
+  · first | rfl | (simp_all <;> grind) | grind
+  · intro hd
+    first
+    | rfl{vector_proof}
+    | (simp_all <;> grind) | grind
+""")
+    parts.append(f"""
+theorem preserved {params} (hg : G0.result{args}) :
+    {_claim(0, len(steps), args)} := by
+  have e0 := edge0{args} hg
+""")
+    for i in range(1, len(steps)):
+        parts.append(f"""  have cover{i} : G{i}.result{args} := by
+    unfold G0.result at hg
+    unfold G{i}.result
+    first | exact hg | (simp_all <;> grind) | grind
+  have e{i} := edge{i}{args} cover{i}
+""")
+    parts.append(
+        "  refine ⟨?_, ?_⟩\n  · exact "
+        + " |>.trans ".join(f"e{i}.1" for i in range(len(steps)))
+        + "\n  · intro h0\n"
+    )
+    for i in range(len(rest)):
+        parts.append(f"    have h{i + 1} := e{i}.1.mp h{i}\n")
+    parts.append(
+        "    exact "
+        + " |>.trans ".join(f"(e{i}.2 h{i})" for i in range(len(steps)))
+        + "\n#print axioms preserved\n"
+    )
+    return "".join(parts)
+
+
+def check(first: ExactStep, *rest: ExactStep) -> Report:
+    """Rebuild every child statement from its program before checking."""
+    proof = run_lean(certificate(first, *rest), "preserved")
+    return replace(proof, scope="rewrite_preservation", assumptions=assumptions(first))

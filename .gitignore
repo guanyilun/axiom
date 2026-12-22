@@ -8,3 +8,4 @@ build/
 dist/
 
 /out/agent-sh/
+/.axiom-drafts/

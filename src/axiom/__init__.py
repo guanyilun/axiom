@@ -18,7 +18,9 @@ from .contracts import (
 )
 from .discovery import Finding, conjectures, discover, refine, sufficient_conditions
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
+from .evidence import evidence, write_evidence
 from .exact import certify_injectivity, check_certificate, evaluate
+from .helpers import helper
 from .ir import (
     Expr,
     LinearOperator,
@@ -39,9 +41,12 @@ from .modular import Component, PipelineReport, Session, primitive, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
 from .operator_calls import ExternalLaw
 from .optimization import Optimization, Trial, optimize
+from .probability import Random, assume, expect
+from .probability import theorem as moment
 from .proposals import Proof
 from .rewrites import register_rewrite, theorem
 from .terms import Sort, Term, fold, sort_of, substitute, walk
+from .theorem import Theorem
 from .transformations import plan
 from .witness import find_counterexample
 
@@ -68,6 +73,7 @@ __all__ = [
     "Predicate",
     "Program",
     "Proof",
+    "Random",
     "Real",
     "Report",
     "Session",
@@ -75,9 +81,11 @@ __all__ = [
     "Space",
     "SymmetricMatrix",
     "Term",
+    "Theorem",
     "Trial",
     "Vector",
     "__version__",
+    "assume",
     "audit",
     "capture",
     "certify_injectivity",
@@ -90,14 +98,18 @@ __all__ = [
     "discover",
     "equal",
     "evaluate",
+    "evidence",
+    "expect",
     "find_counterexample",
     "fold",
+    "helper",
     "identity",
     "implements",
     "injective",
     "inv",
     "invertible",
     "jit",
+    "moment",
     "optimize",
     "plan",
     "positive_definite",
@@ -118,5 +130,6 @@ __all__ = [
     "verified",
     "verify",
     "walk",
+    "write_evidence",
     "zero",
 ]

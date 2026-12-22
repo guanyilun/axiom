@@ -47,6 +47,7 @@ class Program:
         obligations=None,
         expansions=None,
         capture=False,
+        probability=None,
     ):
         if len(inputs) != self.arity:
             raise TypeError("wrong number of arguments")
@@ -58,6 +59,14 @@ class Program:
                 out = inputs[value]
             elif op == "call":
                 out = call(value, args)
+            elif op == "assume":
+                out = args[0]
+                probability.premises.append(out)
+            elif op == "moment":
+                operator, premise = value
+                if not premise:
+                    probability.arguments = tuple(args[2:])
+                out = probability.moment(args[0], operator(), args[1], premise)
             elif op == "tuple":
                 out = tuple(args)
             elif arithmetic is None:
@@ -99,18 +108,23 @@ class Program:
         return result
 
 
-def parse(fn, params, body, predicate, operators):
+def parse(fn, params, body, predicate, operators, *, probability=None):
     """Capture calls by identity once, before either backend runs."""
     pending = Sort("unresolved")
     env = {name: ArrayTerm("input", (), pending, i) for i, name in enumerate(params)}
     scope = inspect.getclosurevars(fn)
     bindings = {**scope.globals, **scope.nonlocals}
     statements = []
+    allowed = (
+        ("sum", "expect", "assume")
+        if probability is not None
+        else (operators or ("sum",))
+    )
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
             return bindings.get(node.id)
-        if isinstance(node, ast.Attribute) and node.attr in (operators or ("sum",)):
+        if isinstance(node, ast.Attribute) and node.attr in allowed:
             import axiom
 
             from . import numpy as axnp
@@ -171,7 +185,50 @@ def parse(fn, params, body, predicate, operators):
                 return push("neg", [emit(n.operand)])
         raise ValueError(f"unsupported expression: {ast.unparse(n)}")
 
+    def comparison(expr, premise=False):
+        from .probability import expect
+
+        if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+            raise TypeError("expected a single comparison")
+        left = expr.left
+        rhs = expr.comparators[0]
+        op = type(expr.ops[0])
+        if isinstance(left, ast.Call) and resolve(left.func) is expect:
+            if left.keywords or len(left.args) != 1:
+                raise TypeError("expect takes one positional expression")
+            arg = left.args[0]
+            actuals = ()
+            if not premise and probability.reference is not None:
+                if (
+                    not isinstance(arg, ast.Call)
+                    or arg.keywords
+                    or resolve(arg.func) is not probability.reference
+                ):
+                    raise ValueError(
+                        "expect must directly call the selected specification"
+                    )
+                actuals = tuple(emit(x) for x in arg.args)
+                term = push("call", actuals, probability.reference)
+            else:
+                term = emit(arg)
+            return push("moment", (term, emit(rhs), *actuals), (op, premise))
+        if not premise:
+            raise TypeError("expected ax.expect(expression) on the left")
+        return push("compare", (emit(left), emit(rhs)), op)
+
     for stmt in body[:-1]:
+        if probability is not None and isinstance(stmt, ast.Expr):
+            from .probability import assume
+
+            node = stmt.value
+            if (
+                isinstance(node, ast.Call)
+                and resolve(node.func) is assume
+                and not node.keywords
+                and len(node.args) == 1
+            ):
+                statements.append(push("assume", [comparison(node.args[0], True)]))
+                continue
         if (
             not isinstance(stmt, ast.Assign)
             or len(stmt.targets) != 1
@@ -183,7 +240,7 @@ def parse(fn, params, body, predicate, operators):
     expr = body[-1].value
     if predicate and (not isinstance(expr, ast.Compare) or len(expr.ops) != 1):
         raise TypeError("expected a scalar comparison")
-    result = emit(expr)
+    result = comparison(expr) if probability is not None else emit(expr)
     return Program(len(params), tuple(statements), result)
 
 
@@ -220,22 +277,7 @@ def _formal(node, args, obligations, expansions):
             else array_ops.negate(a)
         )
     if op == "compare":
-        b = args[1]
-        if not isinstance(a, str) or not isinstance(b, str):
-            raise TypeError("expected scalar predicate operands")
-        if value in (ast.Gt, ast.GtE):
-            a, b = b, a
-        symbol = {
-            ast.Gt: "<",
-            ast.Lt: "<",
-            ast.GtE: "≤",
-            ast.LtE: "≤",
-            ast.Eq: "=",
-            ast.NotEq: "≠",
-        }.get(value)
-        if not symbol:
-            raise ValueError("unsupported comparison")
-        return f"{a} {symbol} {b}"
+        return comparison_text(a, value(), args[1])
     exponent = value if op == "pow" else None
     operator = ast.Pow() if op == "pow" else value()
     b = f"({value} : ℝ)" if op == "pow" else args[1]
@@ -246,3 +288,22 @@ def _formal(node, args, obligations, expansions):
             return pointwise(ast.Mult(), a, b, None).total(expansions)
         return pointwise(operator, a, b, exponent)
     return array_ops.binary(operator, a, b, exponent, obligations)
+
+
+def comparison_text(a, operator, b):
+    value = type(operator)
+    if not isinstance(a, str) or not isinstance(b, str):
+        raise TypeError("expected scalar predicate operands")
+    if value in (ast.Gt, ast.GtE):
+        a, b = b, a
+    symbol = {
+        ast.Gt: "<",
+        ast.Lt: "<",
+        ast.GtE: "≤",
+        ast.LtE: "≤",
+        ast.Eq: "=",
+        ast.NotEq: "≠",
+    }.get(value)
+    if not symbol:
+        raise ValueError("unsupported comparison")
+    return f"{a} {symbol} {b}"

@@ -80,6 +80,10 @@ def reduce_sum(a):
 
 def sum(values):
     """Sum a runtime vector or matrix without requiring NumPy."""
+    from .frontends.tracing import _Proxy
+
+    if isinstance(values, _Proxy):
+        return values._axiom_sum()
     if hasattr(values, "shape"):
         if len(values.shape) not in (1, 2):
             raise ValueError("expected a vector or matrix")

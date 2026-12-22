@@ -2,8 +2,10 @@
 
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -33,7 +35,27 @@ def _lean_project() -> Path:
     return project
 
 
-def translate(c, *, applications=(), derived=(), hints=()):
+def _proof_context(project=None):
+    """Track project selection and pins without requiring Lean for source checks."""
+    try:
+        root = project or _lean_project()
+    except RuntimeError:
+        # Unsupported source should still receive its ordinary diagnostic.
+        # An actual proof attempt will report the configuration error.
+        return None
+    pins = ("lean-toolchain", "lakefile.lean", "lakefile.toml", "lake-manifest.json")
+    return (
+        root,
+        tuple(
+            p.read_bytes() if p.is_file() else None for p in map(root.joinpath, pins)
+        ),
+        shutil.which("lake"),
+        os.environ.get("ELAN_TOOLCHAIN"),
+        os.environ.get("LEAN_PATH"),
+    )
+
+
+def translate(c, *, applications=(), derived=(), hints=(), with_assumptions=False):
     lemmas = {}
     declarations = []
     for step in applications:
@@ -43,12 +65,20 @@ def translate(c, *, applications=(), derived=(), hints=()):
             _, declaration, dims = _declaration(step.lemma, label, derived=step.derived)
             lemmas[key] = (label, dims)
             declarations.append(declaration)
+    premises = []
     imports, theorem, _ = _declaration(
-        c, "program", replay=applications, lemmas=lemmas, derived=derived, hints=hints
+        c,
+        "program",
+        replay=applications,
+        lemmas=lemmas,
+        derived=derived,
+        hints=hints,
+        premises_out=premises,
     )
     checks = "".join(f"#check @_root_.{hint}\n" for hint in hints)
     theorem = checks + "".join(declarations) + theorem
-    return f"{imports}\n\n{theorem}#print axioms program\n"
+    source = f"{imports}\n\n{theorem}#print axioms program\n"
+    return (source, tuple(premises)) if with_assumptions else source
 
 
 def matrix_library():
@@ -75,6 +105,7 @@ def _declaration(
     laws=(),
     binding=None,
     hints=(),
+    premises_out=None,
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -152,6 +183,8 @@ def _declaration(
     regroup = []
     for i, p in enumerate((*c.requires, *derived)):
         if i < len(c.requires):
+            if premises_out is not None:
+                premises_out.append(prop(p))
             params.append(f"(h{i} : {prop(p)})")
         else:
             # A proposed fact is a local proof, never a new theorem parameter.
@@ -443,6 +476,13 @@ class Obligation:
 
 
 @dataclass(frozen=True)
+class ProofArtifact:
+    helper: str
+    module: str
+    reused: bool
+
+
+@dataclass(frozen=True)
 class Report:
     status: str
     source: str
@@ -456,6 +496,16 @@ class Report:
     environment: LeanEnvironment | None = None
     _contract: Contract | None = field(default=None, repr=False, compare=False)
     _derived: tuple = field(default=(), repr=False, compare=False)
+
+    composition_checked: bool = False
+    artifacts: tuple[ProofArtifact, ...] = ()
+    theorem: str | None = None
+    axioms: tuple[str, ...] | None = None
+    context_sha256: str | None = None
+    checked_source_sha256: str | None = None
+    scope: str = "lean_statement"
+    assumptions: tuple[str, ...] | None = None
+    dependency_guards: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def unsolved(self):
@@ -480,14 +530,19 @@ def describe(c, report, *, derived=()):
 
 
 def _run_contract(c, *, applications=(), derived=(), env=None):
-    source = translate(
-        c, applications=applications, derived=derived, hints=env.theorems if env else ()
+    source, premises = translate(
+        c,
+        applications=applications,
+        derived=derived,
+        hints=env.theorems if env else (),
+        with_assumptions=True,
     )
-    if env is None:
-        return run_lean(source, "program")
-    return replace(
-        run_lean(env.prelude + source, "program", project=env.project), environment=env
+    proof = (
+        run_lean(source, "program")
+        if env is None
+        else run_lean(env.prelude + source, "program", project=env.project)
     )
+    return replace(proof, environment=env, scope="contract", assumptions=premises)
 
 
 def check_contract(c, *, applications=(), derived=(), env=None):
@@ -498,11 +553,16 @@ def check_contract(c, *, applications=(), derived=(), env=None):
     )
 
 
-def run_lean(source, theorem, *, folder=None, module=None, project=None):
+def run_lean(source, theorem, *, folder=None, module=None, project=None, imports=False):
     if folder is None:
         with TemporaryDirectory() as temp:
             return run_lean(
-                source, theorem, folder=Path(temp), module=module, project=project
+                source,
+                theorem,
+                folder=Path(temp),
+                module=module,
+                project=project,
+                imports=imports,
             )
     project = project or _lean_project()
     lake = lake_executable()
@@ -512,21 +572,30 @@ def run_lean(source, theorem, *, folder=None, module=None, project=None):
     env = os.environ.copy()
     if module:
         cmd.extend(["-o", path.with_suffix(".olean")])
+    if module or imports:
         env["LEAN_PATH"] = os.pathsep.join(
             filter(None, (str(folder), env.get("LEAN_PATH")))
         )
     proc = subprocess.run(
         [*cmd, path], cwd=project, env=env, text=True, capture_output=True, check=False
     )
+    context = sha256(repr(_proof_context(project)).encode()).hexdigest()
     notes = proc.stdout + proc.stderr
+    report = Report(
+        "UNKNOWN",
+        source,
+        notes,
+        theorem=theorem,
+        context_sha256=context,
+        checked_source_sha256=sha256(source.encode()).hexdigest(),
+    )
     prefix = f"'{theorem}' depends on axioms: ["
-    # Lean wraps the axiom list for long qualified declaration names.
-    output = re.sub(r",\n[ \t]+", ", ", proc.stdout)
-    for line in output.splitlines():
+    # Long module-qualified theorem names wrap the list after a comma.
+    for line in re.sub(r",\n[ \t]*", ", ", proc.stdout).splitlines():
         if proc.returncode:
             break
         if line == f"'{theorem}' does not depend on any axioms":
-            return Report("PROVED", source, notes)
+            return replace(report, status="PROVED", axioms=())
         if (
             line.startswith(prefix)
             and line.endswith("]")
@@ -537,8 +606,12 @@ def run_lean(source, theorem, *, folder=None, module=None, project=None):
                 "Quot.sound",
             }
         ):
-            return Report("PROVED", source, notes)
-    return Report("UNKNOWN", source, notes)
+            return replace(
+                report,
+                status="PROVED",
+                axioms=tuple(line[len(prefix) : -1].split(", ")),
+            )
+    return report
 
 
 def verify(
@@ -552,6 +625,19 @@ def verify(
     lemmas=(),
 ):
     """Check a mathematical reference or a predicate contract."""
+    from .probability import MomentClaim
+    from .program import Program as ScientificProgram
+    from .theorem import Theorem as Property
+
+    if isinstance(fn, (ScientificProgram, MomentClaim, Property)):
+        from .modular import Session
+
+        if forall or libraries or lemmas:
+            raise TypeError("operator options are not supported for scientific claims")
+        with Session() as session:
+            return session.verify(
+                fn, *inputs, ensures=ensures, requires=requires, against=against
+            )
     from .capture import Program
     from .rewrites import Theorem
 

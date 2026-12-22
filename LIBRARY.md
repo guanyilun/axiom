@@ -58,6 +58,401 @@ The numerical check compares one concrete execution with an exact rational
 evaluation of the reference. A mathematical proof gives no floating-point
 error guarantee. The source translator and Python dependency tracking are trusted.
 
+## Inspect and export verification evidence
+
+Continue the example above to inspect the check and save its Lean source.
+
+```python
+report = ax.verify(expanded)
+record = ax.evidence(report)
+print(record["status"], record["scope"], record["assumptions"])
+manifest = ax.write_evidence(report, "evidence")
+print(manifest)
+```
+
+`ax.evidence` returns a JSON-compatible dictionary. It reads the report
+without running Lean or the implementation again. `ax.write_evidence` writes
+a versioned JSON manifest and one file for each distinct Lean source. It
+rejects conflicting contents at an existing filename.
+
+| Field | Interpretation |
+|---|---|
+| `scope` | The claim being checked. Rewrite preservation can retain a partial domain. Program correctness requires definedness under the guard. |
+| `assumptions` | Generated mathematical premises. An empty list means no explicit premises. A null value means the report lacks a structured list. |
+| `composition` | `lean` means Lean checked the composition. `separate` means Python tracks the dependencies. `unproved` marks an unsuccessful composition attempt. |
+| `axioms` | Lean axioms for the checked theorem. For a refutation this is the witness theorem. |
+| `context_sha256` | Fingerprint of the project path, pins and configured search environment at check time. Changes to installed files in place may escape this fingerprint. |
+| `checked_source_sha256` | Digest of the Lean unit actually submitted. Imports from the helper cache can make this differ from the standalone replay digest. |
+| `trusted`, `unchecked` | Components the claim relies on and runtime behavior outside its scope. |
+
+For replay, use the trusted Lake project matching the original check.
+Resolve each `replay.file` relative to the JSON manifest, verify its SHA-256
+digest, then run `lake env lean` from the project with that file's path.
+The recorded command uses the basename. Check the final theorem name and
+its printed axioms. For separate proofs, replay the child steps as well.
+An `UNKNOWN` report can include a failed proof attempt. An unsupported
+claim may have no replay source.
+
+For an `Audit`, inspect `formal` and `last_case` independently. The manifest
+includes the number of cases attempted and the last case examined, including
+its inputs and tolerances. A failure stops the audit. Rational values are
+strings to preserve exactness. A passing sample gives no universal error
+bound. Review numerical inputs and diagnostic paths before sharing exports.
+
+## Check a captured program against a source reference
+
+Use `axiom.frontends.tracing.capture` with a sequence of typed variables to
+build an `axiom.program.Program` for scientific verification. The separate
+`ax.capture(fn, *inputs)` API builds an `ax.Program` for symbolic execution,
+rewrites and `ax.jit`.
+
+This experimental API takes two real scalar or vector programs sharing the same ordered input
+variables. The optional guard is a total predicate program. Save this example in
+a Python file so the reference reader can inspect its source.
+
+```python
+import axiom as ax
+from axiom.core import REAL, Var
+from axiom.frontends.python import from_source
+from axiom.frontends.tracing import capture
+
+def reference(x):
+    return x / x
+
+inputs = (Var("x", REAL),)
+spec = from_source(reference, inputs)
+implementation = capture(lambda x: 1, inputs)
+positive = capture(lambda x: x > 0, inputs)
+
+session = ax.Session()
+report = session.verify(implementation, against=spec, requires=positive)
+assert report.status == "PROVED"
+assert ax.verify(spec, against=spec).status == "UNKNOWN"
+```
+
+The same keywords work with `ax.verify`. In `report.source`, the theorem
+`programCorrect` requires both programs to be defined and equal everywhere
+the guard holds. Comparing the reference with itself without the guard
+still fails at zero. A rewrite alone may preserve an existing partial domain.
+
+Capture executes trusted code once. This claim concerns the resulting frozen
+program under exact real semantics. It does not assert that every Python
+execution produces this trace or that a floating-point kernel is exact.
+
+### Verify a sum of squares for any vector length
+
+Both frontends support real vectors of one shared length. Lean quantifies over
+every natural number `n`, including zero. Here the reference sums squared
+residuals and the implementation reuses one residual vector in a dot product.
+
+```python
+import axiom as ax
+from axiom.core import REAL, Var, Vector
+from axiom.frontends.python import from_source
+from axiom.frontends.tracing import capture
+
+def squared_error(a, x, y):
+    return ax.sum((a * x - y) ** 2)
+
+def implementation(a, x, y):
+    r = a * x - y
+    return r @ r
+
+inputs = (Var("a", REAL), Var("x", Vector("n")), Var("y", Vector("n")))
+reference = from_source(squared_error, inputs)
+report = ax.verify(capture(implementation, inputs), against=reference)
+assert report.status == "PROVED", report.diagnostics
+```
+
+A vector result means equality at every index. Supported operations include
+pointwise addition, subtraction and multiplication, scalar broadcasting,
+negation, squaring, dot products and `ax.sum`. Division takes two scalars.
+The source reader recognizes Axiom's sum by function identity. Arbitrary Python
+helpers can run during tracing but have no separate proof in this example.
+Fixed shapes and matrices still use the decorated function API.
+
+### Compose captured programs
+
+Use `ax.helper` to keep a call explicit during capture. This example gives the
+residual its own specification and uses it to prove a sum of squares.
+
+```python
+import axiom as ax
+from axiom.core import REAL, Var, Vector
+from axiom.frontends.tracing import capture
+
+inputs = (Var("a", REAL), Var("x", Vector("n")), Var("y", Vector("n")))
+residual = ax.helper(
+    capture(lambda a, x, y: -(y - x * a), inputs),
+    against=capture(lambda a, x, y: a * x - y, inputs),
+)
+
+def loss(a, x, y):
+    r = residual(a, x, y)
+    return r @ r
+
+reference = capture(lambda a, x, y: ax.sum((a * x - y) ** 2), inputs)
+report = ax.verify(capture(loss, inputs), against=reference)
+assert report.status == "PROVED" and report.composition_checked
+assert report.dependencies == (("Helper0", "PROVED"),)
+```
+
+Declaring a helper makes a claim. Lean checks the claim once in the generated
+file and applies its theorem at each call. An optional `requires=` predicate
+on the helper must hold at every call, even when its result is discarded.
+Helpers can call other helpers. Keep references and guards free of explicit
+helper calls. By default a new caller replays the dependencies in its own Lean file.
+A session can reuse a successful proof of the same complete file.
+
+On failure, Axiom checks dependencies separately. A `PROVED` helper alongside
+an `UNKNOWN` caller means the helper's claim holds under its own assumptions.
+Check whether the caller establishes those assumptions and its own result.
+
+### Reuse helper proofs across sessions
+
+Continue the residual example above. Choose a private directory that only
+trusted processes can write. Lean imports compiled code from this cache.
+
+```python
+from pathlib import Path
+
+cache = Path.home() / ".cache" / "axiom" / "helpers"
+program = capture(loss, inputs)
+for _ in range(2):
+    session = ax.Session(artifact_dir=cache)
+    report = session.verify(program, against=reference)
+    assert report.status == "PROVED", report.diagnostics
+    print([(a.helper, a.reused) for a in report.artifacts])
+```
+
+With an empty cache, the first session compiles the residual theorem and the
+second imports it. Each session checks the caller. `report.artifacts` describes
+the helper modules used for that check. `report.reused` indicates that the
+complete result came from the session's in-memory cache. `report.source` remains
+standalone Lean source for replay without the cache.
+
+Changing a helper, its specification, its guard or a dependency changes the
+module key. Axiom also tracks the Lean version, project location, pins and
+search path. Checksums detect damaged files. Anyone who can replace both a
+module and its checksum can supply arbitrary compiled code. Do not use a
+downloaded or shared untrusted cache. After editing installed Lean dependencies
+in place without changing their pins, use a fresh cache and session.
+Deleting the cache between runs only costs recompilation.
+
+## Prove a property before choosing an implementation
+
+Using the functions above, state a claim about the reference alone.
+
+```python
+def nonnegative(x, result):
+    return 0 <= result
+
+bound = ax.Theorem(spec=objective, ensures=nonnegative)
+session = ax.Session()
+print(session.verify(bound).status)               # PROVED
+print(session.verify(bound.on(expanded)).status)  # PROVED
+```
+
+A `Theorem` is an immutable claim. Construction performs no proof.
+The optional `requires` predicate takes a prefix of the inputs. The
+`ensures` predicate takes all inputs, the specification result and any extra
+universally quantified real scalars. Both predicates return a single comparison.
+
+`bound.on(expanded)` creates a new claim for an implementation of the same
+specification. Axiom checks the implementation separately and checks that
+the theorem's domain satisfies its precondition. Inspect `report.source`
+for the mathematical claim and `report.steps` for the implementation proof.
+For this vector example, Python tracks dependencies and substitutes the reference result.
+A session rebuilds the obligations before reuse and clears cached checks
+when the Lake project, toolchain pin, Lake configuration or manifest changes.
+Start a fresh session after changing installed dependencies or toolchain
+binaries in place.
+A failed implementation proof leaves the dependent claim `UNKNOWN`.
+
+## Replay a scalar proof
+
+For every positive real `x`, the reference `x / x` is defined and equals one.
+The implementation returns a constant. Lean checks that the precondition covers
+the implementation guard and that the property holds for the implementation.
+
+```python
+from pathlib import Path
+import axiom as ax
+
+@ax.spec
+def normalize(x: ax.Real):
+    return x / x
+
+def positive(x):
+    return x > 0
+
+@ax.implements(normalize, requires=positive)
+def unit(x):
+    return 1
+
+def equals_one(x, result):
+    return result == 1
+
+claim = ax.Theorem(spec=normalize, requires=positive, ensures=equals_one)
+report = ax.verify(claim.on(unit))
+assert report.status == "PROVED" and report.composition_checked
+Path("Certified.lean").write_text(report.source)
+```
+
+Run `lake env lean Certified.lean` in the configured Lean project. The final
+theorem `certified` states that the implementation is defined and satisfies the
+postcondition, including its domain conditions. Removing the positive input
+restriction would leave a division by zero in the reference at zero.
+
+This check currently covers direct scalar arithmetic with one real input,
+one real result, total guards and a comparison on the input and result.
+Direct calls to single-input scalar implementation helpers are supported
+one level deep. Arrays, deeper calls and additional quantified arguments
+still use the existing dependency checks. A false `composition_checked` means the report
+does not establish a composed Lean theorem. Translation from Python remains
+trusted, and the theorem concerns exact reals, independent of runtime rounding.
+
+## Execute a scalar program with JAX
+
+Install the `jax` extra, or run this example with `uv run --extra jax`.
+The following interfaces are experimental. Capture executes trusted Python
+once. Both execution modes consume the resulting mathematical program.
+
+```python
+import jax
+import jax.numpy as jnp
+from axiom.backends.jax_program import build
+from axiom.core import REAL, Var
+from axiom.frontends.tracing import capture
+from axiom.numerical import ScalarPolicy, lower
+
+x = Var("x", REAL)
+program = capture(lambda x: 1 / x, (x,))
+plan = lower(program, ScalarPolicy("float32"))
+compiled = build(plan)
+valid, value = compiled(jnp.float32(2))
+assert bool(valid) and float(value) == 0.5
+assert not bool(compiled(jnp.float32(0))[0])
+
+# Apply JAX transformations before compilation.
+kernel = build(plan, jit=False)
+batch = jax.jit(jax.vmap(kernel))
+mask, values = batch(jnp.array([2, 0, -4], dtype=jnp.float32))
+assert mask.tolist() == [True, False, True]
+```
+
+Only consume values where the flag is true. A false flag invalidates the
+corresponding value, including any derivative computed there. Supply scalar
+arrays of the selected dtype. For `float64`, enable `JAX_ENABLE_X64=1` before
+running. The backend rejects an unavailable precision instead of changing it.
+
+The flag checks the represented inputs, numerical operations and explicit
+conditions in this program. It cannot enforce a separate theorem's premises
+or detect rounding that occurred before the call. It gives no accuracy guarantee
+or proof about the compiled executable.
+
+The [weighted least-squares example](docs/architecture.md#weighted-least-squares)
+uses the same interfaces for vectors with shared symbolic length. Supply
+`n` to `lower` to specialize the program for JAX.
+
+## Derive a conditional rounding bound
+
+Run this example from a checkout. It requires Lean for the replay and works
+without JAX. The analysis runs before any numerical execution.
+
+```python
+from axiom.error_bounds import analyze
+from axiom.numerical import ScalarPolicy, lower
+from examples.weighted_fit import weighted_fit, verify_budget
+
+data = ((1, 2), (3, 5), (1, 1))
+plan = lower(weighted_fit(), ScalarPolicy("float32"), n=2)
+analysis = analyze(plan, *data)
+print(analysis.result.exact)         # 13/5
+print(float(analysis.result.error))  # about 1.085e-6
+print(verify_budget(plan, data).status)  # PROVED
+```
+
+`analyze` accepts already represented inputs. It propagates errors through
+addition, subtraction, multiplication, binary reductions and scalar division.
+It accounts for literal conversion and checks scalar guards. An unsupported
+operation, ambiguous comparison or possible zero denominator raises
+`Inconclusive`. The numerical result remains conditional on the
+[local rounding assumptions](docs/architecture.md#from-local-rounding-to-an-absolute-error-bound).
+The Lean replay currently specializes to the weighted fit. A Python analysis
+alone does not produce a proof.
+
+## First moments
+
+```python
+import axiom as ax
+
+@ax.moment
+def shift(a: ax.Real, noise: ax.Random[ax.Real]):
+    ax.assume(ax.expect(noise) == 0)
+    return ax.expect(a + noise) == a
+
+report = ax.verify(shift)
+print(report.status)  # PROVED
+print(report.source)  # Includes the integrability hypothesis and goal
+```
+
+In this first version, `Random[T]` assumes integrable inputs. Each input is
+a function of the same outcome on an arbitrary probability space. For
+`Random[Vector["n"]]`, integrability and equality of expectations apply
+componentwise. Independence is never implicit. Ordinary inputs remain fixed.
+
+Use `@ax.moment` for a symbolic first-moment claim. With a `Random` input
+annotation, `@ax.theorem` also selects first-moment verification. State deterministic
+assumptions and means of individual random inputs with `ax.assume`. Return
+one comparison with `ax.expect(expression)` on the left and a deterministic
+target on the right. The body may call annotated `@ax.spec` functions.
+The verifier reads source without running the theorem. Both `ax.verify`
+and `Session.verify` accept these claims. The separate `ax.Theorem(...).on`
+interface applies to deterministic specification properties.
+
+Proof search targets affine expressions, finite sums and deterministic
+denominators for scalars and symbolic vectors. Random denominators are
+unsupported. Lean must also prove integrability of the result. An `UNKNOWN`
+status means the proof did not close and does not refute the claim.
+
+### Transfer a first moment to a captured estimator
+
+Run this example from the checkout. The [scientific claim](examples/unbiased.py)
+assumes fixed inputs `x, a, w`, observations `y = a*x + noise`, positive
+`sum(w*x**2)`, and integrable noise with zero mean in each component.
+
+```python
+import axiom as ax
+from axiom.frontends.python import from_source
+from examples.least_squares import fit_spec, positive
+from examples.unbiased import unbiased
+from examples.weighted_fit import weighted_fit
+
+program = weighted_fit()
+guard = from_source(positive, program.inputs)
+claim = unbiased.on(program, against=fit_spec, requires=guard)
+report = ax.Session().verify(claim)
+assert report.status == "PROVED" and report.composition_checked
+print(report.dependencies)
+```
+
+The final theorem `implementedMoment` proves the domain condition at every
+outcome, integrability of the captured result and its mean under the same
+probability measure. The two child reports check the reference moment and
+the program's equality to the reference on the supplied guard. Lean must
+also prove the guard from the scientific assumptions. For instance, a
+zero mean alone cannot justify requiring positive noise at every outcome.
+
+The theorem must compare `ax.expect(spec(...))` with a deterministic target.
+The selected `spec` must be that direct call and must also work with
+`from_source`. The estimator returns a real scalar. Inputs may be real
+scalars or vectors of one shared symbolic length. The optional guard is a
+total predicate program on the same ordered variables. Coverage currently
+means every outcome, including those of probability zero. The result applies
+to exact arithmetic. Numerical execution and data-dependent weights need
+their own analysis.
+
 ## Lean setup
 
 Formal verification uses a trusted Lake project with mathlib. To use the pinned

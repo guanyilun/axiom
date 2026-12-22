@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from importlib.util import find_spec
 
 import axiom as ax
 from examples.quadratic import expanded, general_power, missing_factor, power
@@ -89,3 +90,81 @@ class Equivalence(unittest.TestCase):
             self.assertIsNotNone(result.counterexample)
         D = result.counterexample["D"]
         self.assertNotEqual(D[0][1], D[1][0])
+
+
+@ax.spec
+def trace_times_first(h: ax.SymmetricMatrix[3], n: ax.Vector[3]):
+    return (h[0, 0] + h[1, 1] + h[2, 2]) * n[0]
+
+
+def traceless(h):
+    return h[0, 0] + h[1, 1] + h[2, 2] == 0
+
+
+@ax.implements(trace_times_first, requires=traceless)
+def trace_times_first_tt(h, n):
+    """A precondition may take a prefix of the implementation inputs."""
+    return 0 * n[0]
+
+
+@ax.spec
+def sum_of_squares(x: ax.Real, y: ax.Real, z: ax.Real):
+    return x * x + y * y + z * z
+
+
+def z_is_negated_sum(x, y, z):
+    return x + y + z == 0
+
+
+@ax.implements(sum_of_squares, requires=z_is_negated_sum)
+def sum_of_squares_on_plane(x, y, z):
+    """Nonlinear identity that needs the hypothesis (closed by grind)."""
+    return 2 * (x * x + x * y + y * y)
+
+
+class Nonlinear(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
+    def test_precondition_takes_prefix(self):
+        report = ax.verify(trace_times_first_tt)
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+
+    @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
+    def test_nonlinear_identity_with_hypothesis(self):
+        report = ax.verify(sum_of_squares_on_plane)
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+
+
+class GuardPrefix(unittest.TestCase):
+    def test_excess_guard_arguments(self):
+        def excess(h, n, unused):
+            return n[0] > 0
+
+        @ax.implements(trace_times_first, requires=excess)
+        def invalid(h, n):
+            return n[0]
+
+        self.assertEqual(ax.verify(invalid).status, "UNSUPPORTED")
+
+    @unittest.skipUnless(find_spec("numpy"), "requires NumPy")
+    def test_numerical_domain(self):
+        import numpy as np
+
+        for h, status in (
+            (np.diag([1.0, 0.0, -1.0]), "PASSED"),
+            (np.eye(3), "OUT_OF_DOMAIN"),
+        ):
+            result = ax.check_numerics(trace_times_first_tt, h, np.ones(3))
+            self.assertEqual(result.status, status)
+
+    @unittest.skipUnless(
+        find_spec("jax") and os.getenv("AXIOM_LEAN"), "requires JAX and Lean"
+    )
+    def test_jax_audit_domain(self):
+        import numpy as np
+
+        kernel = ax.jit(trace_times_first_tt, verify=True)
+        cases = [(np.diag([1.0, 0.0, -1.0]), np.ones(3)), (np.eye(3), np.ones(3))]
+        result = kernel.audit(cases)
+        self.assertEqual(result.checked, 2)
+        self.assertEqual(result.numerical.status, "OUT_OF_DOMAIN")
+        self.assertEqual(ax.evidence(result)["executions"][0]["backend"], "jax")

@@ -40,7 +40,15 @@ def optimal(x, y, w, result, t):
     return objective(x, y, w, result) <= objective(x, y, w, t)
 
 
-@ax.implements(fit_spec, requires=positive, ensures=optimal)
+def orthogonal(x, y, w, result):
+    return weighted_inner(x, y - result * x, w) == 0
+
+
+minimum = ax.Theorem(spec=fit_spec, requires=positive, ensures=optimal)
+normal_equation = ax.Theorem(spec=fit_spec, requires=positive, ensures=orthogonal)
+
+
+@ax.implements(fit_spec, requires=positive)
 def fit(x, y, w):
     numerator = fused_inner(x, y, w)
     denominator = fused_inner(x, x, w)
@@ -49,8 +57,17 @@ def fit(x, y, w):
 
 if __name__ == "__main__":
     session = ax.Session()
-    for fn in (fast_objective, fit):
-        report = session.verify(fn)
-        print(fn.__name__, report.status, report.dependencies)
+    for target in (
+        fast_objective,
+        minimum,
+        normal_equation,
+        minimum.on(fit),
+        normal_equation.on(fit),
+    ):
+        report = session.verify(target)
+        name = (
+            target.ensures.__name__ if isinstance(target, ax.Theorem) else target.__name__
+        )
+        print(name, report.status, report.dependencies)
         if report.status != "PROVED":
             raise RuntimeError(report.diagnostics)
