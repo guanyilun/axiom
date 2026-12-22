@@ -68,7 +68,12 @@ class Proofs(unittest.TestCase):
         self.assertEqual(second.dependencies, (("product", "PROVED"),))
         self.assertFalse(first.composition_checked)
         self.assertTrue(second.composition_checked)
-        self.assertTrue(second.reused)
+        # The composition certificate is new, so the complete result is not reused.
+        self.assertFalse(second.reused)
+        again = session.verify(claim.on(product))
+        self.assertEqual(again.status, "PROVED", again.diagnostics)
+        self.assertTrue(again.reused)
+        self.assertTrue(again.composition_checked)
         failed = session.verify(claim.on(wrong))
         self.assertEqual(failed.status, "UNKNOWN")
         self.assertEqual(failed.dependencies, (("wrong", "REFUTED"),))
