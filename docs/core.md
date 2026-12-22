@@ -33,16 +33,17 @@ today. Partial operands are retained when cancellation would erase their checks.
 
 ## Module responsibilities
 
-| Owner | Module | Contract |
-|---|---|---|
-| Coordinator | `core/types.py` | Scalar, shape, symmetry, operator-space and shared probability-space rules |
-| Coordinator | `core/expressions.py` | Immutable value and predicate nodes with inferred sorts |
-| Graph implementer | `core/traversal.py` | Memoized bottom-up traversal, once per shared node |
-| Scope implementer | `core/bindings.py` | Lexical scope, traversal, rebuilding and substitution |
-| Domain implementer | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
-| Rewrite implementer | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
-| Coordinator | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
-| Coordinator | `core/arrays.py` | Literal indexing, transposes, calls, tuples and moment statements of source programs |
+| Module | Contract |
+|---|---|
+| `core/types.py` | Scalar, shape, symmetry, operator-space and shared probability-space rules |
+| `core/expressions.py` | Immutable value and predicate nodes with inferred sorts |
+| `core/traversal.py` | Memoized bottom-up traversal, once per shared node |
+| `core/bindings.py` | Lexical scope, traversal, rebuilding and substitution |
+| `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
+| `core/predicates.py` | Symbolic integers and named predicates of operator contracts |
+| `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
+| `core/arrays.py` | Literal indexing, transposes, calls, tuples and moment statements of source programs |
+| `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
 
 The obligations layer depends on binding and traversal. Both use the
 expression layer, which depends on types. Use `fold(root, step)` and
@@ -108,8 +109,7 @@ with `Binary("eq", a, b)`. Never branch on a symbolic value.
 
 ## Scalar interfaces
 
-Start with one scalar expression and its supplied ordered variables. The
-coordinator owns these signatures. Changes go through review before dispatch.
+Each interface takes one expression and its supplied ordered variables.
 
 | Consumer | First interface | Independent check |
 |---|---|---|
@@ -126,5 +126,4 @@ evaluates the cached program again for calls and kernels. Each statement is a
 strict `Let`, and later uses share the statement's node. Before extending
 either fragment, specify a typed node, its sort rule, source mapping, binding
 behavior, domain and consumer tests. Unsupported operations must fail
-explicitly. See the
-[team workflow](../workflows/foundations/README.md) for the approval process.
+explicitly.

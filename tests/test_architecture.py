@@ -1,4 +1,4 @@
-"""Check the internal API boundary and execute the examples used in agent packets."""
+"""Check the core's import boundary and run the examples in docs/core.md."""
 
 import ast
 import doctest
@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/axiom"
 
 

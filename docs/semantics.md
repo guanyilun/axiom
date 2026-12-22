@@ -1,12 +1,11 @@
-# Axiom foundations semantics (v1)
+# Axiom semantics (v1)
 
-This document is normative for the first foundations contract. It fixes the
-mathematical meaning of values, bindings, partiality, source locations,
-equality, guards, proof artifacts and public compatibility. Generated Lean is
-an implementation of these meanings; it is not the definition of a meaning.
-This is a target contract. Structured spans, proof artifacts and Lean-checked
-composition are migration requirements. The existing Python verifier does
-not yet supply them. Section 8 lists acceptance fixtures.
+This document defines the mathematical meaning of values, bindings,
+partiality, source locations, equality, guards, proof artifacts and public
+compatibility. Generated Lean implements these meanings; it does not define
+them. Parts of it are a target: structured source spans, proof artifacts and
+Lean-checked composition are not yet available on every verification path.
+Section 8 lists fixtures that pin down each meaning.
 
 ## 1. Values and types
 

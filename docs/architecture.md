@@ -1,17 +1,16 @@
-# Axiom architecture decision 1 — trace once, interpret in several ways
+# Axiom architecture: trace once, interpret in several ways
 
-**Decision.** Axiom's typed mathematical IR defines the program under discussion.
-Native tracing is the preferred way to construct a new program from trusted Python.
-Source parsing remains available. JAX is an optional execution target. A scientist
-can state and prove a property before choosing an implementation, precision or device.
+Axiom's typed mathematical IR, the [core](core.md), defines the program under
+discussion. Native tracing is the preferred way to construct a new program
+from trusted Python, and source parsing remains available. JAX is an optional
+execution target. A scientist can state and prove a property before choosing
+an implementation, precision or device.
 
-**Status.** Both frontends can produce an internal `Program` using
-the [core](core.md). The exact interpreter and Lean renderer consume its body.
-Both frontends support [vectors of symbolic length](#weighted-least-squares).
-The [pilot](#executable-pilot) tests the path through JAX for two functions.
-Exact scalar and vector rewrites, numerical lowering and the optional JAX backend
-are internal. The [v1 contract](semantics.md)
-still governs existing public APIs.
+Both frontends produce a `Program` whose body the exact interpreter and the
+Lean renderer consume, including [vectors of symbolic length](#weighted-least-squares).
+The [executable example](#executable-example) runs the path through JAX for
+two functions. Exact rewrites, numerical lowering and the JAX backend are
+internal interfaces. The [v1 semantics](semantics.md) govern the public APIs.
 
 ```text
   trusted Python       source subset       explicit construction
@@ -44,9 +43,9 @@ still governs existing public APIs.
 | `numerical.lower(program, policy, n=None) -> NumericalProgram` | Select a dtype and lower to ordered scalar or vector instructions. |
 | `backends.jax_program.build(plan, jit=True)` | Produce a callable that returns a validity flag and a result. |
 
-Keep the existing `ax.trace` for linear operators. Prototype these interfaces
-internally before exporting them. Keep the core independent of execution
-libraries and Lean. Both frontends construct the same existing nodes. A tape
+These interfaces are internal; `ax.trace` remains the public entry point for
+linear operators. The core depends only on the standard library, not on
+execution libraries or Lean. Both frontends construct the same nodes. A tape
 is temporary builder state. Backend code consumes the frozen program and never
 calls the user's function again.
 
@@ -213,7 +212,7 @@ The checker rebuilds every step from the program bodies. In `report.source`,
 domain. Replay with Lean in the configured project. `UNKNOWN` means no
 certificate was established. It does not by itself refute a proposal.
 
-The separate source-based `Theorem.on` path now checks direct unary scalar
+The separate source-based `Theorem.on` path checks direct unary scalar
 implementation helpers one level deep. It binds the actual argument once,
 retains the helper guard and body, and instantiates the helper proof at each
 call site. Native capture preserves explicit `ax.helper` calls separately.
@@ -256,20 +255,20 @@ The third item supplies no compiler correctness theorem. A verified backend
 would need a preservation proof or validation of the emitted artifact against
 a formal target model. Report missing links explicitly.
 
-## Executable pilot
+## Executable example
 
 From a checkout with Lean dependencies prepared, run the
-[isolated experiment](../workflows/foundations/trace_pilot.py).
+[example](../examples/trace_pilot.py).
 
 ```sh
-JAX_PLATFORMS=cpu uv run --locked --extra jax python workflows/foundations/trace_pilot.py
+JAX_PLATFORMS=cpu uv run --locked --extra jax python -m examples.trace_pilot
 ```
 
 For each function above, compare both frontends against the expected domain
 and exact samples. Lean checks the captured domain and value for all reals.
 Run the compiled CPU kernel on two regular values, signed zeros, NaN and
 infinity. These samples exercise the validity flag. They establish no general
-float32 bound. The pilot uses the same lowering pass and backend as the library example.
+float32 bound. The example uses the same lowering pass and backend as the library example.
 
 ## Weighted least squares
 
@@ -367,25 +366,25 @@ step. The [tests](../tests/foundations/test_moment_transfer.py) include a
 stronger guard, a changed numerator, a mismatched spec and a separately
 written Lean statement for weighted least squares.
 
-## Implementation order and acceptance
+## Where the tests are
 
-1. **Native scalar capture (implemented internally).** The [tests](../tests/foundations/test_tracing.py)
-   cover discarded division, duplicated operations, reuse of one intermediate,
-   symbolic branches, cross-trace inputs and changing a captured constant.
-   Lean checks both frontends against an independently written statement.
-2. **Checked transformations (exact scalars and vectors).** [Rewrite tests](../tests/foundations/test_rewrites.py)
-   exercise cancellation, guard coverage and intermediate values.
-   [Vector tests](../tests/foundations/test_vector_program.py) check dot product
-   rewrites, pointwise equality, discarded operations and an independently
-   stated sum of squares for all lengths.
-   [Helper tests](../tests/foundations/test_helper_transfer.py) check repeated
-   calls, discarded results and changes to a cached dependency.
-3. **Optional JAX execution (scalar).** [Tests](../tests/foundations/test_jax_backend.py)
-   cover eager and compiled execution, shape and dtype checks, underflow,
-   overflow, JAX transformations and operation without the extra.
-4. **Scientific benchmark (implemented).** [Weighted fit tests](../tests/foundations/test_weighted_fit.py)
-   cover the mathematical proofs, an altered numerator, a dropped guard, exact inputs,
-   concrete JAX execution and invalid shapes.
-5. **Conditional rounding analysis.** [Tests](../tests/foundations/test_rounding.py)
-   check cancellation, uncertain guards, stale instructions, a too-small error
-   budget, both precisions and the measured error of the example.
+- **Native scalar capture.** The [tracing tests](../tests/foundations/test_tracing.py)
+  cover discarded division, duplicated operations, reuse of one intermediate,
+  symbolic branches, cross-trace inputs and changing a captured constant.
+  Lean checks both frontends against an independently written statement.
+- **Checked transformations.** [Rewrite tests](../tests/foundations/test_rewrites.py)
+  exercise cancellation, guard coverage and intermediate values.
+  [Vector tests](../tests/foundations/test_vector_program.py) check dot product
+  rewrites, pointwise equality, discarded operations and an independently
+  stated sum of squares for all lengths.
+  [Helper tests](../tests/foundations/test_helper_transfer.py) check repeated
+  calls, discarded results and changes to a cached dependency.
+- **JAX execution.** The [backend tests](../tests/foundations/test_jax_backend.py)
+  cover eager and compiled execution, shape and dtype checks, underflow,
+  overflow, JAX transformations and operation without the extra.
+- **Weighted least squares.** The [fit tests](../tests/foundations/test_weighted_fit.py)
+  cover the mathematical proofs, an altered numerator, a dropped guard, exact inputs,
+  concrete JAX execution and invalid shapes.
+- **Rounding analysis.** The [rounding tests](../tests/foundations/test_rounding.py)
+  check cancellation, uncertain guards, stale instructions, a too-small error
+  budget, both precisions and the measured error of the example.
