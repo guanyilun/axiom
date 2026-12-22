@@ -19,7 +19,7 @@ from ..numerics import (
 )
 from .interpret import Context
 from .interpret import evaluate as evaluate_program
-from .jax import dimensions
+from .jax_program import dimensions
 
 
 def _expected(ir, inputs):

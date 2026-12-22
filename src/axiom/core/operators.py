@@ -188,11 +188,8 @@ class Entry(Expr):
 
     def __post_init__(self):
         (value,) = self.args
-        if (
-            not isinstance(value, Operator)
-            or value.domain != ONE
-            or value.codomain != ONE
-        ):
+        # An operator expression or a bound operator input of sort 1 × 1.
+        if not isinstance(value, Expr) or value.sort != Linear(ONE, ONE):
             raise TypeError("scalar expects a 1 × 1 expression")
 
     @property

@@ -90,6 +90,24 @@ class JaxTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             ax.jit(dot, dtype="int32")
 
+    def test_checked_kernels(self):
+        import numpy as np
+
+        f = ax.jit(fit)
+        x = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+        valid, value = f.checked(x, 2 * x, x)
+        self.assertTrue(bool(valid))
+        self.assertEqual(float(value), float(f(x, 2 * x, x)))
+        # A zero denominator and a non-finite input are both reported.
+        self.assertFalse(bool(f.checked(x, 2 * x, 0 * x)[0]))
+        self.assertFalse(bool(f.checked(x * np.inf, x, x)[0]))
+        g = ax.jit(mapmaker, d, P, W, forall=(m,))
+        a = np.ones((3, 1), dtype=np.float32)
+        valid, value = g.checked(a, a, np.eye(3, dtype=np.float32))
+        self.assertTrue(bool(valid))
+        np.testing.assert_allclose(value, [[1]])
+        self.assertFalse(bool(g.checked(a * np.nan, a, np.eye(3))[0]))
+
     def test_operator_solve(self):
         import numpy as np
 

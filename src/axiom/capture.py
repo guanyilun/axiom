@@ -110,9 +110,11 @@ class Program:
             raise TypeError("JAX lowering requires operator inputs")
         import jax
 
-        from .backends.jax import operator_kernel, precision
+        from .backends.jax_program import operator_executor, precision
 
-        return jax.jit(operator_kernel(self.inputs, self.expression, precision(dtype)))
+        return jax.jit(
+            operator_executor(self.inputs, self.expression, precision(dtype))
+        )
 
 
 def capture(fn, *inputs, requires=None):

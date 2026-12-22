@@ -1,4 +1,9 @@
-"""Lower closed scalar and vector programs to ordered floating-point instructions."""
+"""Lower closed programs to ordered floating-point instructions.
+
+One instruction list serves execution, validity checking and rounding
+analysis. Inputs may be real scalars, vectors, matrices or linear operators;
+each instruction produces one array of a known shape.
+"""
 
 import math
 import struct
@@ -8,13 +13,22 @@ from typing import Literal
 
 from .core import (
     BOOL,
+    ONE,
     REAL,
+    Apply,
     Binary,
     Constant,
+    DirectSum,
+    Entry,
     Expr,
+    Index,
     Let,
+    Linear,
+    Matrix,
+    Operator,
     Power,
     Require,
+    Transpose,
     Unary,
     Var,
     Vector,
@@ -48,7 +62,7 @@ class ScalarPolicy:
 class Instruction:
     op: str
     args: tuple[int, ...]
-    literal: float | bool | int | None = None
+    literal: object = None
     exact_literal: Fraction | None = None
 
 
@@ -61,35 +75,98 @@ class NumericalProgram:
     shapes: tuple[tuple[int, ...], ...]
     instructions: tuple[Instruction, ...]
     output: int
+    n: int | None = None
+    sizes: tuple = ()
 
-    def validate(self):
+    def validate(self, programs=None):
         """Check the instructions and signature against the frozen source."""
-        n = next((shape[0] for shape in self.shapes if shape), None)
-        if lower(self.source, self.policy, n=n) != self:
+        again = lower(
+            self.source,
+            self.policy,
+            n=self.n,
+            sizes=dict(self.sizes),
+            programs=programs,
+        )
+        if again != self:
             raise ValueError("numerical instructions differ from the source program")
 
 
+# Operator nodes and the instruction each lowers to.
+_OPERATORS = {
+    "mul": "matmul",
+    "add": "add",
+    "sub": "sub",
+    "inv": "inv",
+    "solve": "solve",
+    "transpose": "transpose",
+    "columns": "columns",
+    "diagonal": "diagonal",
+    "scale_rows": "scale_rows",
+    "scale_cols": "scale_cols",
+}
+
+
 def lower(
-    program: Program, policy: ScalarPolicy, *, n: int | None = None
+    program: Program,
+    policy: ScalarPolicy,
+    *,
+    n: int | None = None,
+    sizes: dict | None = None,
+    programs=None,
 ) -> NumericalProgram:
-    """Preserve strict evaluation. This conversion makes no error-bound claim."""
+    """Preserve strict evaluation. This conversion makes no error-bound claim.
+
+    ``n`` is the length of symbolic vectors, ``sizes`` maps named spaces of
+    operator inputs to dimensions, and ``programs`` resolves calls by
+    ``(function, False)`` to their lowered source programs.
+    """
     if not isinstance(policy, ScalarPolicy):
         raise TypeError("expected a scalar policy")
-    vector = Vector("n")
-    if any(x.sort not in (REAL, vector) for x in program.inputs):
-        raise TypeError("expected real scalars or vectors of shared symbolic length")
-    if any(x.sort == vector for x in program.inputs):
-        if type(n) is not int or n < 0:
-            raise ValueError("supply a nonnegative vector length n")
-    elif n is not None:
-        raise ValueError("scalar programs have no vector length")
-    shapes = tuple((n,) if x.sort == vector else () for x in program.inputs)
+    symbolic = any(_mentions_n(x.sort) for x in program.inputs)
+    if symbolic and (type(n) is not int or n < 0):
+        raise ValueError("supply a nonnegative vector length n")
+    if not symbolic and n is not None:
+        raise ValueError("programs without symbolic vectors have no length n")
+    sizes = dict(sizes or {})
+    sizes.setdefault(ONE, 1)
+
+    def size(space):
+        if isinstance(space, DirectSum):
+            return size(space.left) + size(space.right)
+        if space not in sizes:
+            raise ValueError(f"cannot infer dimension for {space.name}")
+        return sizes[space]
+
+    def shape(sort):
+        if sort in (REAL, BOOL):
+            return ()
+        if isinstance(sort, Vector):
+            return (n if sort.length == "n" else sort.length,)
+        if isinstance(sort, Matrix):
+            return (sort.rows, sort.cols)
+        if isinstance(sort, Linear):
+            return (size(sort.codomain), size(sort.domain))
+        raise TypeError("unsupported numerical sort")
+
+    shapes = tuple(shape(x.sort) for x in program.inputs)
     inputs = {x: i for i, x in enumerate(program.inputs)}
     code = []
+    memo = {}
+    active = []
 
     def emit(node: Expr, scope) -> int:
-        if node.sort not in (REAL, BOOL, vector):
-            raise TypeError("unsupported numerical sort")
+        shape(node.sort)
+        # A shared node under the same bindings is one strict evaluation.
+        key = (id(node), frozenset((id(v), scope[v]) for v in node.free_variables))
+        if key not in memo:
+            memo[key] = (node, instruction(node, scope))
+        return memo[key][1]
+
+    def append(op, args=(), literal=None, exact=None):
+        code.append(Instruction(op, tuple(args), literal, exact))
+        return len(inputs) + len(code) - 1
+
+    def instruction(node, scope):
         match node:
             case Var():
                 return scope[node]
@@ -98,29 +175,61 @@ def lower(
             case Let():
                 value = emit(node.value, scope)
                 return emit(node.body, {**scope, node.var: value})
+            case Apply():
+                callee = programs.get((node.function, False)) if programs else None
+                if callee is None or node.function in active:
+                    raise TypeError("calls need a lowered, nonrecursive callee")
+                args = [emit(a, scope) for a in node.args]
+                active.append(node.function)
+                try:
+                    inner = dict(zip(callee.inputs, args, strict=True))
+                    return emit(callee.body, inner)
+                finally:
+                    active.pop()
             case Constant():
                 value = node.value if node.sort is BOOL else policy.literal(node.value)
-                instruction = Instruction(
-                    "literal", (), value, node.value if node.sort is REAL else None
-                )
+                exact = node.value if node.sort is REAL else None
+                return append("literal", (), value, exact)
             case Power():
-                instruction = Instruction(
-                    "pow", (emit(node.base, scope),), node.exponent
-                )
+                return append("pow", (emit(node.base, scope),), node.exponent)
+            case Index():
+                return append("index", (emit(node.arg, scope),), node.index)
+            case Transpose():
+                return append("transpose", (emit(node.arg, scope),))
+            case Entry():
+                return append("entry", (emit(node.args[0], scope),))
+            case Operator(op="id"):
+                return append("eye", (), size(node.domain))
+            case Operator(op="zero"):
+                return append("zeros", (), (size(node.codomain), size(node.domain)))
+            case Operator(op=op) if op in _OPERATORS:
+                args = [emit(a, scope) for a in node.args]
+                return append(_OPERATORS[op], args)
             case Require():
-                instruction = Instruction(
-                    "require", tuple(emit(c, scope) for c in node.children)
-                )
+                return append("require", [emit(c, scope) for c in node.children])
             case Unary(op="neg" | "not" | "sum") | Binary():
-                instruction = Instruction(
-                    node.op, tuple(emit(c, scope) for c in node.children)
-                )
-            case _:
-                raise TypeError(
-                    f"unsupported numerical expression: {type(node).__name__}"
-                )
-        code.append(instruction)
-        return len(inputs) + len(code) - 1
+                return append(node.op, [emit(c, scope) for c in node.children])
+        raise TypeError(f"unsupported numerical expression: {type(node).__name__}")
 
     output = emit(program.body, inputs)
-    return NumericalProgram(program, policy, shapes, tuple(code), output)
+    return NumericalProgram(
+        program,
+        policy,
+        shapes,
+        tuple(code),
+        output,
+        n,
+        tuple(sorted(sizes.items(), key=lambda item: item[0].name)),
+    )
+
+
+def _mentions_n(sort) -> bool:
+    return isinstance(sort, Vector) and sort.length == "n"
+
+
+def operator_program(symbols, output) -> Program:
+    """Bind operator symbols to program inputs of the same sort."""
+    from .core import substitute
+
+    inputs = tuple(Var(s.name, s.sort) for s in symbols)
+    return Program(inputs, substitute(output, dict(zip(symbols, inputs, strict=True))))

@@ -729,6 +729,13 @@ on the example above. Call `kernel(1.5)` for execution or
 inputs when compiling operator programs. See the [JAX guide](EXAMPLES.md#compile-verified-programs-with-jax)
 for array reductions, mapmaking, precision and the limits of verification.
 
+`kernel(*args)` returns the value and works with `jax.grad` and `jax.vmap`.
+`kernel.checked(*args)` returns `(valid, value)`, with the validity flag
+described in [Execute a scalar program with JAX](#execute-a-scalar-program-with-jax).
+Both lower the program to the same [numerical instructions](docs/architecture.md#numerical-execution)
+for the input shapes and dtype, so a kernel performs exactly the operations
+that the flag and the rounding analysis describe.
+
 For linear operators, `optimize=True` enables reassociation of vector
 applications and row or column scaling for products with `ax.diagonal(w)`.
 Use `ax.positive_entries(w)` to require strictly positive weights.

@@ -54,15 +54,27 @@ def _plans(ir, inputs, rules, limit):
 def _compile_candidate(base, plan, proof):
     import jax
 
-    from .backends import jax as backend
+    from .backends import jax_program as backend
 
     ir = base.ir
     if isinstance(ir, ArrayProgram):
         programs = {**ir.programs, (ir.root, False): plan.program}
-        run = backend.array_kernel(ir.root, programs, ir.shapes, base.dtype)
+        run, checked = (
+            backend.array_executor(ir.root, programs, ir.shapes, base.dtype, check=c)
+            for c in (False, True)
+        )
     else:
-        run = backend.operator_kernel(ir.inputs, plan.output, base.dtype)
-    return replace(base, plan=plan, rewrite_proof=proof, _compiled=jax.jit(run))
+        run, checked = (
+            backend.operator_executor(ir.inputs, plan.output, base.dtype, check=c)
+            for c in (False, True)
+        )
+    return replace(
+        base,
+        plan=plan,
+        rewrite_proof=proof,
+        _compiled=jax.jit(run),
+        _checked=jax.jit(checked),
+    )
 
 
 def _measure(kernel, cases, repeats):

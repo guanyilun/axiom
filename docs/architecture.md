@@ -221,19 +221,26 @@ call site. Native capture preserves explicit `ax.helper` calls separately.
 
 The [lowering pass](../src/axiom/numerical.py) records input slots, ordered
 instructions and a result slot. A strict binding allocates its value once,
-including a discarded operation. Quantifiers, expectations and matrix operations
-are outside the executable subset. An estimator or discretization requires
-an explicit refinement step.
+including a discarded operation, and a node shared under the same bindings is
+evaluated once. Inputs may be real scalars, vectors of fixed or symbolic
+length, fixed-size matrices or linear operators whose space sizes come from
+the input arrays. The instructions cover arithmetic, comparisons, sums,
+products, indexing, transposes, calls inlined from their lowered programs and
+the operator primitives `inv`, `solve`, column blocks, diagonals and row or
+column scaling. Quantifiers and expectations are outside the executable
+subset. An estimator or discretization requires an explicit refinement step.
 
-The [JAX backend](../src/axiom/backends/jax_program.py) accepts scalar and rank-one arrays of the
-selected dtype. See the [runnable example](../LIBRARY.md#execute-a-scalar-program-with-jax).
-Use `jit=False` to compose JAX transforms before staging. The default builds
-a specialized executable. No user function runs during lowering or compilation.
+The [JAX backend](../src/axiom/backends/jax_program.py) is the only one. `ax.jit`
+lowers once per traced input shape and dtype. `build` compiles a lowered
+program for its fixed shapes. See the [runnable example](../LIBRARY.md#execute-a-scalar-program-with-jax).
+Use `jit=False` to compose JAX transforms before staging. No user function
+runs during lowering or compilation.
 
 - Choose float32 (default) or float64. Convert rational literals through Python
   binary64 to the selected dtype and reject overflow and nonzero literals that
   become zero or subnormal.
-- Return `(valid, value)`. The value is unusable where the flag is false.
+- In checked mode, return `(valid, value)`; `ax.jit` kernels expose this as
+  `kernel.checked`. The value is unusable where the flag is false.
   Check inputs and real instruction results for finite, normal-or-zero values.
   Reject failed `Require` conditions, zero divisors and arithmetic results
   flushed to zero when the operands rule out exact zero. Exact cancellation
@@ -242,6 +249,8 @@ a specialized executable. No user function runs during lowering or compilation.
   recover precision lost during input conversion, inspect internal compiler
   operations or certify a transformed program's external guard. A caller
   using a rewrite under a premise must establish that premise separately.
+  For `inv` and `solve` it checks only that the result is finite; a singular
+  or ill-conditioned matrix can still produce finite, meaningless values.
 
 Emit JAX operations from the numerical program and let JAX stage them. No
 Jaxpr dependency enters the core. Keep three pieces of evidence distinct.

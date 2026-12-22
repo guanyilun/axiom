@@ -31,12 +31,11 @@ class Lowering(unittest.TestCase):
         v = Var("v", Vector(2))
         with self.assertRaises(ValueError):
             ScalarPolicy("float16")
-        for p in (
-            Program((v,), v),
-            Program((), Quantifier("forall", x, Binary("eq", x, x))),
-        ):
-            with self.assertRaises(TypeError):
-                lower(p, ScalarPolicy())
+        self.assertEqual(lower(Program((v,), v), ScalarPolicy()).shapes, ((2,),))
+        with self.assertRaises(TypeError):
+            lower(
+                Program((), Quantifier("forall", x, Binary("eq", x, x))), ScalarPolicy()
+            )
         for k in (10**100, Fraction(1, 10**50)):
             with self.assertRaises((ValueError, OverflowError)):
                 lower(Program((), Constant(k)), ScalarPolicy())
