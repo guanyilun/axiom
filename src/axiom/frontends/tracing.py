@@ -117,6 +117,13 @@ class _Proxy:
             raise TypeError("expected a real base and a natural exponent")
         return self._tape.record(Power(base, exponent))
 
+    def __and__(self, other):
+        """Both conditions, as NumPy writes (a > 0) & (b > 0)."""
+        return self._binary("and", other)
+
+    def __rand__(self, other):
+        return self._binary("and", other, True)
+
     def __eq__(self, other):
         return self._binary("eq", other)
 

@@ -75,6 +75,15 @@ SPECS = {
         "outside": [Fraction(0), Fraction(-1, 2)],
         "claims": [
             ("anp.log(x * x)", "anp.log(x) + anp.log(x)", "x > 0", {"PROVED"}),
+            (
+                "anp.log(x * y)",
+                "anp.log(x) + anp.log(y)",
+                "x > 0 and y > 0",
+                {"PROVED"},
+            ),
+            # y may be negative, so log y is undefined.
+            ("anp.log(x * y)", "anp.log(x) + anp.log(y)", "x > 0", {"UNKNOWN"}),
+            ("anp.log(x)", "anp.log(x) + 0", "0 < x < 1", {"PROVED"}),
             ("x - 1", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
             # Lean's log is total, so this proves only if the domain is missing.
             ("anp.log(x)", "anp.log(x) + 0", None, {"UNKNOWN", "REFUTED"}),

@@ -256,7 +256,8 @@ print(session.verify(bound.on(expanded)).status)  # PROVED
 A `Theorem` is an immutable claim. Construction performs no proof.
 The optional `requires` predicate takes a prefix of the inputs. The
 `ensures` predicate takes all inputs, the specification result and any extra
-universally quantified real scalars. Both predicates return a single comparison.
+universally quantified real scalars. Both predicates return comparisons,
+possibly chained (`0 < x < 1`) or joined by `and`.
 
 `bound.on(expanded)` creates a new claim for an implementation of the same
 specification. Axiom checks the implementation separately and checks that

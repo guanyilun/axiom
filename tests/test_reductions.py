@@ -42,6 +42,19 @@ REDUCTIONS = {
         "claims": [
             ("anp.mean(x) + c", "anp.sum(x + c) / anp.size(x)", "nonempty", {"PROVED"}),
             ("c * anp.mean(x)", "anp.mean(c * x)", "nonempty", {"PROVED"}),
+            (
+                "anp.mean(x) / c",
+                "anp.sum(x) / (anp.size(x) * c)",
+                "nonempty_positive",
+                {"PROVED"},
+            ),
+            # c may be zero.
+            (
+                "anp.mean(x) / c",
+                "anp.sum(x) / (anp.size(x) * c)",
+                "nonempty",
+                {"UNKNOWN"},
+            ),
             ("anp.mean(x)", "anp.sum(x) / (anp.size(x) + 1)", "nonempty", {"UNKNOWN"}),
             # Proves only if the empty vector were allowed.
             ("anp.mean(x) + c", "anp.sum(x + c) / anp.size(x)", None, {"UNKNOWN"}),
@@ -97,7 +110,10 @@ REDUCTIONS = {
     },
 }
 
-GUARDS = {"nonempty": "anp.size(x) > 0"}
+GUARDS = {
+    "nonempty": "anp.size(x) > 0",
+    "nonempty_positive": "(anp.size(x) > 0) & (c > 0)",
+}
 INPUTS = (Var("x", Vector("n")), Var("c", REAL))
 
 

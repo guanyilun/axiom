@@ -142,10 +142,12 @@ real values are equal. Two fixed array outputs are equal when every entry is
 equal and the shapes agree; equality is decomposed pointwise. A shape mismatch
 is unsupported, not a false equality.
 
-Source-backed real predicates accept one comparison using `>`, `>=`, `<`,
-`<=`, `==` or `!=`. Vector means use componentwise comparisons. The translator
-may normalize greater-than comparisons by swapping operands. Chained and
-compound comparisons are unsupported. In the separate traced operator and
+Source-backed real predicates accept comparisons using `>`, `>=`, `<`, `<=`,
+`==` or `!=`, chained (`0 < x < 1`) or joined by `and`. Vector means use
+componentwise comparisons. The translator may normalize greater-than
+comparisons by swapping operands. Each part of a conjunctive precondition is
+a separate hypothesis. `or` and `not` are unsupported. Traced conditions join
+comparisons with `&`, as NumPy does. In the separate traced operator and
 integer contract APIs use `ax.equal` for an equality predicate.
 
 The equality goal of an implementation check is pointwise equality between the
@@ -166,7 +168,7 @@ implementation guard, imply every obligation. Definedness of both the
 reference and implementation sides is checked on their applicable domains.
 
 A guard is a source-backed predicate over a prefix of the implementation
-inputs. It must return one comparison and must be total: lowering the guard
+inputs. It must return comparisons, possibly joined by `and`, and must be total: lowering the guard
 must create no partiality obligation. If it does, compilation is unsupported.
 The guard's arguments are positional; it cannot consume more inputs than the
 implementation has. For an implementation theorem the meaning is

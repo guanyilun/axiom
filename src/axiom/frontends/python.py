@@ -558,6 +558,26 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         ):
             children = [emit(n.left), emit(n.comparators[0])]
             return binary(n.ops[0], children, RELATIONS, "unsupported comparison")
+        if isinstance(n, ast.Compare) and id(n) in conditions:
+            # A chain such as 0 < x < 1 holds when each link does.
+            terms = [emit(n.left), *map(emit, n.comparators)]
+            links = [
+                binary(op, [a, b], RELATIONS, "unsupported comparison")
+                for op, a, b in zip(n.ops, terms, terms[1:], strict=False)
+            ]
+            result = links[0]
+            for link in links[1:]:
+                result = build(Binary, {"op": "and"}, [result, link])
+            return result
+        if (
+            isinstance(n, ast.BoolOp)
+            and isinstance(n.op, ast.And)
+            and id(n) in conditions
+        ):
+            result = emit(n.values[0])
+            for value in n.values[1:]:
+                result = build(Binary, {"op": "and"}, [result, emit(value)])
+            return result
         if not operators:
             if isinstance(n, ast.Constant) and type(n.value) in (int, float):
                 return build(Constant, {"value": n.value}, [])
@@ -581,8 +601,19 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         env[stmt.targets[0].id] = emit(stmt.value)
         statements.append((stmt.targets[0].id, env[stmt.targets[0].id]))
     expr = body[-1].value
-    if predicate and (not isinstance(expr, ast.Compare) or len(expr.ops) != 1):
-        raise TypeError("expected a scalar comparison")
+    if predicate:
+        # Scalar comparisons, possibly chained or joined by and.
+        def allow(n):
+            if isinstance(n, ast.Compare):
+                conditions.add(id(n))
+            elif isinstance(n, ast.BoolOp) and isinstance(n.op, ast.And):
+                conditions.add(id(n))
+                for value in n.values:
+                    allow(value)
+            else:
+                raise TypeError("expected scalar comparisons joined by and")
+
+        allow(expr)
     result, value = emit(expr)
     if dry:
         return None

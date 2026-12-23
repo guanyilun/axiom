@@ -2,6 +2,7 @@ import os
 import unittest
 
 import axiom as ax
+import axiom.numpy as anp
 
 
 @ax.spec
@@ -93,3 +94,32 @@ class Proofs(unittest.TestCase):
 
         report = ax.verify(ax.Theorem(spec=square, ensures=negative))
         self.assertNotEqual(report.status, "PROVED")
+
+
+@ax.spec
+def clipped(x: ax.Real):
+    return anp.minimum(anp.maximum(x, 0), 1)
+
+
+def in_unit_interval(x, result):
+    return 0 <= result <= 1
+
+
+def chained_unit_interval(x, result):
+    return 0 <= result <= 1
+
+
+def below_input(x, result):
+    return 0 <= result <= x
+
+
+@unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
+class ConjunctivePostconditions(unittest.TestCase):
+    def test_each_part_is_a_goal(self):
+        for ensures, expected in (
+            (in_unit_interval, "PROVED"),
+            (chained_unit_interval, "PROVED"),
+            (below_input, "UNKNOWN"),
+        ):
+            claim = ax.Theorem(spec=clipped, ensures=ensures)
+            self.assertEqual(ax.Session().verify(claim).status, expected, ensures)

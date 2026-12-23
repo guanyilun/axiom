@@ -51,6 +51,23 @@ RELATIONS = {
 _AST = {name: op for op, name in (*ARITHMETIC.items(), *RELATIONS.items())}
 
 
+class Conjunction(str):
+    """Lean text of a conjunction that keeps its parts, so each can be a hypothesis."""
+
+    parts: tuple[str, ...]
+
+    def __new__(cls, *conditions):
+        parts = tuple(p for c in conditions for p in getattr(c, "parts", (c,)))
+        text = super().__new__(cls, " ∧ ".join(f"({p})" for p in parts))
+        text.parts = parts
+        return text
+
+
+def conditions(value) -> tuple:
+    """The parts of a lowered condition: several for a conjunction, else one."""
+    return getattr(value, "parts", (value,))
+
+
 @dataclass
 class Context:
     """``arithmetic=None`` selects formal Lean terms; otherwise values are concrete."""
@@ -111,6 +128,8 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         return ops.get(params["name"]).evaluate(*args)
     if kind is Power:
         return ctx.arithmetic(ast.Pow(), args[0], params["exponent"])
+    if kind is Binary and params["op"] == "and":
+        return bool(args[0]) and bool(args[1])
     return ctx.arithmetic(_AST[params["op"]](), *args)
 
 
@@ -156,6 +175,8 @@ def _formal(kind, params, args, obligations, expansions):
         )
     if kind is Binary and params["op"] in RELATIONS.values():
         return array_ops.comparison_text(a, _AST[params["op"]](), args[1])
+    if kind is Binary and params["op"] == "and":
+        return Conjunction(a, args[1])
     power = kind is Power
     exponent = params["exponent"] if power else None
     operator = ast.Pow() if power else _AST[params["op"]]()

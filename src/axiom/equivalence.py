@@ -5,7 +5,7 @@ import inspect
 from dataclasses import dataclass, replace
 
 from . import ops
-from .backends.interpret import Context, evaluate
+from .backends.interpret import Context, conditions, evaluate
 from .core import Operator
 from .frontends.python import lower_program
 from .frontends.python import program as _program
@@ -289,8 +289,9 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
     claim = isinstance(fn, Theorem)
     guard = fn.requires if claim else getattr(fn, "__axiom_requires__", None)
     if guard is not None:
-        assumptions.append(
-            lower(guard, _guard_args(guard, values), set(), predicate=True)
+        # Each part of a conjunction is its own hypothesis.
+        assumptions.extend(
+            conditions(lower(guard, _guard_args(guard, values), set(), predicate=True))
         )
         if obligations:
             raise ValueError("preconditions must be total")
@@ -327,10 +328,11 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
             raise ValueError("postcondition needs inputs and result")
         arbitrary = [f"x{i}" for i in range(len(names), len(names) + extra)]
         names.extend(arbitrary)
-        goals.append(
-            lower(post, [*values, reference, *arbitrary], set(), predicate=True)
-        )
-        kinds[goals[-1]] = "postcondition"
+        # Each part of a conjunction is its own goal.
+        post_value = lower(post, [*values, reference, *arbitrary], set(), predicate=True)
+        for part in conditions(post_value):
+            goals.append(part)
+            kinds[part] = "postcondition"
     for obligation in obligations:
         kinds[obligation] = (
             "precondition" if obligation in helper_guards else "definedness"
