@@ -181,9 +181,12 @@ DOMAIN = domain_tactic()
 def function_proofs(text: str) -> str:
     """Equality alternatives from the facts of the registered functions in text."""
     found = ops.lemmas_for(text)
-    lemmas = ", ".join(("zero_sub", "neg_neg", *found)) if found else ""
+    expansions = ops.expansions_for(text)
     proofs = ""
-    if lemmas:
+    # The functions' identities first, then with their definitional expansions.
+    stages = [found] + ([(*found, *expansions)] if expansions else [])
+    for stage in stages if found or expansions else ():
+        lemmas = ", ".join(("zero_sub", "neg_neg", *stage))
         for simp in (f"simp only [{lemmas}]", f"simp [{lemmas}]"):
             proofs += (
                 f" | ((try simp only [Pi.pow_apply] at *) <;> {simp} at *"

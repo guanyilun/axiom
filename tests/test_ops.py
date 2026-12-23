@@ -440,6 +440,27 @@ SPECS = {
         ],
     },
     # scipy.special functions with a value at 0 that their formula lacks.
+    "logit": {
+        "path": "scipy.special.logit",
+        "call": "special.logit(x)",
+        "inside": [
+            (Fraction(1, 2), 0),
+            (Fraction(1, 4), -sp.log(3)),
+            (Fraction(3, 4), sp.log(3)),
+        ],
+        "outside": [Fraction(0), Fraction(1), Fraction(2)],
+        "claims": [
+            (
+                "anp.log(x) - anp.log(1 - x)",
+                "special.logit(x)",
+                "0 < x < 1",
+                {"PROVED"},
+            ),
+            ("x", "special.logit(anp.sigmoid(x))", None, {"PROVED"}),
+            ("special.logit(x)", "x", "0 < x < 1", {"UNKNOWN", "REFUTED"}),
+            ("special.logit(x)", "special.logit(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "entr": {
         "path": "scipy.special.entr",
         "call": "special.entr(x)",
@@ -727,7 +748,7 @@ class Layers(unittest.TestCase):
             tasks = {}
             _compile(impl, impl.__axiom_impl__, (), tasks, set())
             text = " ".join(tasks[impl].goals)
-            self.assertIn(f"({fn.lean} ", text)
+            self.assertIn(fn.mark or f"({fn.lean} ", text)
             if len(fn.params) == 1:
                 self.assertIn(fn.lean_text("x0"), text)
                 condition = fn.domain_text("x0")

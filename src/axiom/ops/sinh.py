@@ -9,11 +9,8 @@ sinh = register(
         name="sinh",
         lean="Real.sinh",
         imports=("Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic",),
-        lemmas=(
-            "Real.sinh_eq",
-            "Real.sinh_neg",
-            "Real.sinh_zero",
-        ),
+        lemmas=("Real.sinh_neg", "Real.sinh_zero"),
+        expansions=("Real.sinh_eq",),
         domain=lambda x: None,
         domain_text=lambda x: None,
         exact=lambda x: sp.sinh(sp.sympify(x)),

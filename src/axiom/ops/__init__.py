@@ -60,6 +60,16 @@ class Elementwise:
     # modules it needs are in imports). Proofs that mention the function
     # include it.
     library: str | None = None
+    # Definitional expansions (sinh x = (exp x - exp (-x)) / 2), which proofs
+    # try only after the facts in `lemmas` alone fail: expanding first would
+    # hide identities such as cosh x ^ 2 - sinh x ^ 2 = 1.
+    expansions: tuple[str, ...] = ()
+    # Text that marks the function in rendered goals, when a render does not
+    # show `lean` (x ^ y for Real.rpow); by default `lean` and a space.
+    mark: str | None = None
+
+    def mentioned(self, text: str) -> bool:
+        return (self.mark or self.lean + " ") in text
 
     def lean_text(self, *args: str) -> str:
         if self.render is not None:
@@ -294,7 +304,7 @@ def imports_for(text: str) -> tuple[str, ...]:
     """Lean imports needed by the registered functions a source mentions."""
     found = []
     for op in _REGISTRY.values():
-        if op.lean + " " in text:
+        if op.mentioned(text):
             found.extend(op.imports)
     return tuple(dict.fromkeys(found))
 
@@ -308,7 +318,7 @@ def library_source(op: Elementwise) -> str:
 def libraries_for(text: str) -> str:
     """Lean declarations of the registered functions a source mentions."""
     found = dict.fromkeys(
-        op.library for op in _REGISTRY.values() if op.library and op.lean + " " in text
+        op.library for op in _REGISTRY.values() if op.library and op.mentioned(text)
     )
     ops = {op.library: op for op in _REGISTRY.values() if op.library}
     return "".join(library_source(ops[name]) + "\n" for name in found)
@@ -317,14 +327,23 @@ def libraries_for(text: str) -> str:
 def lemmas_for(text: str) -> tuple[str, ...]:
     found = []
     for op in _REGISTRY.values():
-        if op.lean + " " in text:
+        if op.mentioned(text):
             found.extend(op.lemmas)
+    return tuple(dict.fromkeys(found))
+
+
+def expansions_for(text: str) -> tuple[str, ...]:
+    """Definitional expansions of the registered functions a goal mentions."""
+    found = []
+    for op in _REGISTRY.values():
+        if op.mentioned(text):
+            found.extend(op.expansions)
     return tuple(dict.fromkeys(found))
 
 
 def tactics_for(text: str) -> tuple[str, ...]:
     """Extra proof tactics of the registered functions a goal mentions."""
-    found = (op.tactic for op in _REGISTRY.values() if op.lean + " " in text)
+    found = (op.tactic for op in _REGISTRY.values() if op.mentioned(text))
     return tuple(dict.fromkeys(t for t in found if t is not None))
 
 

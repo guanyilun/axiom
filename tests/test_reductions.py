@@ -629,27 +629,6 @@ REDUCTIONS = {
             ("nn.identity(c)", "0 - c", None, {"UNKNOWN"}),
         ],
     },
-    "scipy.special.logit": {
-        "call": "special.logit(c)",
-        "points": [
-            ((), F(1, 2), F(0)),
-            ((), F(1, 4), -sp.log(3)),
-            ((), F(3, 4), sp.log(3)),
-        ],
-        "empty_undefined": False,
-        "outside": [((), F(0)), ((), F(1)), ((), F(2))],
-        "claims": [
-            (
-                "anp.log(c) - anp.log(1 - c)",
-                "special.logit(c)",
-                "unit_open",
-                {"PROVED"},
-            ),
-            ("c", "special.logit(anp.sigmoid(c))", None, {"PROVED"}),
-            ("special.logit(c)", "c", "unit_open", {"UNKNOWN"}),
-            ("special.logit(c)", "special.logit(c) + 0", None, {"UNKNOWN"}),
-        ],
-    },
     # Zero where x = 0 and y >= 0, as SciPy's kl_div.
     "scipy.special.kl_div": {
         "call": "special.kl_div(c, d)",

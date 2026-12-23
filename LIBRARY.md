@@ -402,6 +402,12 @@ with Axiom's own Lean definition and the facts its proofs use, in
 from Lean's standard axioms, and generated proofs include the definitions of the
 functions they mention.
 
+A function's proof facts come in two kinds: identities (`lemmas`, such as
+`sinh (-x) = -sinh x`) and unfoldings of its definition (`expansions`, such as
+`sinh x = (exp x - exp (-x)) / 2`). Proofs try the identities alone first and
+unfold only if that fails, so one function's definition does not rewrite
+another's goal out of the form its identities need.
+
 Functions of `jax.nn`, `scipy.special` and `scipy.stats` live in `axiom.nn`,
 `axiom.scipy.special` and `axiom.scipy.stats`, for example
 `axiom.scipy.stats.norm.logpdf(x, loc, scale)`, with the same checks.

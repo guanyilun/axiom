@@ -44,14 +44,13 @@ def _tactic(goal, assumptions, candidates, competitor):
         # rewrite with the facts each function supplies, then normalize. A
         # strict hypothesis 0 < t also supplies t ≠ 0, which log_mul needs.
         lemmas = ops.lemmas_for(goal)
-        if lemmas:
-            facts = ", ".join(
-                (
-                    "zero_sub",
-                    *lemmas,
-                    *(f"h{i}.ne'" for i, a in enumerate(assumptions) if " < " in a),
-                )
-            )
+        expansions = ops.expansions_for(goal)
+        hypotheses = tuple(f"h{i}.ne'" for i, a in enumerate(assumptions) if " < " in a)
+        # The functions' identities first; then also their definitional
+        # expansions, which would hide those identities if tried at once.
+        stages = [lemmas] + ([(*lemmas, *expansions)] if expansions else [])
+        for stage in stages if lemmas or expansions else ():
+            facts = ", ".join(("zero_sub", *stage, *hypotheses))
             # Each alternative must close the goal (`done`): one that only makes
             # progress would end `first` before the later ones are tried.
             tactic += (
