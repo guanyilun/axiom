@@ -319,31 +319,33 @@ def tactics_for(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(t for t in found if t is not None))
 
 
-# Register the built-in functions: elementwise ones, then composites, whose
-# definitions use them.
-from . import (  # noqa: F401
-    abs,
-    cbrt,
-    cos,
-    dot,
-    exp,
-    expm1,
-    log,
-    log1p,
-    log2,
-    log10,
-    maximum,
-    mean,
-    minimum,
-    norm,
-    sigmoid,
-    sin,
-    sinh,
-    softplus,
-    sqrt,
-    square,
-    std,
-    tan,
-    var,
-    where,
-)
+def exports(module: str) -> dict:
+    """What a public module (relative to axiom, such as "numpy" or "scipy.stats")
+    exports: its registered functions by attribute name, and for paths one
+    level deeper (scipy.stats.norm.logpdf) a Namespace per group."""
+    found: dict = {}
+    depth = module.count(".") + 1
+    for name in (*names(), *composite_names()):
+        parts = path(name).split(".")
+        if ".".join(parts[:depth]) != module:
+            continue
+        op = _REGISTRY.get(name) or _COMPOSITES.get(name)
+        rest = parts[depth:]
+        if len(rest) == 1:
+            found[rest[0]] = op
+        elif len(rest) == 2:
+            group = found.setdefault(rest[0], Namespace(f"{module}.{rest[0]}"))
+            setattr(group, rest[1], op)
+    return found
+
+
+def _register_all():
+    """Import every module of this package, each registering its function: a new
+    function is one file. Modules import what they build on themselves."""
+    import pkgutil
+
+    for module in sorted(m.name for m in pkgutil.iter_modules(__path__)):
+        importlib.import_module(f"{__name__}.{module}")
+
+
+_register_all()

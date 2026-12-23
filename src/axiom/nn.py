@@ -1,12 +1,12 @@
 """Neural-network functions, as in ``jax.nn``, usable in Axiom source programs.
 
-Each is a function registered in ``axiom.ops`` under ``nn.<name>``, or the
-``axiom.numpy`` function of the same meaning.
+Every function registered in ``axiom.ops`` under ``nn.<name>``, with the
+``axiom.numpy`` functions of the same meaning.
 """
 
 from .numpy import sigmoid, softplus
+from .ops import exports as _exports
 
-__all__ = [
-    "sigmoid",
-    "softplus",
-]
+globals().update(_exports("nn"))
+
+__all__ = ["sigmoid", "softplus", *sorted(_exports("nn"))]  # noqa: PLE0604  Names from the registry.
