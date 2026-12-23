@@ -396,6 +396,16 @@ shape, mixed with scalars, and apply entrywise. Each function is one module in
 and JAX names and runtime check; `tests/test_ops.py` holds its reference points
 and Lean claims and runs the same checks for every registered function.
 
+A function Mathlib does not define, such as the real cube root `anp.cbrt`, comes
+with Axiom's own Lean definition and the facts its proofs use, in
+`src/axiom/ops/lean/` under the `AxiomFn` namespace. Every fact there is proved
+from Lean's standard axioms, and generated proofs include the definitions of the
+functions they mention.
+
+Functions of `jax.nn`, `scipy.special` and `scipy.stats` live in `axiom.nn`,
+`axiom.scipy.special` and `axiom.scipy.stats`, for example
+`axiom.scipy.stats.norm.logpdf(x, loc, scale)`, with the same checks.
+
 ## Use reductions
 
 `anp.mean`, `anp.var`, `anp.std` and `anp.dot` are defined from Axiom's

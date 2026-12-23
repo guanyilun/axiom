@@ -4,8 +4,8 @@ import ast
 import inspect
 from dataclasses import dataclass, replace
 
-from . import ops
 from .backends.interpret import Context, conditions, evaluate
+from .backends.lean import with_function_imports
 from .core import Operator
 from .frontends.python import lower_program
 from .frontends.python import program as _program
@@ -395,16 +395,15 @@ def _check(task, cache):
     goal = " ∧ ".join(task.goals)
     point = dict(zip(names, range(1, len(names) + 1), strict=True))
     args = " ".join(map(str, point.values()))
-    extra = "".join(f"import {m}\n" for m in ops.imports_for(goal))
     negative = run_lean(
-        f"""import Mathlib.LinearAlgebra.Matrix.PosDef
+        with_function_imports(f"""import Mathlib.LinearAlgebra.Matrix.PosDef
 import Mathlib.Tactic.Ring
-{extra}theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
+theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
   intro h
   have bad := h {args}
   norm_num at bad
 #print axioms witness
-""",
+"""),
         "witness",
     )
     if negative.status == "PROVED":

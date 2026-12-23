@@ -118,7 +118,13 @@ theorem certified (x : ℝ) (hd : Domain.result x) :
       covers refines (fun y hy => (referenceCorrect y hy).2.2) x hd⟩
 #print axioms certified
 """)
-    return "\n".join(parts)
+    # Child proofs may bring imports of their own (functions, tactics); Lean
+    # takes imports only at the top of the file.
+    lines = "\n".join(parts).splitlines(keepends=True)
+    imports = dict.fromkeys(line for line in lines if line.startswith("import "))
+    return "".join(imports) + "".join(
+        line for line in lines if not line.startswith("import ")
+    )
 
 
 def compose_scalar(claim: Theorem, proof: Report, cache: dict, children) -> Report:

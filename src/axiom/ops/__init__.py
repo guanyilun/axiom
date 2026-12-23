@@ -55,6 +55,11 @@ class Elementwise:
     # Where users find it under axiom, such as "scipy.special.entr"; by
     # default axiom.numpy.<name>.
     path: str | None = None
+    # A Lean file in axiom/ops/lean/ with Axiom's own definitions and proved
+    # facts, for functions Mathlib lacks (namespace AxiomFn, no imports: the
+    # modules it needs are in imports). Proofs that mention the function
+    # include it.
+    library: str | None = None
 
     def lean_text(self, *args: str) -> str:
         if self.render is not None:
@@ -285,6 +290,21 @@ def imports_for(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(found))
 
 
+def library_source(op: Elementwise) -> str:
+    from importlib.resources import files
+
+    return files("axiom.ops").joinpath("lean", op.library).read_text(encoding="utf-8")
+
+
+def libraries_for(text: str) -> str:
+    """Lean declarations of the registered functions a source mentions."""
+    found = dict.fromkeys(
+        op.library for op in _REGISTRY.values() if op.library and op.lean + " " in text
+    )
+    ops = {op.library: op for op in _REGISTRY.values() if op.library}
+    return "".join(library_source(ops[name]) + "\n" for name in found)
+
+
 def lemmas_for(text: str) -> tuple[str, ...]:
     found = []
     for op in _REGISTRY.values():
@@ -303,6 +323,7 @@ def tactics_for(text: str) -> tuple[str, ...]:
 # definitions use them.
 from . import (  # noqa: F401
     abs,
+    cbrt,
     cos,
     dot,
     exp,

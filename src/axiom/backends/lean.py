@@ -195,7 +195,9 @@ def function_proofs(text: str) -> str:
                 f" | ((try simp only [Pi.pow_apply] at *) <;> (try simp only [{lemmas}] at *)"
                 f" <;> {SUM_ALGEBRA})"
             )
-    return proofs + "".join(f" | {t}" for t in ops.tactics_for(text))
+    # A function's own tactic must close the goal to count, so the later
+    # alternatives are still tried when it only makes progress.
+    return proofs + "".join(f" | (({t}) <;> done)" for t in ops.tactics_for(text))
 
 
 # Modules of the tactics a generated proof calls.
@@ -223,21 +225,23 @@ def imports_for(parameters):
 
 def with_function_imports(source: str) -> str:
     """Add the modules of the registered functions and of the tactics the source
-    uses after its imports, each once."""
+    uses after its imports, each once, then Axiom's own definitions of the
+    functions Mathlib lacks."""
     wanted = [*ops.imports_for(source)]
     wanted += [m for t, m in TACTIC_IMPORTS.items() if re.search(rf"\b{t}", source)]
     extra = "".join(
         f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
     )
-    if not extra:
+    library = ops.libraries_for(source) if "namespace AxiomFn" not in source else ""
+    if not extra and not library:
         return source
     lines = source.splitlines(keepends=True)
     last = max(i for i, line in enumerate(lines) if line.startswith("import "))
-    return "".join(lines[: last + 1]) + extra + "".join(lines[last + 1 :])
+    head, rest = "".join(lines[: last + 1]) + extra, "".join(lines[last + 1 :])
+    return head + ("\n" + library if library else "") + rest
 
 
 def render(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Standalone Lean source. Only use result at inputs satisfying defined."""
     body = definitions(expr, parameters)
-    extra = "".join(f"import {m}\n" for m in ops.imports_for(body))
-    return imports_for(parameters) + extra + body
+    return with_function_imports(imports_for(parameters) + body)

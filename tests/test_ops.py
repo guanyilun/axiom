@@ -391,7 +391,9 @@ SPECS = {
     "sinc": {
         "inside": [
             (0, 1),
-            (Fraction(1), 0),
+            # Not x = 1: sin(pi) is 0 exactly but about 1e-16 in floating
+            # point, which no relative tolerance accepts.
+            (Fraction(1, 3), 3 * sp.sqrt(3) / (2 * sp.pi)),
             (Fraction(1, 2), 2 / sp.pi),
             (Fraction(-1, 2), 2 / sp.pi),
         ],
@@ -759,6 +761,28 @@ class Execution(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
 class Proofs(unittest.TestCase):
+    def test_libraries_prove_their_facts(self):
+        # Axiom's own Lean definitions compile alone, and each fact rests only
+        # on Lean's standard axioms (no sorry).
+        import re
+
+        from axiom.lean import run_lean
+
+        for name in _active():
+            op = ops.get(name)
+            if op.library is None:
+                continue
+            text = ops.library_source(op)
+            imports = "".join(f"import {m}\n" for m in op.imports)
+            for fact in re.findall(r"^theorem (\w+)", text, re.MULTILINE):
+                report = run_lean(
+                    imports + text + f"\n#print axioms AxiomFn.{fact}\n",
+                    f"AxiomFn.{fact}",
+                )
+                self.assertEqual(
+                    report.status, "PROVED", (name, fact, report.diagnostics)
+                )
+
     def test_claims(self):
         for name, spec in ((n, SPECS[n]) for n in _active()):
             for k, (spec_body, impl_body, guard, expected) in enumerate(spec["claims"]):

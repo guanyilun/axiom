@@ -5,6 +5,7 @@ from .ops import composite_named as _composite
 from .ops import get as _get
 
 abs = _get("abs")
+cbrt = _get("cbrt")
 cos = _get("cos")
 dot = _composite("dot")
 exp = _get("exp")
@@ -30,6 +31,7 @@ where = _get("where")
 
 __all__ = [
     "abs",
+    "cbrt",
     "cos",
     "dot",
     "exp",

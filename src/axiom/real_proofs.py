@@ -1,6 +1,7 @@
 """Proof search for the real arithmetic fragment. Lean checks each candidate."""
 
 from . import ops
+from .backends.lean import with_function_imports
 from .lean import run_lean
 
 IMPORTS = """import Mathlib.LinearAlgebra.Matrix.PosDef
@@ -51,13 +52,15 @@ def _tactic(goal, assumptions, candidates, competitor):
                     *(f"h{i}.ne'" for i, a in enumerate(assumptions) if " < " in a),
                 )
             )
+            # Each alternative must close the goal (`done`): one that only makes
+            # progress would end `first` before the later ones are tried.
             tactic += (
-                f" | (simp only [{facts}] <;> ring_nf)"
-                f" | (ring_nf <;> simp [{facts}] <;> ring_nf)"
-                f" | (simp [{facts}] <;> ring_nf)"
+                f" | ((simp only [{facts}] <;> ring_nf) <;> done)"
+                f" | ((ring_nf <;> simp [{facts}] <;> ring_nf) <;> done)"
+                f" | ((simp [{facts}] <;> ring_nf) <;> done)"
             )
         # Functions such as max and where bring a case split.
-        tactic += "".join(f" | {t}" for t in ops.tactics_for(goal))
+        tactic += "".join(f" | (({t}) <;> done)" for t in ops.tactics_for(goal))
         # `grind` handles nonlinear polynomial identities that need a
         # hypothesis (e.g. trace = 0) and rational coefficients.
         return tactic + " | grind"
@@ -96,8 +99,17 @@ def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()
             [v.replace(old, new) for v in seq]
             for seq in (assumptions, goals, candidates)
         )
+    # Split exactly the listed goals, one bullet each; a goal that is itself a
+    # conjunction (a two-sided domain such as -1 ≤ x ∧ x ≤ 1) splits inside
+    # its bullet, so bullets and goals always line up.
+    split = (
+        "  refine ⟨" + ", ".join("?_" for _ in goals) + "⟩\n" if len(goals) > 1 else ""
+    )
     steps = "\n".join(
-        "  · " + _tactic(g, assumptions, candidates, names[-1]) for g in goals
+        "  · (repeat' apply And.intro) <;> ("
+        + _tactic(g, assumptions, candidates, names[-1])
+        + ")"
+        for g in goals
     )
     source = (
         IMPORTS
@@ -105,11 +117,9 @@ def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()
 set_option maxHeartbeats 2000000 in
 theorem realProof {params} {binders} :
     {statement} := by
-{rewrites}  repeat' apply And.intro
-{steps}
+{rewrites}{split}{steps}
 #print axioms realProof
 """
     )
-    # Functions such as Real.sqrt bring their own modules.
-    extra = "".join(f"import {m}\n" for m in ops.imports_for(source))
-    return run_lean(source.replace(IMPORTS, IMPORTS + extra, 1), "realProof")
+    # Functions such as Real.sqrt bring their own modules (and definitions).
+    return run_lean(with_function_imports(source), "realProof")
