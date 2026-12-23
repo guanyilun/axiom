@@ -433,7 +433,10 @@ export PATH="$HOME/.elan/bin:$PATH"
 MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
 lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.ColumnRowPartitioned \
   Mathlib.Tactic.FinCases Mathlib.Tactic.NormNum Mathlib.Tactic.Ring \
-  Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith
+  Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith \
+  Mathlib.Analysis.SpecialFunctions.Sqrt Mathlib.Analysis.SpecialFunctions.Exp \
+  Mathlib.Analysis.SpecialFunctions.Log.Basic \
+  Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 export AXIOM_LEAN_PROJECT="$PWD"
 ```
 

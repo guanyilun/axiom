@@ -10,6 +10,7 @@ import os
 import unittest
 from fractions import Fraction
 from importlib.util import find_spec
+from pathlib import Path
 
 import sympy as sp
 
@@ -211,6 +212,14 @@ def {name}_impl(x, y):
 
 
 class Registry(unittest.TestCase):
+    def test_setup_fetches_every_module(self):
+        # LIBRARY.md's setup command must fetch what the functions import.
+        with open(Path(__file__).parents[1] / "LIBRARY.md", encoding="utf-8") as f:
+            text = f.read()
+        command = text[text.index("lake exe cache get") :].split("```")[0]
+        for module in ops.all_imports():
+            self.assertIn(module, command.split())
+
     def test_every_function_has_a_reference(self):
         self.assertEqual(set(ops.names()), set(SPECS))
         for name in ops.names():

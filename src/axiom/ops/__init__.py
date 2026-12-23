@@ -107,6 +107,11 @@ def names() -> tuple[str, ...]:
     return tuple(_REGISTRY)
 
 
+def all_imports() -> tuple[str, ...]:
+    """Every Mathlib module the registered functions need, for setup scripts."""
+    return tuple(dict.fromkeys(m for op in _REGISTRY.values() for m in op.imports))
+
+
 def imports_for(text: str) -> tuple[str, ...]:
     """Lean imports needed by the registered functions a source mentions."""
     found = []
