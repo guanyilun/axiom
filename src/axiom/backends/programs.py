@@ -2,12 +2,12 @@
 
 from dataclasses import replace
 
-from ..core import Vector
+from .. import ops
 from ..helpers import helper
 from ..lean import Report, run_lean
 from ..program import Program
 from .calls import assemble
-from .lean import DOMAIN, binders
+from .lean import binders, domain_tactic, with_function_imports
 from .rewrites import assumptions, certificate
 
 
@@ -15,10 +15,10 @@ def _standalone(step):
     # A rewrite can preserve a partial domain. An implementation must also
     # be defined throughout the guard, even when both bodies are identical.
     params, args = binders(step.source.inputs)
-    vectors = any(isinstance(x.sort, Vector) for x in step.source.inputs)
-    domain = f" | {DOMAIN}" if vectors else ""
-    return (
-        certificate(step)
+    source = certificate(step)
+    domain = f" | {domain_tactic(ops.lemmas_for(source))}"
+    return with_function_imports(
+        source
         + f"""
 theorem programCorrect {params} (hg : G0.result{args}) :
     P0.defined{args} ∧ P1.defined{args} ∧ P0.result{args} = P1.result{args} := by

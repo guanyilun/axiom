@@ -130,6 +130,22 @@ SPECS = {
             ("anp.sin(x)", "anp.sin(0 - x)", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    "tan": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.tan(1)),
+            (Fraction(-1, 2), -sp.tan(sp.Rational(1, 2))),
+        ],
+        # cos x = 0 only at irrational x, so floating-point kernels never see it.
+        "outside": [sp.pi / 2, -3 * sp.pi / 2],
+        "checked_outside": [],
+        "claims": [
+            ("anp.tan(x)", "anp.sin(x) / anp.cos(x)", "anp.cos(x) != 0", {"PROVED"}),
+            ("0 - anp.tan(x)", "anp.tan(0 - x)", "anp.cos(x) != 0", {"PROVED"}),
+            ("anp.tan(x)", "anp.sin(x)", "anp.cos(x) != 0", {"UNKNOWN", "REFUTED"}),
+            ("anp.tan(x)", "anp.tan(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "maximum": {
         "call": "anp.maximum(x, y)",
         "inside": [
@@ -181,6 +197,20 @@ SPECS = {
 }
 
 
+# AXIOM_OPS=a,b restricts the checks to those functions (the build queue's judge).
+REQUESTED = {n for n in os.getenv("AXIOM_OPS", "").split(",") if n}
+
+
+def _active():
+    """Reference entries whose function is written, restricted to AXIOM_OPS if set.
+
+    An entry may precede its function: the queue adds the entry first.
+    """
+    return [
+        n for n in SPECS if ops.get(n) is not None and (not REQUESTED or n in REQUESTED)
+    ]
+
+
 def _call(name):
     return SPECS[name].get("call", f"anp.{name}(x)")
 
@@ -230,14 +260,21 @@ class Registry(unittest.TestCase):
             self.assertIn(module, command.split())
 
     def test_every_function_has_a_reference(self):
-        self.assertEqual(set(ops.names()), set(SPECS))
+        self.assertLessEqual(set(ops.names()), set(SPECS))
         for name in ops.names():
             self.assertIs(getattr(anp, name), ops.get(name))
+
+    def test_requested_functions_are_checked(self):
+        # A requested entry is never skipped: its elementwise function must exist.
+        for name in REQUESTED & set(SPECS):
+            self.assertIsNotNone(
+                ops.get(name), f"{name} is not an elementwise function"
+            )
 
 
 class Layers(unittest.TestCase):
     def test_core_sorts_and_domains(self):
-        for name in ops.names():
+        for name in _active():
             fn = ops.get(name)
             for sort in (REAL, Vector(2), Matrix(2, 2)):
                 args = tuple(
@@ -274,7 +311,7 @@ class Layers(unittest.TestCase):
 
     def test_exact_values(self):
         x, y = Var("x", REAL), Var("y", REAL)
-        for name, spec in SPECS.items():
+        for name, spec in ((n, SPECS[n]) for n in _active()):
             program = capture(lambda s, t, name=name: _run(name, s, t), (x, y))
             for point, value in spec["inside"]:
                 a, b = _xy(point)
@@ -285,11 +322,14 @@ class Layers(unittest.TestCase):
                 a, b = _xy(point)
                 with self.assertRaises(ops.OutsideDomain):
                     _run(name, a, b)
-                with self.assertRaises(DomainError):
-                    exact_evaluate(program.body, {x: a, y: b})
+                # Programs take rational inputs; irrational points (such as
+                # pi / 2 for tan) are checked through the call above.
+                if all(isinstance(v, Fraction | int) for v in (a, b)):
+                    with self.assertRaises(DomainError):
+                        exact_evaluate(program.body, {x: a, y: b})
 
     def test_source_text(self):
-        for name in SPECS:
+        for name in _active():
             fn = ops.get(name)
             impl = _claim(name, "x", _call(name), None)
             tasks = {}
@@ -308,7 +348,7 @@ class Execution(unittest.TestCase):
     def test_kernels_and_validity(self):
         import numpy as np
 
-        for name, spec in SPECS.items():
+        for name, spec in ((n, SPECS[n]) for n in _active()):
             impl = _claim(name, _call(name), _call(name), None)
             kernel = ax.jit(impl)
             for point, value in spec["inside"]:
@@ -321,7 +361,7 @@ class Execution(unittest.TestCase):
                 self.assertAlmostEqual(float(got), expected, places=5)
                 report = ax.check_numerics(impl, a, b, rtol=1e-12)
                 self.assertEqual(report.status, "PASSED", report)
-            for point in spec["outside"]:
+            for point in spec.get("checked_outside", spec["outside"]):
                 a, b = map(float, _xy(point))
                 valid, _ = kernel.checked(np.float32(a), np.float32(b))
                 self.assertFalse(bool(valid))
@@ -330,7 +370,7 @@ class Execution(unittest.TestCase):
 @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
 class Proofs(unittest.TestCase):
     def test_claims(self):
-        for name, spec in SPECS.items():
+        for name, spec in ((n, SPECS[n]) for n in _active()):
             for k, (spec_body, impl_body, guard, expected) in enumerate(spec["claims"]):
                 impl = _claim(f"{name}{k}", spec_body, impl_body, guard)
                 report = ax.verify(impl)

@@ -96,7 +96,9 @@ class Composite:
 
     name: str
     define: Callable
-    numpy: str
+    # NumPy's function of the same meaning, or None to run the definition on
+    # arrays (for functions NumPy lacks, such as SciPy's logsumexp).
+    numpy: str | None = None
     arity: int = 1
 
     def __call__(self, *args):
@@ -106,6 +108,8 @@ class Composite:
             return self.define(*args)
         if any(isinstance(a, tuple | list) for a in args):
             return self.evaluate(*args)
+        if self.numpy is None:
+            return self.define(*args)
         import numpy as np
 
         return getattr(np, self.numpy)(*args)

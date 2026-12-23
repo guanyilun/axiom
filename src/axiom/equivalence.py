@@ -329,7 +329,9 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
         arbitrary = [f"x{i}" for i in range(len(names), len(names) + extra)]
         names.extend(arbitrary)
         # Each part of a conjunction is its own goal.
-        post_value = lower(post, [*values, reference, *arbitrary], set(), predicate=True)
+        post_value = lower(
+            post, [*values, reference, *arbitrary], set(), predicate=True
+        )
         for part in conditions(post_value):
             goals.append(part)
             kinds[part] = "postcondition"

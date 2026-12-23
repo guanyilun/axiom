@@ -2,15 +2,17 @@
 
 from dataclasses import replace
 
+from .. import ops
 from ..core import Vector
 from ..lean import Report, run_lean
 from ..transforms.exact import UNRESTRICTED, ExactStep
 from .lean import (
-    DOMAIN,
     SUM_ALGEBRA,
     _term,
     binders,
     definitions,
+    domain_tactic,
+    function_proofs,
     imports_for,
     with_function_imports,
 )
@@ -37,9 +39,8 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
     inputs = first.source.inputs
     params, args = binders(inputs)
     parts = [imports_for(inputs)]
-    vector_proof = domain_proof = ""
+    vector_proof = ""
     if any(isinstance(x.sort, Vector) for x in inputs):
-        domain_proof = f" | (constructor <;> intro hdom <;> {DOMAIN})"
         parts.append("import Mathlib.Tactic.Ring\n")
         vector_proof = (
             """
@@ -65,6 +66,11 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         j = i + 1
         define(f"P{j}", step.target.body)
         define(f"G{i}", step.guard)
+        # Facts of the functions in this step's programs, for its domain and value.
+        text = "".join(parts[-3:])
+        lemmas = ops.lemmas_for(text)
+        domain_proof = f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas)})"
+        value_proof = vector_proof + function_proofs(text)
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :
     {_claim(i, j, args)} := by
@@ -74,7 +80,7 @@ theorem edge{i} {params} (hg : G{i}.result{args}) :
   · first | rfl | (simp_all <;> grind){domain_proof} | grind
   · intro hd
     first
-    | rfl{vector_proof}
+    | rfl{value_proof}
     | (simp_all <;> grind) | grind
 """)
     parts.append(f"""

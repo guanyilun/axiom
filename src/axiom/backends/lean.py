@@ -1,5 +1,6 @@
 """Render scalar and vector terms and their exact domains without assuming any proof goals."""
 
+import re
 from fractions import Fraction
 
 from .. import ops
@@ -146,12 +147,43 @@ SUM_ALGEBRA = (
 
 # Definedness: unfold lets, write a * a as a square, split conjunctions, then
 # use positivity (sums of squares, lengths) or the guard (n ≠ 0 from 0 < n).
-DOMAIN = (
-    "((try simp (config := { zeta := true }) only [Pi.pow_apply, ← sq] at *)"
-    " <;> (try intro) <;> (repeat' apply And.intro)"
-    " <;> first | assumption | positivity | (intro hz; linarith)"
-    " | (simp_all <;> grind) | grind)"
-)
+def domain_tactic(lemmas=()) -> str:
+    """Definedness: unfold lets, write a * a as a square and use the facts of the
+    functions involved, split conjunctions, then positivity (sums of squares,
+    lengths, exp) or the guard (n ≠ 0 from 0 < n, cos x ≠ 0 from cos (-x) ≠ 0)."""
+    facts = ", ".join(("Pi.pow_apply", "← sq", "zero_sub", *lemmas))
+    return (
+        f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
+        " <;> (repeat' apply And.intro)"
+        " <;> first | assumption | positivity | (intro hz; linarith)"
+        " | (simp_all <;> grind) | grind)"
+    )
+
+
+DOMAIN = domain_tactic()
+
+
+def function_proofs(text: str) -> str:
+    """Equality alternatives from the facts of the registered functions in text."""
+    found = ops.lemmas_for(text)
+    lemmas = ", ".join(("zero_sub", "neg_neg", *found)) if found else ""
+    proofs = ""
+    if lemmas:
+        for simp in (f"simp only [{lemmas}]", f"simp [{lemmas}]"):
+            proofs += (
+                f" | ((try simp only [Pi.pow_apply] at *) <;> {simp} at *"
+                " <;> (try field_simp) <;> ring1)"
+            )
+    return proofs + "".join(f" | {t}" for t in ops.tactics_for(text))
+
+
+# Modules of the tactics a generated proof calls.
+TACTIC_IMPORTS = {
+    "linarith": "Mathlib.Tactic.Linarith",
+    "positivity": "Mathlib.Tactic.Positivity",
+    "field_simp": "Mathlib.Tactic.FieldSimp",
+    "ring": "Mathlib.Tactic.Ring",
+}
 
 
 def imports_for(parameters):
@@ -168,8 +200,13 @@ def imports_for(parameters):
 
 
 def with_function_imports(source: str) -> str:
-    """Add the modules of registered functions the source uses after its imports."""
-    extra = "".join(f"import {m}\n" for m in ops.imports_for(source))
+    """Add the modules of the registered functions and of the tactics the source
+    uses after its imports, each once."""
+    wanted = [*ops.imports_for(source)]
+    wanted += [m for t, m in TACTIC_IMPORTS.items() if re.search(rf"\b{t}", source)]
+    extra = "".join(
+        f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
+    )
     if not extra:
         return source
     lines = source.splitlines(keepends=True)

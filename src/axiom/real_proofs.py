@@ -46,6 +46,7 @@ def _tactic(goal, assumptions, candidates, competitor):
         if lemmas:
             facts = ", ".join(
                 (
+                    "zero_sub",
                     *lemmas,
                     *(f"h{i}.ne'" for i, a in enumerate(assumptions) if " < " in a),
                 )
@@ -60,7 +61,14 @@ def _tactic(goal, assumptions, candidates, competitor):
         # `grind` handles nonlinear polynomial identities that need a
         # hypothesis (e.g. trace = 0) and rational coefficients.
         return tactic + " | grind"
-    return "first | assumption | positivity | linarith | nlinarith | grind"
+    # Definedness, e.g. cos (0 - x) ≠ 0 from cos x ≠ 0: rewrite with the facts
+    # of the functions involved, then close from the hypotheses.
+    lemmas = ", ".join(("zero_sub", *ops.lemmas_for(goal)))
+    return (
+        "first | assumption | positivity | linarith | nlinarith"
+        f" | (simp only [{lemmas}] at * <;> first | assumption | positivity | linarith)"
+        " | grind"
+    )
 
 
 def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()):

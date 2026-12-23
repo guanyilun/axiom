@@ -1,5 +1,6 @@
 """Build a Lean unit for a strict tape with explicit program dependencies."""
 
+from .. import ops
 from ..core import Let, Vector, obligations
 from ..helpers import Call
 from .lean import (
@@ -8,6 +9,8 @@ from .lean import (
     _term,
     binders,
     definitions,
+    domain_tactic,
+    function_proofs,
     imports_for,
     with_function_imports,
 )
@@ -68,6 +71,10 @@ def composed(step, names):
             env[var] = f"({name}{args})"
     conditions = " ∧ ".join(domain) or "True"
     simplify = ", ".join(dict.fromkeys(rules))
+    # Facts of the functions in the programs, for definedness and the value.
+    text = "".join(parts) + conditions + definitions(step.target.body, inputs)
+    domain_alt = f" | {domain_tactic(ops.lemmas_for(text))}"
+    sums += function_proofs(text)
     parts.append(f"""
 namespace P0
 def defined {params} : Prop := {conditions}
@@ -83,8 +90,8 @@ theorem programCorrect {params} (hg : G0.result{args}) :
 {"".join(proof)}  unfold P0.defined P1.defined P0.result P1.result
   refine ⟨?_, ?_, ?_⟩
   · repeat' first | assumption | apply And.intro
-    all_goals first | trivial | (simp_all only [{simplify}] <;> grind)
-  · first | trivial | (simp_all only [{simplify}] <;> grind) | grind
+    all_goals first | trivial | (simp_all only [{simplify}] <;> grind){domain_alt}
+  · first | trivial | (simp_all only [{simplify}] <;> grind){domain_alt} | grind
   · simp only [{simplify}] <;>
       first | rfl | (funext i; ring1) | (apply Finset.sum_congr rfl; intro i _; ring1) | ring1{sums} | grind
 #print axioms programCorrect
