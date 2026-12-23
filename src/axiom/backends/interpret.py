@@ -22,6 +22,7 @@ from ..core import (
     Index,
     Let,
     Matrix,
+    Pointwise,
     Power,
     Product,
     Transpose,
@@ -74,6 +75,8 @@ def head(node: Expr) -> tuple[type, dict]:
             return Index, {"index": node.index}
         case Apply():
             return Apply, {"function": node.function}
+        case Pointwise():
+            return Pointwise, {"name": node.name}
         case Transpose() | Tuple():
             return type(node), {}
     raise TypeError(f"cannot interpret {type(node).__name__}")
@@ -101,8 +104,8 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         return Fraction(array_ops.sum(args[0]))
     if kind is Unary and params["op"] == "neg":
         return -args[0]
-    if kind is Unary:
-        return ops.get(params["op"]).evaluate(args[0])
+    if kind is Pointwise:
+        return ops.get(params["name"]).evaluate(*args)
     if kind is Power:
         return ctx.arithmetic(ast.Pow(), args[0], params["exponent"])
     return ctx.arithmetic(_AST[params["op"]](), *args)
@@ -116,6 +119,8 @@ def _formal(kind, params, args, obligations, expansions):
             if v.denominator != 1
             else f"({v.numerator} : ℝ)"
         )
+    if kind is Pointwise:
+        return _function_text(ops.get(params["name"]), args, obligations)
     a = args[0]
     if kind is Index:
         index = params["index"]
@@ -134,8 +139,6 @@ def _formal(kind, params, args, obligations, expansions):
         if not isinstance(a, tuple):
             raise TypeError("sum expects an array")
         return array_ops.reduce_sum(a)
-    if kind is Unary and params["op"] != "neg":
-        return _function_text(ops.get(params["op"]), a, obligations)
     if kind is Unary:
         return (
             pointwise(ast.Sub(), "(0 : ℝ)", a, None)
@@ -157,16 +160,24 @@ def _formal(kind, params, args, obligations, expansions):
     return array_ops.binary(operator, a, b, exponent, obligations)
 
 
-def _function_text(function, a, obligations):
+def _function_text(function, args, obligations):
     """Apply a function entrywise as Lean text, recording its domain conditions."""
-    if isinstance(a, tuple):
-        return tuple(_function_text(function, x, obligations) for x in a)
-    if not isinstance(a, str):
+    arrays = [a for a in args if isinstance(a, tuple)]
+    if arrays:
+        return tuple(
+            _function_text(
+                function,
+                [a[k] if isinstance(a, tuple) else a for a in args],
+                obligations,
+            )
+            for k in range(len(arrays[0]))
+        )
+    if not all(isinstance(a, str) for a in args):
         raise TypeError(f"{function.name} of symbolic vectors is unsupported")
-    condition = function.domain_text(a)
+    condition = function.domain_text(*args)
     if condition is not None and obligations is not None:
         obligations.append(condition)
-    return f"({function.lean} {a})"
+    return function.lean_text(*args)
 
 
 def evaluate(program, values, ctx: Context):

@@ -163,8 +163,7 @@ def _fixed(sort: Sort) -> bool:
 
 @dataclass(frozen=True)
 class Unary(Expr):
-    # Or the name of a registered elementwise function, such as "sqrt".
-    op: str
+    op: Literal["sum", "expect", "integrable", "neg", "not"]
     arg: Expr
     sort: Sort = field(init=False)
 
@@ -187,11 +186,46 @@ class Unary(Expr):
             result = a
         elif self.op == "not" and a is BOOL:
             result = BOOL
-        elif function(self.op) is not None and (a is REAL or _fixed(a)):
-            result = a
         else:
             raise TypeError(f"invalid {self.op} operand: {a}")
         object.__setattr__(self, "sort", result)
+
+
+@dataclass(frozen=True)
+class Pointwise(Expr):
+    """A registered function, such as sqrt or where, applied entrywise.
+
+    Each argument has its parameter's scalar sort, or for a real parameter a
+    fixed-size array. Array arguments share one shape, which is the result's;
+    scalar arguments apply to every entry.
+    """
+
+    name: str
+    args: tuple[Expr, ...]
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return self.args
+
+    def __post_init__(self):
+        self._inherit_space(*self.args)
+        fn = function(self.name)
+        if fn is None:
+            raise TypeError(f"unknown function {self.name}")
+        if not isinstance(self.args, tuple) or len(self.args) != len(fn.params):
+            raise TypeError(f"{self.name} expects {len(fn.params)} arguments")
+        shapes = set()
+        for arg, param in zip(self.args, fn.params, strict=True):
+            if arg.sort is param:
+                continue
+            if param is REAL and _fixed(arg.sort):
+                shapes.add(arg.sort)
+                continue
+            raise TypeError(f"invalid {self.name} operand: {arg.sort}")
+        if len(shapes) > 1:
+            raise TypeError(f"{self.name} operands have different shapes")
+        object.__setattr__(self, "sort", shapes.pop() if shapes else REAL)
 
 
 @dataclass(frozen=True)

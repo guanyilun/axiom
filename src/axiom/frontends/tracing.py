@@ -3,7 +3,19 @@
 from contextvars import ContextVar
 from fractions import Fraction
 
-from ..core import REAL, Binary, Constant, Expr, Let, Power, Unary, Var, Vector
+from ..core import (
+    BOOL,
+    REAL,
+    Binary,
+    Constant,
+    Expr,
+    Let,
+    Pointwise,
+    Power,
+    Unary,
+    Var,
+    Vector,
+)
 from ..program import Program, validate_inputs
 
 
@@ -78,13 +90,13 @@ class _Proxy:
     def _axiom_sum(self):
         return self._tape.record(Unary("sum", self._tape.operand(self)))
 
-    def _axiom_apply(self, name):
-        """Record a registered elementwise function such as ``anp.sqrt``."""
-        arg = self._tape.operand(self)
-        if arg.sort is not REAL:
-            # Backends of captured programs apply functions to real scalars.
-            raise TypeError(f"{name} expects a real scalar")
-        return self._tape.record(Unary(name, arg))
+    def _axiom_apply(self, name, args):
+        """Record a registered function such as ``anp.sqrt`` on these arguments."""
+        operands = tuple(map(self._tape.operand, args))
+        if any(a.sort not in (REAL, BOOL) for a in operands):
+            # Backends of captured programs apply functions to scalars.
+            raise TypeError(f"{name} expects scalar arguments")
+        return self._tape.record(Pointwise(name, operands))
 
     def __matmul__(self, other):
         a, b = self._tape.operand(self), self._tape.operand(other)

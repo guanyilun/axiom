@@ -55,6 +55,8 @@ def _tactic(goal, assumptions, candidates, competitor):
                 f" | (ring_nf <;> simp [{facts}] <;> ring_nf)"
                 f" | (simp [{facts}] <;> ring_nf)"
             )
+        # Functions such as max and where bring a case split.
+        tactic += "".join(f" | {t}" for t in ops.tactics_for(goal))
         # `grind` handles nonlinear polynomial identities that need a
         # hypothesis (e.g. trace = 0) and rational coefficients.
         return tactic + " | grind"

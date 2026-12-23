@@ -18,13 +18,15 @@ import axiom.numpy as anp
 from axiom import ops
 from axiom.backends.exact import DomainError
 from axiom.backends.exact import evaluate as exact_evaluate
-from axiom.core import REAL, Index, Matrix, Unary, Var, Vector, obligations
+from axiom.core import REAL, Index, Matrix, Pointwise, Var, Vector, obligations
 from axiom.equivalence import _compile
 from axiom.frontends.tracing import capture
 
-# name -> points inside the domain with exact values, points outside it, and
-# Lean claims. A claim is (spec body, implementation body, guard or None,
-# expected status set). Bodies use x and y; the guard is a comparison.
+# name -> the call as source text over x and y (default anp.<name>(x)),
+# points inside the domain with exact values, points outside it, and Lean
+# claims. A point is x, with y = 0, or a pair (x, y). A claim is (spec body,
+# implementation body, guard or None, expected status set). Bodies use x and
+# y; the guard is a comparison.
 SPECS = {
     "sqrt": {
         "inside": [
@@ -118,7 +120,68 @@ SPECS = {
             ("anp.sin(x)", "anp.sin(0 - x)", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    "maximum": {
+        "call": "anp.maximum(x, y)",
+        "inside": [
+            ((Fraction(1, 2), Fraction(3, 2)), sp.Rational(3, 2)),
+            ((Fraction(-1), Fraction(-2)), -1),
+            ((Fraction(2), Fraction(2)), 2),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.maximum(x, y)", "anp.maximum(y, x)", None, {"PROVED"}),
+            ("x", "anp.maximum(x, y)", "x >= y", {"PROVED"}),
+            ("x", "anp.maximum(x, y)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "minimum": {
+        "call": "anp.minimum(x, y)",
+        "inside": [
+            ((Fraction(1, 2), Fraction(3, 2)), sp.Rational(1, 2)),
+            ((Fraction(-1), Fraction(-2)), -2),
+        ],
+        "outside": [],
+        "claims": [
+            ("x + y", "anp.maximum(x, y) + anp.minimum(x, y)", None, {"PROVED"}),
+            ("y", "anp.minimum(x, y)", "x >= y", {"PROVED"}),
+            ("x", "anp.minimum(x, y)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "where": {
+        "call": "anp.where(x > y, x, y)",
+        "inside": [
+            ((Fraction(1, 2), Fraction(3, 2)), sp.Rational(3, 2)),
+            ((Fraction(3), Fraction(-1)), 3),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.maximum(x, y)", "anp.where(x > y, x, y)", None, {"PROVED"}),
+            ("anp.maximum(x, 0)", "anp.where(x > 0, x, 0)", None, {"PROVED"}),
+            ("x", "anp.where(x > 0, x, 0)", None, {"UNKNOWN", "REFUTED"}),
+            # As in NumPy both branches are evaluated, so sqrt needs x >= 0
+            # even where it is not selected.
+            (
+                "anp.where(x > 0, anp.sqrt(x), 0)",
+                "anp.where(x > 0, anp.sqrt(x), 0) + 0",
+                None,
+                {"UNKNOWN", "REFUTED"},
+            ),
+        ],
+    },
 }
+
+
+def _call(name):
+    return SPECS[name].get("call", f"anp.{name}(x)")
+
+
+def _xy(point):
+    """A point is a value of x, with y = 0, or a pair (x, y)."""
+    return point if isinstance(point, tuple) else (point, Fraction(0))
+
+
+def _run(name, x, y):
+    return eval(_call(name), {"anp": anp}, {"x": x, "y": y})
 
 
 def _claim(name, spec_body, impl_body, guard):
@@ -159,47 +222,67 @@ class Layers(unittest.TestCase):
         for name in ops.names():
             fn = ops.get(name)
             for sort in (REAL, Vector(2), Matrix(2, 2)):
-                x = Var("x", sort)
-                node = Unary(name, x)
-                self.assertEqual(node.sort, sort)
-                entries = (
-                    (x,)
-                    if sort is REAL
-                    else tuple(Index(x, i) for i in range(2))
-                    if isinstance(sort, Vector)
-                    else tuple(Index(x, (i, j)) for i in range(2) for j in range(2))
+                args = tuple(
+                    Var(f"a{k}", sort if p is REAL else p)
+                    for k, p in enumerate(fn.params)
                 )
-                expected = tuple(c for c in map(fn.domain, entries) if c is not None)
+                node = Pointwise(name, args)
+                self.assertEqual(node.sort, sort)
+                indices = (
+                    (None,)
+                    if sort is REAL
+                    else tuple(range(2))
+                    if isinstance(sort, Vector)
+                    else tuple((i, j) for i in range(2) for j in range(2))
+                )
+                expected = tuple(
+                    c
+                    for i in indices
+                    for c in [
+                        fn.domain(
+                            *(
+                                a if i is None or a.sort != sort else Index(a, i)
+                                for a in args
+                            )
+                        )
+                    ]
+                    if c is not None
+                )
                 self.assertEqual(obligations(node), expected)
             with self.assertRaises(TypeError):
-                Unary(name, Var("n", Vector("n")))
+                Pointwise(name, tuple(Var("n", Vector("n")) for _ in fn.params))
+            with self.assertRaises(TypeError):
+                Pointwise(name, (Var("x", REAL),) * (len(fn.params) + 1))
 
     def test_exact_values(self):
+        x, y = Var("x", REAL), Var("y", REAL)
         for name, spec in SPECS.items():
-            fn = ops.get(name)
-            x = Var("x", REAL)
-            program = capture(lambda t, fn=fn: fn(t), (x,))
+            program = capture(lambda s, t, name=name: _run(name, s, t), (x, y))
             for point, value in spec["inside"]:
-                self.assertEqual(sp.simplify(sp.sympify(fn(point)) - value), 0)
-                got = exact_evaluate(program.body, {x: point})
+                a, b = _xy(point)
+                self.assertEqual(sp.simplify(sp.sympify(_run(name, a, b)) - value), 0)
+                got = exact_evaluate(program.body, {x: a, y: b})
                 self.assertEqual(sp.simplify(sp.sympify(got) - value), 0)
             for point in spec["outside"]:
+                a, b = _xy(point)
                 with self.assertRaises(ops.OutsideDomain):
-                    fn(point)
+                    _run(name, a, b)
                 with self.assertRaises(DomainError):
-                    exact_evaluate(program.body, {x: point})
+                    exact_evaluate(program.body, {x: a, y: b})
 
     def test_source_text(self):
         for name in SPECS:
             fn = ops.get(name)
-            impl = _claim(name, "x", f"anp.{name}(x)", None)
+            impl = _claim(name, "x", _call(name), None)
             tasks = {}
             _compile(impl, impl.__axiom_impl__, (), tasks, set())
             text = " ".join(tasks[impl].goals)
-            self.assertIn(f"({fn.lean} x0)", text)
-            condition = fn.domain_text("x0")
-            if condition is not None:
-                self.assertIn(condition, tasks[impl].goals)
+            self.assertIn(f"({fn.lean} ", text)
+            if len(fn.params) == 1:
+                self.assertIn(fn.lean_text("x0"), text)
+                condition = fn.domain_text("x0")
+                if condition is not None:
+                    self.assertIn(condition, tasks[impl].goals)
 
 
 @unittest.skipUnless(find_spec("jax") and find_spec("numpy"), "requires JAX")
@@ -208,19 +291,21 @@ class Execution(unittest.TestCase):
         import numpy as np
 
         for name, spec in SPECS.items():
-            impl = _claim(name, f"anp.{name}(x)", f"anp.{name}(x)", None)
+            impl = _claim(name, _call(name), _call(name), None)
             kernel = ax.jit(impl)
             for point, value in spec["inside"]:
-                args = (np.float64(float(point)), np.float64(0))
+                a, b = map(float, _xy(point))
+                args = (np.float64(a), np.float64(b))
                 expected = float(sp.N(value, 30))
                 self.assertAlmostEqual(float(kernel(*args)), expected, places=5)
                 valid, got = kernel.checked(*args)
                 self.assertTrue(bool(valid))
                 self.assertAlmostEqual(float(got), expected, places=5)
-                report = ax.check_numerics(impl, float(point), 0.0, rtol=1e-12)
+                report = ax.check_numerics(impl, a, b, rtol=1e-12)
                 self.assertEqual(report.status, "PASSED", report)
             for point in spec["outside"]:
-                valid, _ = kernel.checked(np.float32(float(point)), np.float32(0))
+                a, b = map(float, _xy(point))
+                valid, _ = kernel.checked(np.float32(a), np.float32(b))
                 self.assertFalse(bool(valid))
 
 

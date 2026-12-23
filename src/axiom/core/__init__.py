@@ -11,7 +11,7 @@ from .bindings import (
 )
 from .elementwise import Function, function
 from .elementwise import register as register_function
-from .expressions import Binary, Constant, Expr, Power, Require, Unary, Var
+from .expressions import Binary, Constant, Expr, Pointwise, Power, Require, Unary, Var
 from .obligations import obligations
 from .operators import (
     Entry,
@@ -68,6 +68,7 @@ __all__ = [
     "LinearOperator",
     "Matrix",
     "Operator",
+    "Pointwise",
     "Power",
     "Predicate",
     "ProbabilitySpace",

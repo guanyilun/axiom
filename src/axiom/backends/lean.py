@@ -10,6 +10,7 @@ from ..core import (
     Constant,
     Expr,
     Let,
+    Pointwise,
     Power,
     Require,
     Unary,
@@ -82,8 +83,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"(-{child(node.arg)})"
         case Unary(op="not"):
             return f"(¬ {child(node.arg)})"
-        case Unary(op=op) if ops.get(op) is not None and node.sort is REAL:
-            return f"({ops.get(op).lean} {child(node.arg)})"
+        case Pointwise() if node.sort is REAL:
+            return ops.get(node.name).lean_text(*map(child, node.args))
         case Binary() if node.sort == _VECTOR:
 
             def at(arg):

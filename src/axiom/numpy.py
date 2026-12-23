@@ -7,7 +7,21 @@ abs = _get("abs")
 cos = _get("cos")
 exp = _get("exp")
 log = _get("log")
+maximum = _get("maximum")
+minimum = _get("minimum")
 sin = _get("sin")
 sqrt = _get("sqrt")
+where = _get("where")
 
-__all__ = ["abs", "cos", "exp", "log", "sin", "sqrt", "sum"]
+__all__ = [
+    "abs",
+    "cos",
+    "exp",
+    "log",
+    "maximum",
+    "minimum",
+    "sin",
+    "sqrt",
+    "sum",
+    "where",
+]

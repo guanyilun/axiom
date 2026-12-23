@@ -385,8 +385,12 @@ def via_sqrt(x, y):
 identity. Without `requires`, the definedness goal fails. Under `ax.jit`,
 `kernel.checked(...)` reports a false flag for arguments outside the domain.
 
-Available now: `abs`, `exp`, `sin`, `cos` (total), `sqrt` (domain `x ≥ 0`)
-and `log` (domain `x > 0`). Each function is one module in
+Available now: `abs`, `exp`, `sin`, `cos`, `maximum`, `minimum` (total),
+`sqrt` (domain `x ≥ 0`), `log` (domain `x > 0`) and `where(c, a, b)`. As in
+NumPy, `where` evaluates both branches, so both must be defined: a guard on
+`c` does not excuse `sqrt(x)` in the branch it does not select. Its condition
+is one scalar comparison. Real arguments may be fixed-size arrays of one
+shape, mixed with scalars, and apply entrywise. Each function is one module in
 `src/axiom/ops/` that gives its Lean name, imports, domain, exact value, NumPy
 and JAX names and runtime check; `tests/test_ops.py` holds its reference points
 and Lean claims and runs the same checks for every registered function.
@@ -460,7 +464,7 @@ enables optional tests. Normal verification calls do not need that flag.
 | Build linear expressions | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
 | Select a measured implementation | `optimize`, `Optimization`, `Trial` |
-| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy` (`sum`, `abs`, `exp`, `log`, `sin`, `cos`, `sqrt`) |
+| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy` (`sum` and the functions above) |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
 
 ## Read a result

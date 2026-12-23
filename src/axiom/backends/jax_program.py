@@ -161,10 +161,9 @@ def run(program: NumericalProgram, args, *, check: bool):
             value = operands[0] * operands[1].T
         elif ops.get(op) is not None:
             function = ops.get(op)
-            (a,) = operands
-            value = getattr(jnp, function.jax)(a)
+            value = getattr(jnp, function.jax)(*operands)
             if check and function.valid is not None:
-                valid = valid & jnp.all(function.valid(jnp, a))
+                valid = valid & jnp.all(function.valid(jnp, *operands))
         else:
             value = _OPERATORS[op](*operands)
             if op == "eq":

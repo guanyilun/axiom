@@ -1,4 +1,4 @@
-"""Elementwise real functions available in ``axiom.numpy``.
+"""Elementwise functions available in ``axiom.numpy``.
 
 Each function is defined once here, with every meaning Axiom needs: its
 definedness condition, its Lean function and the facts proof search may use,
@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
-from ..core import Expr, register_function
+from ..core import REAL, Expr, register_function
 
 
 class OutsideDomain(ArithmeticError):
@@ -20,20 +20,20 @@ class OutsideDomain(ArithmeticError):
 
 @dataclass(frozen=True)
 class Elementwise:
-    """A real function of one real argument, applied entrywise to arrays."""
+    """A real function of scalar arguments, applied entrywise to arrays."""
 
     name: str
-    # Lean: the function applied to a real term, the modules that define it
-    # and its lemmas, and facts proof search may use.
+    # Lean: the function's name, the modules that define it and facts proof
+    # search may use. The name also marks the function in rendered goals.
     lean: str
     imports: tuple[str, ...]
     lemmas: tuple[str, ...]
-    # The condition the argument must satisfy, as a core predicate and as Lean
-    # text on a rendered term. Both are None for a total function.
-    domain: Callable[[Expr], Expr | None]
-    domain_text: Callable[[str], str | None]
-    # Exact value at an exact real (a Fraction or a SymPy number), and whether
-    # that real is in the domain.
+    # The condition the arguments must satisfy, as a core predicate and as
+    # Lean text on rendered terms. Both return None for a total function.
+    domain: Callable[..., Expr | None]
+    domain_text: Callable[..., str | None]
+    # Exact value at exact arguments (Fractions, SymPy numbers or booleans),
+    # and whether those arguments are in the domain.
     exact: Callable
     defined: Callable
     # Names of the floating-point implementations in NumPy and in jax.numpy,
@@ -41,34 +41,55 @@ class Elementwise:
     numpy: str
     jax: str
     valid: Callable | None = None
+    # Scalar sort of each parameter; real parameters also accept arrays.
+    params: tuple = (REAL,)
+    # Lean text from argument texts, when prefix application does not fit,
+    # and a tactic proof search tries on goals that mention the function.
+    render: Callable[..., str] | None = None
+    tactic: str | None = None
 
-    def evaluate(self, value):
-        """Exact value, entrywise for nested tuples."""
-        if isinstance(value, tuple):
-            return tuple(map(self.evaluate, value))
-        if not self.defined(value):
-            raise OutsideDomain(f"{self.name} is undefined at {value}")
-        result = self.exact(value)
+    def lean_text(self, *args: str) -> str:
+        if self.render is not None:
+            return self.render(*args)
+        return f"({self.lean} {' '.join(args)})"
+
+    def evaluate(self, *values):
+        """Exact value, entrywise when any argument is a nested tuple."""
+        if any(isinstance(v, tuple) for v in values):
+            length = next(len(v) for v in values if isinstance(v, tuple))
+            return tuple(
+                self.evaluate(*(v[k] if isinstance(v, tuple) else v for v in values))
+                for k in range(length)
+            )
+        if not self.defined(*values):
+            shown = ", ".join(map(str, values))
+            raise OutsideDomain(f"{self.name} is undefined at {shown}")
+        result = self.exact(*values)
+        if isinstance(result, Fraction | int):
+            return Fraction(result)
         return Fraction(int(result.p), int(result.q)) if result.is_Rational else result
 
-    def __call__(self, x):
+    def __call__(self, *args):
         """Run as ordinary Python, or record the call while tracing."""
         from ..frontends.tracing import _Proxy
 
-        if isinstance(x, _Proxy):
-            return x._axiom_apply(self.name)
-        if isinstance(x, Fraction) or hasattr(x, "is_Rational"):
-            return self.evaluate(x)
+        if len(args) != len(self.params):
+            raise TypeError(f"{self.name} expects {len(self.params)} arguments")
+        for arg in args:
+            if isinstance(arg, _Proxy):
+                return arg._axiom_apply(self.name, args)
+        if any(isinstance(x, Fraction) or hasattr(x, "is_Rational") for x in args):
+            return self.evaluate(*args)
         import numpy as np
 
-        return getattr(np, self.numpy)(x)
+        return getattr(np, self.numpy)(*args)
 
 
 _REGISTRY: dict[str, Elementwise] = {}
 
 
 def register(op: Elementwise) -> Elementwise:
-    register_function(op.name, op.domain)
+    register_function(op.name, op.params, op.domain)
     _REGISTRY[op.name] = op
     return op
 
@@ -103,5 +124,11 @@ def lemmas_for(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(found))
 
 
+def tactics_for(text: str) -> tuple[str, ...]:
+    """Extra proof tactics of the registered functions a goal mentions."""
+    found = (op.tactic for op in _REGISTRY.values() if op.lean + " " in text)
+    return tuple(dict.fromkeys(t for t in found if t is not None))
+
+
 # Register the built-in functions.
-from . import abs, cos, exp, log, sin, sqrt  # noqa: F401
+from . import abs, cos, exp, log, maximum, minimum, sin, sqrt, where  # noqa: F401

@@ -12,6 +12,7 @@ from ..core import (
     Constant,
     Expr,
     Let,
+    Pointwise,
     Power,
     Require,
     Unary,
@@ -97,9 +98,10 @@ def evaluate(
                 return -visit(node.arg, scope)
             case Unary(op="not"):
                 return not visit(node.arg, scope)
-            case Unary(op=op) if ops.get(op) is not None and node.sort is REAL:
+            case Pointwise() if node.sort is REAL:
+                args = [visit(a, scope) for a in node.args]
                 try:
-                    return ops.get(op).evaluate(visit(node.arg, scope))
+                    return ops.get(node.name).evaluate(*args)
                 except ops.OutsideDomain as exc:
                     raise DomainError(str(exc)) from exc
             case Binary():

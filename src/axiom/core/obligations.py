@@ -3,7 +3,7 @@
 from .arrays import Index
 from .bindings import Let, Quantifier
 from .elementwise import function
-from .expressions import Binary, Constant, Expr, Power, Require, Unary, Var
+from .expressions import Binary, Constant, Expr, Pointwise, Power, Require, Unary, Var
 from .traversal import fold
 from .types import REAL, Matrix, Vector
 
@@ -36,25 +36,30 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
     if isinstance(expr, Unary):
         if expr.op == "expect":
             return (*children[0], Unary("integrable", expr.arg))
-        fn = function(expr.op)
-        if fn is not None:
-            return (*children[0], *_entrywise(fn.domain, expr.arg))
         return children[0]
+    if isinstance(expr, Pointwise):
+        # Both branches of where are evaluated, as in NumPy, so every
+        # argument must be defined whichever entry is selected.
+        checks = tuple(c for child in children for c in child)
+        return (*checks, *_entrywise(function(expr.name).domain, expr))
     raise TypeError("no definedness rule for this expression")
 
 
-def _entrywise(domain, arg: Expr) -> tuple[Expr, ...]:
-    """A function's condition on a real argument, or on each entry of an array."""
-    if arg.sort is REAL:
-        entries = (arg,)
-    elif isinstance(arg.sort, Vector) and arg.sort.length != "n":
-        entries = tuple(Index(arg, i) for i in range(arg.sort.length))
-    elif isinstance(arg.sort, Matrix):
-        entries = tuple(
-            Index(arg, (i, j))
-            for i in range(arg.sort.rows)
-            for j in range(arg.sort.cols)
-        )
+def _entrywise(domain, expr: Pointwise) -> tuple[Expr, ...]:
+    """A function's condition on scalar arguments, or at each array entry."""
+    sort = expr.sort
+    if sort is REAL:
+        indices = (None,)
+    elif isinstance(sort, Vector):
+        indices = tuple(range(sort.length))
+    elif isinstance(sort, Matrix):
+        indices = tuple((i, j) for i in range(sort.rows) for j in range(sort.cols))
     else:
         raise TypeError("no definedness rule for this expression")
-    return tuple(c for c in map(domain, entries) if c is not None)
+    conditions = (
+        domain(
+            *(Index(a, i) if i is not None and a.sort == sort else a for a in expr.args)
+        )
+        for i in indices
+    )
+    return tuple(c for c in conditions if c is not None)

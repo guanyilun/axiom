@@ -10,6 +10,7 @@ from hashlib import sha256
 from .. import ops
 from ..array_ops import sum as vector_sum
 from ..core import (
+    BOOL,
     REAL,
     Apply,
     Binary,
@@ -17,6 +18,7 @@ from ..core import (
     Expr,
     Index,
     Let,
+    Pointwise,
     Power,
     Transpose,
     Tuple,
@@ -214,15 +216,15 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 on_call is None and is_sum(func)
             ):
                 return Unary("sum", read(arg, path + (0,)))
-            case ast.Call(func=func, args=[arg], keywords=[]) if (
+            case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.of(target(func)) is not None
             ):
-                value = read(arg, path + (0,))
-                if value.sort is not REAL:
-                    raise TypeError(
-                        f"{ops.of(target(func)).name} expects a real scalar"
-                    )
-                return Unary(ops.of(target(func)).name, value)
+                function = ops.of(target(func))
+                values = tuple(read(a, path + (k,)) for k, a in enumerate(args))
+                if any(v.sort not in (REAL, BOOL) for v in values):
+                    # Backends of captured programs apply functions to scalars.
+                    raise TypeError(f"{function.name} expects scalar arguments")
+                return Pointwise(function.name, values)
             case ast.BinOp(left=a, op=ast.MatMult(), right=b):
                 mark(node, path + (0,))
                 left = read(a, path + (0, 0))
@@ -351,6 +353,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             node = Constant(parameters["value"])
         elif kind in (Binary, Unary):
             node = kind(parameters["op"], *nodes)
+        elif kind is Pointwise:
+            node = Pointwise(parameters["name"], nodes)
         elif kind is Power:
             node = Power(*nodes, parameters["exponent"])
         elif kind is Index:
@@ -369,6 +373,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             raise ValueError(unsupported)
         return build(Binary, {"op": table[type(op)]}, children)
 
+    conditions = set()
+
     def emit(n):
         if isinstance(n, ast.Name) and n.id in env:
             return env[n.id]
@@ -378,16 +384,25 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return build(Transpose, {}, [emit(n.value)])
         if isinstance(n, ast.Call) and not n.keywords:
             child = resolve(n.func)
+            function = ops.of(child)
+            if function is not None:
+                # A boolean parameter, such as where's condition, takes a comparison.
+                conditions.update(
+                    id(x)
+                    for x, p in zip(n.args, function.params, strict=False)
+                    if p is BOOL
+                )
             args = [emit(x) for x in n.args]
             if child is vector_sum:
                 if operators or len(args) != 1:
                     raise TypeError("sum expects one array")
                 return build(Unary, {"op": "sum"}, args)
-            function = ops.of(child)
             if function is not None:
-                if operators or len(args) != 1:
-                    raise TypeError(f"{function.name} expects one argument")
-                return build(Unary, {"op": function.name}, args)
+                if operators or len(args) != len(function.params):
+                    raise TypeError(
+                        f"{function.name} expects {len(function.params)} arguments"
+                    )
+                return build(Pointwise, {"name": function.name}, args)
             if not inspect.isfunction(child):
                 raise ValueError("expected a direct call to an Axiom function")
             return build(Apply, {"function": child}, args)
@@ -405,7 +420,9 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         if (
             isinstance(n, ast.Compare)
             and len(n.ops) == 1
-            and (operators or (predicate and n is body[-1].value))
+            and (
+                operators or (predicate and n is body[-1].value) or id(n) in conditions
+            )
         ):
             children = [emit(n.left), emit(n.comparators[0])]
             return binary(n.ops[0], children, RELATIONS, "unsupported comparison")
