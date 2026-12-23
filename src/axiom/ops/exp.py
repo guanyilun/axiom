@@ -9,7 +9,14 @@ exp = register(
         name="exp",
         lean="Real.exp",
         imports=("Mathlib.Analysis.SpecialFunctions.Exp",),
-        lemmas=("Real.exp_add", "Real.exp_sub", "Real.exp_zero", "Real.exp_pos"),
+        lemmas=(
+            "Real.exp_add",
+            "Real.exp_sub",
+            "Real.exp_zero",
+            "Real.exp_pos",
+            # For sigmoid's claims: exp at opposite arguments, exp(-c) vs exp c.
+            "Real.exp_neg",
+        ),
         domain=lambda x: None,
         domain_text=lambda x: None,
         exact=lambda x: sp.exp(sp.sympify(x)),
