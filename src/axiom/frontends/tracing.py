@@ -51,13 +51,22 @@ def capturing() -> bool:
     return tape is not None and not tape.closed
 
 
+# The source reader's counterpart of a capture: while it runs a composite's
+# Python definition, a call on constants becomes a node it builds.
+constant_calls: ContextVar = ContextVar("axiom_constant_calls", default=None)
+
+
 def record_constant_call(name, args):
-    """During a capture, a registered function of constants (anp.log(2)) is a
-    term of the program, not a float. None outside a capture or for arrays."""
+    """During a capture or while the source reader runs a composite, a
+    registered function of constants (anp.log(2), anp.arctan(1)) is a term of
+    the program, not a float. None otherwise or for arrays."""
+    if not all(type(a) in (int, float, Fraction, bool) for a in args):
+        return None
+    build = constant_calls.get()
+    if build is not None:
+        return build(name, args)
     tape = _active.get()
     if tape is None or tape.closed:
-        return None
-    if not all(type(a) in (int, float, Fraction, bool) for a in args):
         return None
     return tape.record(Pointwise(name, tuple(map(tape.operand, args))))
 

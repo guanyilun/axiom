@@ -153,8 +153,8 @@ REDUCTIONS = {
             ("anp.norm(x)", "anp.sum(x)", None, {"UNKNOWN"}),
         ],
     },
-    "logsumexp": {
-        "call": "anp.logsumexp(x)",
+    "scipy.special.logsumexp": {
+        "call": "special.logsumexp(x)",
         "points": [
             ((F(0),), F(0), F(0)),
             ((F(0), F(0)), F(0), sp.log(2)),
@@ -163,14 +163,14 @@ REDUCTIONS = {
         "empty_undefined": True,
         "claims": [
             (
-                "anp.logsumexp(x)",
+                "special.logsumexp(x)",
                 "anp.log(anp.sum(anp.exp(x)))",
                 "nonempty",
                 {"PROVED"},
             ),
-            ("anp.logsumexp(x)", "anp.sum(x)", "nonempty", {"UNKNOWN"}),
+            ("special.logsumexp(x)", "anp.sum(x)", "nonempty", {"UNKNOWN"}),
             # The sum is 0 for the empty vector, where log is undefined.
-            ("anp.logsumexp(x)", "anp.logsumexp(x) + 0", None, {"UNKNOWN"}),
+            ("special.logsumexp(x)", "special.logsumexp(x) + 0", None, {"UNKNOWN"}),
         ],
     },
     "exp2": {
@@ -577,12 +577,12 @@ REDUCTIONS = {
         "empty_undefined": True,
         "claims": [
             (
-                "anp.logsumexp(x) - anp.log(anp.size(x))",
+                "special.logsumexp(x) - anp.log(anp.size(x))",
                 "nn.logmeanexp(x)",
                 "nonempty",
                 {"PROVED"},
             ),
-            ("nn.logmeanexp(x)", "anp.logsumexp(x)", "nonempty", {"UNKNOWN"}),
+            ("nn.logmeanexp(x)", "special.logsumexp(x)", "nonempty", {"UNKNOWN"}),
         ],
     },
     # The tanh approximation, jax.nn.gelu's default (approximate=True).

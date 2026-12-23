@@ -39,3 +39,10 @@ alias("arctan", "lax.atan")
 alias("arcsinh", "lax.asinh")
 alias("arccosh", "lax.acosh")
 alias("arctanh", "lax.atanh")
+alias("arccos", "lax.acos")
+alias("negative", "lax.neg")
+
+# jax.nn.swish is silu; jax.nn.logsumexp is scipy.special.logsumexp.
+alias("nn.silu", "nn.swish")
+alias("scipy.special.logsumexp", "nn.logsumexp")
+alias("exp2", "lax.exp2")

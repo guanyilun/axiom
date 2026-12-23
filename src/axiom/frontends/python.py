@@ -28,6 +28,7 @@ from ..core import (
     Vector,
 )
 from ..program import Program
+from .tracing import constant_calls
 
 
 class _Recorded:
@@ -85,6 +86,30 @@ class _Recorded:
     def __neg__(self):
         return self._wrap(self._build(Unary, {"op": "neg"}, [self.pair]))
 
+    # Comparisons, for where(x < 0, ...) in a composite, as traced values have
+    # them; a > b is b < a, as in the traced programs.
+    def _compare(self, op, other, reverse=False):
+        from ..backends.interpret import RELATIONS
+
+        children = [self.pair, self._lift(other)]
+        if reverse:
+            children.reverse()
+        return self._wrap(
+            self._binary(op, children, RELATIONS, "unsupported comparison")
+        )
+
+    def __lt__(self, other):
+        return self._compare(ast.Lt(), other)
+
+    def __le__(self, other):
+        return self._compare(ast.LtE(), other)
+
+    def __gt__(self, other):
+        return self._compare(ast.Lt(), other, True)
+
+    def __ge__(self, other):
+        return self._compare(ast.LtE(), other, True)
+
     def __pow__(self, exponent):
         if type(exponent) is not int:
             raise ValueError("power requires a literal integer")
@@ -102,6 +127,13 @@ class _Recorded:
 
 
 _CORE = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
+
+
+def _constant_call(name, args):
+    """A registered function of constants inside a composite (arctan(1)), as a
+    term rather than its float value."""
+    node = Pointwise(name, tuple(Constant(a) for a in args))
+    return _Recorded(node, _core_build, _core_binary, _CORE)
 
 
 def _core_build(kind, parameters, children):
@@ -325,7 +357,11 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 recorded = [
                     _Recorded(v, _core_build, _core_binary, _CORE) for v in values
                 ]
-                result = ops.composite(target(func))(*recorded)
+                token = constant_calls.set(_constant_call)
+                try:
+                    result = ops.composite(target(func))(*recorded)
+                finally:
+                    constant_calls.reset(token)
                 return result.pair if isinstance(result, _Recorded) else result
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.of(target(func)) is not None
@@ -524,7 +560,17 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 if operators:
                     raise TypeError(f"{defined.name} is not an operator")
                 recorded = [_Recorded(a, build, binary, ARITHMETIC) for a in args]
-                result = defined(*recorded)
+
+                def constant_call(name, values):
+                    constants = [build(Constant, {"value": v}, []) for v in values]
+                    node = build(Pointwise, {"name": name}, constants)
+                    return _Recorded(node, build, binary, ARITHMETIC)
+
+                token = constant_calls.set(constant_call)
+                try:
+                    result = defined(*recorded)
+                finally:
+                    constant_calls.reset(token)
                 return result.pair if isinstance(result, _Recorded) else result
             if function is not None:
                 if operators or len(args) != len(function.params):

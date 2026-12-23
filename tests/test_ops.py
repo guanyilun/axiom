@@ -271,7 +271,7 @@ SPECS = {
     "arccos": {
         "inside": [
             (Fraction(1), 0),
-            (0, sp.pi / 2),
+            (Fraction(0), sp.pi / 2),
             (Fraction(1, 2), sp.pi / 3),
             (Fraction(-1), sp.pi),
         ],
@@ -490,7 +490,7 @@ SPECS = {
         "outside": [Fraction(-1)],
         "claims": [
             ("0 - x * anp.log(x)", "special.entr(x)", "x > 0", {"PROVED"}),
-            ("0", "special.entr(x * 0)", None, {"PROVED"}),
+            ("0", "special.entr(0)", None, {"PROVED"}),
             ("special.entr(x)", "x", "x > 0", {"UNKNOWN", "REFUTED"}),
             ("special.entr(x)", "special.entr(x) + 0", None, {"UNKNOWN", "REFUTED"}),
         ],
@@ -506,7 +506,7 @@ SPECS = {
         "outside": [(Fraction(1), Fraction(-1)), (Fraction(1), Fraction(0))],
         "claims": [
             ("x * anp.log(y)", "special.xlogy(x, y)", "y > 0", {"PROVED"}),
-            ("0", "special.xlogy(x * 0, y)", None, {"PROVED"}),
+            ("0", "special.xlogy(0, y)", None, {"PROVED"}),
             ("x * anp.log(y)", "special.xlogy(x, y)", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
@@ -521,7 +521,7 @@ SPECS = {
         "outside": [(Fraction(1), Fraction(-2)), (Fraction(1), Fraction(-1))],
         "claims": [
             ("special.xlogy(x, 1 + y)", "special.xlog1py(x, y)", "y > -1", {"PROVED"}),
-            ("0", "special.xlog1py(x * 0, y)", None, {"PROVED"}),
+            ("0", "special.xlog1py(0, y)", None, {"PROVED"}),
             (
                 "x * anp.log(1 + y)",
                 "special.xlog1py(x, y)",
@@ -563,8 +563,8 @@ SPECS = {
         ],
         "outside": [(Fraction(-1), Fraction(1)), (Fraction(0), Fraction(0))],
         "claims": [
-            ("anp.log(x)", "special.boxcox(x, y * 0)", "x > 0", {"PROVED"}),
-            ("x - 1", "special.boxcox(x, 1 + y * 0)", "x > 0", {"PROVED"}),
+            ("anp.log(x)", "special.boxcox(x, 0)", "x > 0", {"PROVED"}),
+            ("x - 1", "special.boxcox(x, 1)", "x > 0", {"PROVED"}),
             ("special.boxcox(x, y)", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
             (
                 "special.boxcox(x, y)",
