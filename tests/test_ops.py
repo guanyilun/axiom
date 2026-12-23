@@ -146,6 +146,102 @@ SPECS = {
             ("anp.tan(x)", "anp.tan(x) + 0", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    "sinh": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.sinh(1)),
+            (Fraction(-1, 2), -sp.sinh(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            ("0 - anp.sinh(x)", "anp.sinh(0 - x)", None, {"PROVED"}),
+            ("anp.sinh(x)", "(anp.exp(x) - anp.exp(0 - x)) / 2", None, {"PROVED"}),
+            ("anp.sinh(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "cosh": {
+        "inside": [
+            (0, 1),
+            (Fraction(1), sp.cosh(1)),
+            (Fraction(-1, 2), sp.cosh(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.cosh(x)", "anp.cosh(0 - x)", None, {"PROVED"}),
+            ("anp.cosh(x)", "(anp.exp(x) + anp.exp(0 - x)) / 2", None, {"PROVED"}),
+            (
+                "1",
+                "anp.cosh(x) * anp.cosh(x) - anp.sinh(x) * anp.sinh(x)",
+                None,
+                {"PROVED"},
+            ),
+            ("anp.cosh(x)", "1", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "tanh": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.tanh(1)),
+            (Fraction(-1, 2), -sp.tanh(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            ("0 - anp.tanh(x)", "anp.tanh(0 - x)", None, {"PROVED"}),
+            ("anp.tanh(x)", "anp.sinh(x) / anp.cosh(x)", None, {"PROVED"}),
+            ("anp.tanh(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "arctan": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.pi / 4),
+            (Fraction(-1), -sp.pi / 4),
+        ],
+        "outside": [],
+        "claims": [
+            ("0 - anp.arctan(x)", "anp.arctan(0 - x)", None, {"PROVED"}),
+            ("x", "anp.tan(anp.arctan(x))", None, {"PROVED"}),
+            ("anp.arctan(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "log2": {
+        "inside": [
+            (Fraction(8), 3),
+            (Fraction(1, 2), -1),
+            (Fraction(3), sp.log(3) / sp.log(2)),
+        ],
+        "outside": [Fraction(0), Fraction(-1)],
+        "claims": [
+            (
+                "anp.log2(x * y)",
+                "anp.log2(x) + anp.log2(y)",
+                "x > 0 and y > 0",
+                {"PROVED"},
+            ),
+            ("anp.log2(x)", "anp.log(x) / anp.log(2)", "x > 0", {"PROVED"}),
+            ("anp.log2(x)", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
+            ("anp.log2(x)", "anp.log2(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "log10": {
+        "inside": [
+            (Fraction(100), 2),
+            (Fraction(1, 10), -1),
+            (Fraction(2), sp.log(2) / sp.log(10)),
+        ],
+        "outside": [Fraction(0), Fraction(-1)],
+        "claims": [
+            (
+                "anp.log10(x * y)",
+                "anp.log10(x) + anp.log10(y)",
+                "x > 0 and y > 0",
+                {"PROVED"},
+            ),
+            ("anp.log10(x)", "anp.log(x) / anp.log(10)", "x > 0", {"PROVED"}),
+            ("anp.log10(x)", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
+            ("anp.log10(x)", "anp.log10(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "maximum": {
         "call": "anp.maximum(x, y)",
         "inside": [

@@ -89,6 +89,58 @@ REDUCTIONS = {
             ("anp.softplus(c)", "anp.exp(c)", None, {"UNKNOWN"}),
         ],
     },
+    "log1p": {
+        "call": "anp.log1p(c)",
+        "points": [
+            ((), F(0), F(0)),
+            ((), F(1), sp.log(2)),
+            ((), F(-1, 2), -sp.log(2)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.log1p(c)", "anp.log(1 + c)", "above_minus_one", {"PROVED"}),
+            ("anp.log1p(c)", "c", "above_minus_one", {"UNKNOWN"}),
+            # Proves only if log's domain were dropped.
+            ("anp.log1p(c)", "anp.log1p(c) + 0", None, {"UNKNOWN"}),
+        ],
+    },
+    "expm1": {
+        "call": "anp.expm1(c)",
+        "points": [
+            ((), F(0), F(0)),
+            ((), F(1), sp.E - 1),
+            ((), F(-1), sp.exp(-1) - 1),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.exp(c)", "anp.expm1(c) + 1", None, {"PROVED"}),
+            ("anp.expm1(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "square": {
+        "call": "anp.square(c)",
+        "points": [((), F(3), F(9)), ((), F(-1, 2), F(1, 4))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * c", "anp.square(c)", None, {"PROVED"}),
+            ("anp.square(c)", "anp.square(0 - c)", None, {"PROVED"}),
+            ("anp.square(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "norm": {
+        "call": "anp.norm(x)",
+        "points": [
+            ((F(3), F(4)), F(0), F(5)),
+            ((F(1), F(1)), F(0), sp.sqrt(2)),
+            ((), F(0), F(0)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.dot(x, x)", "anp.norm(x) * anp.norm(x)", None, {"PROVED"}),
+            ("anp.norm(x)", "anp.sqrt(anp.sum(x * x))", None, {"PROVED"}),
+            ("anp.norm(x)", "anp.sum(x)", None, {"UNKNOWN"}),
+        ],
+    },
     "dot": {
         "call": "anp.dot(x, x)",
         "points": [
@@ -142,6 +194,7 @@ REDUCTIONS = {
 GUARDS = {
     "nonempty": "anp.size(x) > 0",
     "nonempty_positive": "(anp.size(x) > 0) & (c > 0)",
+    "above_minus_one": "c > -1",
 }
 INPUTS = (Var("x", Vector("n")), Var("c", REAL))
 
