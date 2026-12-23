@@ -16,14 +16,17 @@ import sympy as sp
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import ops
+from axiom import nn, ops
 from axiom.backends.exact import DomainError
 from axiom.backends.exact import evaluate as exact_evaluate
 from axiom.core import REAL, Var, Vector
 from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
+from axiom.scipy import special, stats
 
 F = Fraction
+# Names call texts may use.
+SCOPE = {"ax": ax, "anp": anp, "nn": nn, "special": special, "stats": stats}
 
 # name -> the call as source text over a vector x and reals c, d, e, points
 # (x, scalars, exact value), whether the empty vector is undefined, points
@@ -400,6 +403,668 @@ REDUCTIONS = {
             ("anp.fmod(c, d)", "anp.fmod(c, d) + 0", None, {"UNKNOWN"}),
         ],
     },
+    "nn.relu": {
+        "call": "nn.relu(c)",
+        "points": [((), F(2), F(2)), ((), F(-1), F(0)), ((), F(0), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.maximum(c, 0)", "nn.relu(c)", None, {"PROVED"}),
+            ("c", "nn.relu(c) - nn.relu(0 - c)", None, {"PROVED"}),
+            ("nn.relu(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.relu6": {
+        "call": "nn.relu6(c)",
+        "points": [((), F(7), F(6)), ((), F(3), F(3)), ((), F(-1), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.minimum(nn.relu(c), 6)", "nn.relu6(c)", None, {"PROVED"}),
+            ("nn.relu6(c)", "nn.relu(c)", None, {"UNKNOWN"}),
+        ],
+    },
+    # alpha defaults to 1.
+    "nn.elu": {
+        "call": "nn.elu(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(2), F(1)), F(2)),
+            ((), (F(-1), F(1)), sp.exp(-1) - 1),
+            ((), (F(-1), F(1, 2)), (sp.exp(-1) - 1) / 2),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("nn.elu(c, 1)", "nn.elu(c)", None, {"PROVED"}),
+            ("c", "nn.elu(c, d)", "nonnegative", {"PROVED"}),
+            ("nn.elu(c, d)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    # alpha defaults to 1. At alpha = 0 JAX gives the limit 0, which the
+    # entry leaves open.
+    "nn.celu": {
+        "call": "nn.celu(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(2), F(1)), F(2)),
+            ((), (F(-1), F(1)), sp.exp(-1) - 1),
+            ((), (F(-1), F(2)), 2 * (sp.exp(sp.Rational(-1, 2)) - 1)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("nn.celu(c, 1)", "nn.celu(c)", None, {"PROVED"}),
+            ("nn.elu(c, 1)", "nn.celu(c, 1)", None, {"PROVED"}),
+            ("nn.celu(c, d)", "c", "d_nonzero", {"UNKNOWN"}),
+        ],
+    },
+    # negative_slope defaults to 0.01.
+    "nn.leaky_relu": {
+        "call": "nn.leaky_relu(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(2), F(1, 10)), F(2)),
+            ((), (F(-2), F(1, 10)), F(-1, 5)),
+            ((), (F(0), F(1, 10)), F(0)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("nn.leaky_relu(c, 0.01)", "nn.leaky_relu(c)", None, {"PROVED"}),
+            ("nn.relu(c)", "nn.leaky_relu(c, 0)", None, {"PROVED"}),
+            ("nn.leaky_relu(c, d)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.silu": {
+        "call": "nn.silu(c)",
+        "points": [((), F(0), F(0)), ((), F(1), 1 / (1 + sp.exp(-1)))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * anp.sigmoid(c)", "nn.silu(c)", None, {"PROVED"}),
+            ("c / (1 + anp.exp(0 - c))", "nn.silu(c)", None, {"PROVED"}),
+            ("nn.silu(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.log_sigmoid": {
+        "call": "nn.log_sigmoid(c)",
+        "points": [((), F(0), -sp.log(2)), ((), F(1), -sp.log(1 + sp.exp(-1)))],
+        "empty_undefined": False,
+        "claims": [
+            ("0 - anp.softplus(0 - c)", "nn.log_sigmoid(c)", None, {"PROVED"}),
+            ("anp.log(anp.sigmoid(c))", "nn.log_sigmoid(c)", None, {"PROVED"}),
+            ("nn.log_sigmoid(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.soft_sign": {
+        "call": "nn.soft_sign(c)",
+        "points": [((), F(1), F(1, 2)), ((), F(-3), F(-3, 4)), ((), F(0), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("0 - nn.soft_sign(c)", "nn.soft_sign(0 - c)", None, {"PROVED"}),
+            # Proves only if the function is total.
+            ("nn.soft_sign(c)", "nn.soft_sign(c) + 0", None, {"PROVED"}),
+            ("nn.soft_sign(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    # b defaults to 4; b < 0 can make the square root undefined.
+    "nn.squareplus": {
+        "call": "nn.squareplus(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(0), F(4)), F(1)),
+            ((), (F(3), F(16)), F(4)),
+            ((), (F(-2), F(0)), F(0)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(-1)))],
+        "claims": [
+            ("nn.squareplus(c, 4)", "nn.squareplus(c)", None, {"PROVED"}),
+            (
+                "(c + anp.sqrt(c * c + d)) / 2",
+                "nn.squareplus(c, d)",
+                "positive_d",
+                {"PROVED"},
+            ),
+            ("nn.squareplus(c, d)", "c", "positive_d", {"UNKNOWN"}),
+            ("nn.squareplus(c, d)", "nn.squareplus(c, d) + 0", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.mish": {
+        "call": "nn.mish(c)",
+        "points": [((), F(0), F(0)), ((), F(1), sp.tanh(sp.log(1 + sp.E)))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * anp.tanh(anp.softplus(c))", "nn.mish(c)", None, {"PROVED"}),
+            ("nn.mish(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.hard_tanh": {
+        "call": "nn.hard_tanh(c)",
+        "points": [((), F(2), F(1)), ((), F(-3), F(-1)), ((), F(1, 2), F(1, 2))],
+        "empty_undefined": False,
+        "claims": [
+            ("c", "nn.hard_tanh(c)", "inside_unit", {"PROVED"}),
+            ("0 - nn.hard_tanh(c)", "nn.hard_tanh(0 - c)", None, {"PROVED"}),
+            ("nn.hard_tanh(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.hard_sigmoid": {
+        "call": "nn.hard_sigmoid(c)",
+        "points": [((), F(0), F(1, 2)), ((), F(3), F(1)), ((), F(-4), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("nn.relu6(c + 3) / 6", "nn.hard_sigmoid(c)", None, {"PROVED"}),
+            ("1", "nn.hard_sigmoid(c) + nn.hard_sigmoid(0 - c)", None, {"PROVED"}),
+            ("nn.hard_sigmoid(c)", "anp.sigmoid(c)", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.hard_silu": {
+        "call": "nn.hard_silu(c)",
+        "points": [((), F(0), F(0)), ((), F(3), F(3)), ((), F(-1), F(-1, 3))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * nn.hard_sigmoid(c)", "nn.hard_silu(c)", None, {"PROVED"}),
+            ("nn.hard_silu(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.log1mexp": {
+        "call": "nn.log1mexp(c)",
+        "points": [
+            ((), F(1), sp.log(1 - sp.exp(-1))),
+            ((), F(2), sp.log(1 - sp.exp(-2))),
+        ],
+        "empty_undefined": False,
+        "outside": [((), F(0)), ((), F(-1))],
+        "claims": [
+            ("anp.log(1 - anp.exp(0 - c))", "nn.log1mexp(c)", "positive", {"PROVED"}),
+            ("nn.log1mexp(c)", "c", "positive", {"UNKNOWN"}),
+            ("nn.log1mexp(c)", "nn.log1mexp(c) + 0", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.logmeanexp": {
+        "call": "nn.logmeanexp(x)",
+        "points": [
+            ((F(0), F(0)), F(0), F(0)),
+            ((F(1), F(2)), F(0), sp.log((sp.E + sp.E**2) / 2)),
+        ],
+        "empty_undefined": True,
+        "claims": [
+            (
+                "anp.logsumexp(x) - anp.log(anp.size(x))",
+                "nn.logmeanexp(x)",
+                "nonempty",
+                {"PROVED"},
+            ),
+            ("nn.logmeanexp(x)", "anp.logsumexp(x)", "nonempty", {"UNKNOWN"}),
+        ],
+    },
+    # The tanh approximation, jax.nn.gelu's default (approximate=True).
+    "nn.gelu": {
+        "call": "nn.gelu(c)",
+        "points": [
+            ((), F(0), F(0)),
+            (
+                (),
+                F(1),
+                (1 + sp.tanh(sp.sqrt(2 / sp.pi) * (1 + sp.Rational(F(0.044715))))) / 2,
+            ),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            (
+                (
+                    "c / 2 * (1 + anp.tanh(anp.sqrt(2 / (4 * anp.arctan(1)))"
+                    " * (c + 0.044715 * c * c * c)))"
+                ),
+                "nn.gelu(c)",
+                None,
+                {"PROVED"},
+            ),
+            ("nn.gelu(c)", "nn.relu(c)", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.identity": {
+        "call": "nn.identity(c)",
+        "points": [((), F(2), F(2)), ((), F(-1, 3), F(-1, 3))],
+        "empty_undefined": False,
+        "claims": [
+            ("c", "nn.identity(c)", None, {"PROVED"}),
+            ("anp.sum(x)", "anp.sum(nn.identity(x))", None, {"PROVED"}),
+            ("nn.identity(c)", "0 - c", None, {"UNKNOWN"}),
+        ],
+    },
+    "scipy.special.logit": {
+        "call": "special.logit(c)",
+        "points": [
+            ((), F(1, 2), F(0)),
+            ((), F(1, 4), -sp.log(3)),
+            ((), F(3, 4), sp.log(3)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), F(0)), ((), F(1)), ((), F(2))],
+        "claims": [
+            (
+                "anp.log(c) - anp.log(1 - c)",
+                "special.logit(c)",
+                "unit_open",
+                {"PROVED"},
+            ),
+            ("c", "special.logit(anp.sigmoid(c))", None, {"PROVED"}),
+            ("special.logit(c)", "c", "unit_open", {"UNKNOWN"}),
+            ("special.logit(c)", "special.logit(c) + 0", None, {"UNKNOWN"}),
+        ],
+    },
+    # Zero where x = 0 and y >= 0, as SciPy's kl_div.
+    "scipy.special.kl_div": {
+        "call": "special.kl_div(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(1), F(1)), F(0)),
+            ((), (F(0), F(2)), F(2)),
+            ((), (F(2), F(1)), 2 * sp.log(2) - 1),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(-1), F(1))), ((), (F(1), F(0)))],
+        "claims": [
+            ("0", "special.kl_div(c, c)", "positive", {"PROVED"}),
+            (
+                "special.rel_entr(c, d) - c + d",
+                "special.kl_div(c, d)",
+                None,
+                {"PROVED"},
+            ),
+            ("special.kl_div(c, d)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    "scipy.special.boxcox1p": {
+        "call": "special.boxcox1p(c, d)",
+        "scalars": 2,
+        "points": [
+            ((), (F(1), F(0)), sp.log(2)),
+            ((), (F(3), F(1, 2)), F(2)),
+            ((), (F(0), F(2)), F(0)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(-2), F(1)))],
+        "claims": [
+            (
+                "special.boxcox(1 + c, d)",
+                "special.boxcox1p(c, d)",
+                "above_minus_one",
+                {"PROVED"},
+            ),
+            ("special.boxcox1p(c, d)", "c", "above_minus_one", {"UNKNOWN"}),
+        ],
+    },
+    "scipy.special.cosm1": {
+        "call": "special.cosm1(c)",
+        "points": [((), F(0), F(0)), ((), F(1), sp.cos(1) - 1)],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.cos(c) - 1", "special.cosm1(c)", None, {"PROVED"}),
+            ("special.cosm1(c)", "special.cosm1(0 - c)", None, {"PROVED"}),
+            ("special.cosm1(c)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    # Densities with loc and scale (defaults 0 and 1), defined for scale > 0.
+    "scipy.stats.norm.logpdf": {
+        "call": "stats.norm.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -sp.log(2 * sp.pi) / 2),
+            ((), (F(1), F(0), F(1)), -sp.Rational(1, 2) - sp.log(2 * sp.pi) / 2),
+            (
+                (),
+                (F(3), F(1), F(2)),
+                -sp.Rational(1, 2) - sp.log(2) - sp.log(2 * sp.pi) / 2,
+            ),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.norm.logpdf(c, 0, 1)", "stats.norm.logpdf(c)", None, {"PROVED"}),
+            (
+                (
+                    "0 - anp.size(x) * (anp.log(e) + anp.log(8 * anp.arctan(1)) / 2)"
+                    " - anp.sum((x - d) * (x - d)) / (2 * e * e)"
+                ),
+                "anp.sum(stats.norm.logpdf(x, d, e))",
+                "positive_e",
+                {"PROVED"},
+            ),
+            ("stats.norm.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.norm.logpdf(c, d, e)",
+                "stats.norm.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.norm.pdf": {
+        "call": "stats.norm.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-sp.log(2 * sp.pi) / 2)),
+            (
+                (),
+                (F(1), F(0), F(1)),
+                sp.exp(-sp.Rational(1, 2) - sp.log(2 * sp.pi) / 2),
+            ),
+            (
+                (),
+                (F(3), F(1), F(2)),
+                sp.exp(-sp.Rational(1, 2) - sp.log(2) - sp.log(2 * sp.pi) / 2),
+            ),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.norm.pdf(c, 0, 1)", "stats.norm.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.norm.logpdf(c, d, e))",
+                "stats.norm.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.norm.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.norm.pdf(c, d, e)",
+                "stats.norm.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.laplace.logpdf": {
+        "call": "stats.laplace.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -sp.log(2)),
+            ((), (F(3), F(1), F(2)), -sp.log(4) - 1),
+            ((), (F(-1), F(0), F(1)), -sp.log(2) - 1),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            (
+                "stats.laplace.logpdf(c, 0, 1)",
+                "stats.laplace.logpdf(c)",
+                None,
+                {"PROVED"},
+            ),
+            (
+                "0 - anp.size(x) * anp.log(2 * e) - anp.sum(anp.abs(x - d)) / e",
+                "anp.sum(stats.laplace.logpdf(x, d, e))",
+                "positive_e",
+                {"PROVED"},
+            ),
+            ("stats.laplace.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.laplace.logpdf(c, d, e)",
+                "stats.laplace.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.laplace.pdf": {
+        "call": "stats.laplace.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-sp.log(2))),
+            ((), (F(3), F(1), F(2)), sp.exp(-sp.log(4) - 1)),
+            ((), (F(-1), F(0), F(1)), sp.exp(-sp.log(2) - 1)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.laplace.pdf(c, 0, 1)", "stats.laplace.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.laplace.logpdf(c, d, e))",
+                "stats.laplace.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.laplace.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.laplace.pdf(c, d, e)",
+                "stats.laplace.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.logistic.logpdf": {
+        "call": "stats.logistic.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -2 * sp.log(2)),
+            ((), (F(1), F(0), F(1)), -1 - 2 * sp.log(1 + sp.exp(-1))),
+            ((), (F(3), F(1), F(2)), -1 - 2 * sp.log(1 + sp.exp(-1)) - sp.log(2)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            (
+                "stats.logistic.logpdf(c, 0, 1)",
+                "stats.logistic.logpdf(c)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.logistic.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.logistic.logpdf(c, d, e)",
+                "stats.logistic.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.logistic.pdf": {
+        "call": "stats.logistic.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-2 * sp.log(2))),
+            ((), (F(1), F(0), F(1)), sp.exp(-1 - 2 * sp.log(1 + sp.exp(-1)))),
+            (
+                (),
+                (F(3), F(1), F(2)),
+                sp.exp(-1 - 2 * sp.log(1 + sp.exp(-1)) - sp.log(2)),
+            ),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.logistic.pdf(c, 0, 1)", "stats.logistic.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.logistic.logpdf(c, d, e))",
+                "stats.logistic.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.logistic.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.logistic.pdf(c, d, e)",
+                "stats.logistic.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.cauchy.logpdf": {
+        "call": "stats.cauchy.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -sp.log(sp.pi)),
+            ((), (F(1), F(0), F(1)), -sp.log(2 * sp.pi)),
+            ((), (F(3), F(1), F(2)), -sp.log(4 * sp.pi)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            (
+                "stats.cauchy.logpdf(c, 0, 1)",
+                "stats.cauchy.logpdf(c)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.cauchy.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.cauchy.logpdf(c, d, e)",
+                "stats.cauchy.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.cauchy.pdf": {
+        "call": "stats.cauchy.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-sp.log(sp.pi))),
+            ((), (F(1), F(0), F(1)), sp.exp(-sp.log(2 * sp.pi))),
+            ((), (F(3), F(1), F(2)), sp.exp(-sp.log(4 * sp.pi))),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.cauchy.pdf(c, 0, 1)", "stats.cauchy.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.cauchy.logpdf(c, d, e))",
+                "stats.cauchy.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.cauchy.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.cauchy.pdf(c, d, e)",
+                "stats.cauchy.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.gumbel_r.logpdf": {
+        "call": "stats.gumbel_r.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -1),
+            ((), (F(1), F(0), F(1)), -1 - sp.exp(-1)),
+            ((), (F(3), F(1), F(2)), -1 - sp.exp(-1) - sp.log(2)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            (
+                "stats.gumbel_r.logpdf(c, 0, 1)",
+                "stats.gumbel_r.logpdf(c)",
+                None,
+                {"PROVED"},
+            ),
+            (
+                (
+                    "0 - anp.sum(x - d) / e - anp.sum(anp.exp((d - x) / e))"
+                    " - anp.size(x) * anp.log(e)"
+                ),
+                "anp.sum(stats.gumbel_r.logpdf(x, d, e))",
+                "positive_e",
+                {"PROVED"},
+            ),
+            ("stats.gumbel_r.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.gumbel_r.logpdf(c, d, e)",
+                "stats.gumbel_r.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.gumbel_r.pdf": {
+        "call": "stats.gumbel_r.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-1)),
+            ((), (F(1), F(0), F(1)), sp.exp(-1 - sp.exp(-1))),
+            ((), (F(3), F(1), F(2)), sp.exp(-1 - sp.exp(-1) - sp.log(2))),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.gumbel_r.pdf(c, 0, 1)", "stats.gumbel_r.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.gumbel_r.logpdf(c, d, e))",
+                "stats.gumbel_r.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.gumbel_r.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.gumbel_r.pdf(c, d, e)",
+                "stats.gumbel_r.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.gumbel_l.logpdf": {
+        "call": "stats.gumbel_l.logpdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), -1),
+            ((), (F(1), F(0), F(1)), 1 - sp.E),
+            ((), (F(3), F(1), F(2)), 1 - sp.E - sp.log(2)),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            (
+                "stats.gumbel_l.logpdf(c, 0, 1)",
+                "stats.gumbel_l.logpdf(c)",
+                None,
+                {"PROVED"},
+            ),
+            (
+                (
+                    "anp.sum(x - d) / e - anp.sum(anp.exp((x - d) / e))"
+                    " - anp.size(x) * anp.log(e)"
+                ),
+                "anp.sum(stats.gumbel_l.logpdf(x, d, e))",
+                "positive_e",
+                {"PROVED"},
+            ),
+            ("stats.gumbel_l.logpdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.gumbel_l.logpdf(c, d, e)",
+                "stats.gumbel_l.logpdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "scipy.stats.gumbel_l.pdf": {
+        "call": "stats.gumbel_l.pdf(c, d, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(0), F(0), F(1)), sp.exp(-1)),
+            ((), (F(1), F(0), F(1)), sp.exp(1 - sp.E)),
+            ((), (F(3), F(1), F(2)), sp.exp(1 - sp.E - sp.log(2))),
+        ],
+        "empty_undefined": False,
+        "outside": [((), (F(0), F(0), F(0))), ((), (F(0), F(0), F(-1)))],
+        "claims": [
+            ("stats.gumbel_l.pdf(c, 0, 1)", "stats.gumbel_l.pdf(c)", None, {"PROVED"}),
+            (
+                "anp.exp(stats.gumbel_l.logpdf(c, d, e))",
+                "stats.gumbel_l.pdf(c, d, e)",
+                None,
+                {"PROVED"},
+            ),
+            ("stats.gumbel_l.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
+            (
+                "stats.gumbel_l.pdf(c, d, e)",
+                "stats.gumbel_l.pdf(c, d, e) + 0",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
     "dot": {
         "call": "anp.dot(x, x)",
         "points": [
@@ -462,6 +1127,10 @@ GUARDS = {
     "d_nonzero": "d != 0",
     "ordered": "d <= e",
     "between": "(d <= c) & (c <= e)",
+    "positive": "c > 0",
+    "positive_d": "d > 0",
+    "positive_e": "e > 0",
+    "unit_open": "(c > 0) & (c < 1)",
 }
 INPUTS = (Var("x", Vector("n")), Var("c", REAL))
 SCALARS = (Var("c", REAL), Var("d", REAL), Var("e", REAL))
@@ -496,16 +1165,18 @@ def _active():
 
 def _function(name, body, inputs=INPUTS):
     """A Python function of the inputs with this body, with readable source."""
+    name = name.replace(".", "_")  # Dotted names such as nn.relu.
     source = f"def {name}({', '.join(v.name for v in inputs)}):\n    return {body}\n"
     path = f"<axiom-reduction-{name}>"
     linecache.cache[path] = (len(source), None, source.splitlines(True), path)
-    scope = {"ax": ax, "anp": anp}
+    scope = dict(SCOPE)
     exec(compile(source, path, "exec"), scope)  # noqa: S102  Trusted test text.
     return scope[name]
 
 
 def _implementation(name, body, inputs=INPUTS):
     """An @ax.implements function of the inputs with this body, and its spec."""
+    name = name.replace(".", "_")
     names = [v.name for v in inputs]
     typed = ", ".join(['x: ax.Vector["n"]'] + [f"{n}: ax.Real" for n in names[1:]])
     source = f"""
@@ -519,7 +1190,7 @@ def {name}({", ".join(names)}):
 """
     path = f"<axiom-reduction-{name}>"
     linecache.cache[path] = (len(source), None, source.splitlines(True), path)
-    scope = {"ax": ax, "anp": anp}
+    scope = dict(SCOPE)
     exec(compile(source, path, "exec"), scope)  # noqa: S102  Trusted test text.
     return scope[name]
 
@@ -541,7 +1212,7 @@ class Registry(unittest.TestCase):
     def test_every_composite_has_a_reference(self):
         self.assertLessEqual(set(ops.composite_names()), set(REDUCTIONS))
         for name in ops.composite_names():
-            self.assertIs(getattr(anp, name), ops.composite_named(name))
+            self.assertIs(ops.public(name), ops.composite_named(name))
 
     def test_requested_functions_are_checked(self):
         # A requested entry is never skipped: its function must exist.
@@ -644,6 +1315,18 @@ def _partial_on_vectors(x, c):
     return anp.sum(anp.log(x))
 
 
+def _scaled_sum(x, c):
+    return anp.sum(x) / c
+
+
+def _sum_scaled(x, c):
+    return anp.sum(x / c)
+
+
+def _nonzero(x, c):
+    return c != 0
+
+
 class SymbolicVectors(unittest.TestCase):
     """Total functions apply entrywise to vectors of any length n."""
 
@@ -660,6 +1343,25 @@ class SymbolicVectors(unittest.TestCase):
         for read in (capture, from_source):
             with self.assertRaises(TypeError):
                 read(_partial_on_vectors, INPUTS)
+
+    def test_division_by_a_scalar(self):
+        x, c = INPUTS
+        for read in (capture, from_source):
+            program = read(_sum_scaled, INPUTS)
+            got = exact_evaluate(program.body, {x: (F(1), F(2)), c: F(4)})
+            self.assertEqual(got, F(3, 4))
+            with self.assertRaises(DomainError):
+                exact_evaluate(program.body, {x: (F(1),), c: F(0)})
+
+    @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
+    def test_division_proof(self):
+        reference = from_source(_scaled_sum, INPUTS)
+        implementation = capture(_sum_scaled, INPUTS)
+        guard = capture(_nonzero, INPUTS)
+        report = ax.verify(implementation, against=reference, requires=guard)
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
+        report = ax.verify(implementation, against=reference)
+        self.assertEqual(report.status, "UNKNOWN", report.diagnostics)
 
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_proof(self):

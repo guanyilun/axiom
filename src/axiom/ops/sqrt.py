@@ -15,6 +15,9 @@ sqrt = register(
             "Real.sq_sqrt",
             "Real.sqrt_sq",
             "Real.mul_self_sqrt",
+            # 0 ≤ ∑ i, x i * x i, for Real.mul_self_sqrt in norm's claims.
+            "Finset.sum_nonneg",
+            "mul_self_nonneg",
         ),
         domain=lambda x: Binary("le", Constant(0), x),
         domain_text=lambda x: f"(0 : ℝ) ≤ {x}",

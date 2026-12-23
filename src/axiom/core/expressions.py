@@ -138,8 +138,11 @@ class Binary(Expr):
             and (b is REAL or _fixed(b))
             or a is REAL
             and _fixed(b)
+            or a == Vector("n")
+            and b is REAL
         ):
-            # Fixed-size arrays divide entrywise. Denominators are never random.
+            # Fixed-size arrays divide entrywise, and a vector of any length
+            # divides by a scalar. Denominators are never random.
             result = arithmetic(a, b)
         elif self.op == "matmul":
             result = matmul(a, b)

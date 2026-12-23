@@ -149,7 +149,9 @@ SUM_ALGEBRA = (
     " <;> (try simp only [Finset.sum_add_distrib, Finset.sum_sub_distrib,"
     " Finset.sum_neg_distrib, ← Finset.mul_sum, ← Finset.sum_mul, Finset.sum_const,"
     " Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, smul_eq_mul] at *)"
-    " <;> (try field_simp) <;> ring1)"
+    # A second normalization brings terms inside |..| and other functions to
+    # the same form on both sides.
+    " <;> (try field_simp) <;> (try ring_nf) <;> ring1)"
 )
 
 

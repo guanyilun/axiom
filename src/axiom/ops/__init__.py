@@ -7,9 +7,11 @@ where one is known, a rounding rule. Each layer reads these definitions, so a
 new function is one module in this package.
 """
 
+import importlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
+from types import ModuleType
 
 from ..array_ops import symbolic
 from ..core import REAL, Expr, register_function
@@ -37,9 +39,11 @@ class Elementwise:
     # and whether those arguments are in the domain.
     exact: Callable
     defined: Callable
-    # Names of the floating-point implementations in NumPy and in jax.numpy,
-    # and the check of represented arguments that the validity flag adds.
-    numpy: str
+    # The floating-point implementations: a NumPy function's name, or for
+    # functions NumPy lacks a formula numpy(np, *args); a name in jax.numpy,
+    # or a dotted name under jax such as "scipy.special.entr". Then the check
+    # of represented arguments that the validity flag adds.
+    numpy: str | Callable
     jax: str
     valid: Callable | None = None
     # Scalar sort of each parameter; real parameters also accept arrays.
@@ -48,6 +52,9 @@ class Elementwise:
     # and a tactic proof search tries on goals that mention the function.
     render: Callable[..., str] | None = None
     tactic: str | None = None
+    # Where users find it under axiom, such as "scipy.special.entr"; by
+    # default axiom.numpy.<name>.
+    path: str | None = None
 
     def lean_text(self, *args: str) -> str:
         if self.render is not None:
@@ -81,7 +88,16 @@ class Elementwise:
             return self.evaluate(*(_tuples(x) for x in args))
         import numpy as np
 
+        if callable(self.numpy):
+            return self.numpy(np, *args)
         return getattr(np, self.numpy)(*args)
+
+
+def jax_function(name: str):
+    """JAX's implementation: name in jax.numpy, or a dotted name under jax."""
+    path = f"jax.{name}" if "." in name else f"jax.numpy.{name}"
+    module, _, attribute = path.rpartition(".")
+    return getattr(importlib.import_module(module), attribute)
 
 
 def exact_value(x) -> bool:
@@ -111,8 +127,14 @@ class Composite:
     # arrays (for functions NumPy lacks, such as SciPy's logsumexp).
     numpy: str | None = None
     arity: int = 1
+    # Values of the trailing parameters when a call leaves them out, as
+    # scipy.stats.norm.logpdf(x) means loc = 0 and scale = 1.
+    defaults: tuple = ()
 
     def __call__(self, *args):
+        missing = self.arity - len(args)
+        if 0 < missing <= len(self.defaults):
+            args = (*args, *self.defaults[len(self.defaults) - missing :])
         if len(args) != self.arity:
             raise TypeError(f"{self.name} expects {self.arity} arguments")
         if any(symbolic(a) for a in args):
@@ -166,6 +188,68 @@ def composite_names() -> tuple[str, ...]:
 
 
 _REGISTRY: dict[str, Elementwise] = {}
+
+# Modules users call registered functions from. A function is at its path
+# under axiom: an elementwise function's path, a composite's dotted name (such
+# as "nn.relu" or "scipy.stats.norm.logpdf"), or else numpy.<name>.
+PUBLIC_MODULES = (
+    "axiom",
+    "axiom.numpy",
+    "axiom.nn",
+    "axiom.scipy",
+    "axiom.scipy.special",
+    "axiom.scipy.stats",
+)
+
+
+class Namespace:
+    """A group of functions under one name, such as scipy.stats.norm."""
+
+    def __init__(self, name: str, **members):
+        self._name = name
+        vars(self).update(members)
+
+    def __repr__(self):
+        return f"<axiom {self._name}>"
+
+
+def public_namespace(obj) -> bool:
+    """Whether source programs may look up functions as attributes of obj."""
+    if isinstance(obj, Namespace):
+        return True
+    return isinstance(obj, ModuleType) and obj.__name__ in PUBLIC_MODULES
+
+
+def path(name: str) -> str | None:
+    """Where users find a registered function, relative to axiom."""
+    op = _REGISTRY.get(name) or _COMPOSITES.get(name)
+    if op is None:
+        return None
+    if getattr(op, "path", None):
+        return op.path
+    return name if "." in name else f"numpy.{name}"
+
+
+def public(name: str):
+    """The object users call for a registered function, or None."""
+    if path(name) is None:
+        return None
+    parts = path(name).split(".")
+    for k in range(len(parts) - 1, 0, -1):
+        module = "axiom." + ".".join(parts[:k])
+        if module not in PUBLIC_MODULES:
+            continue
+        obj = importlib.import_module(module)
+        for part in parts[k:]:
+            obj = vars(obj).get(part) if public_namespace(obj) else None
+        return obj
+    return None
+
+
+def public_parts() -> frozenset[str]:
+    """Every attribute name on a path to a registered function."""
+    paths = (path(n) for n in (*names(), *composite_names()))
+    return frozenset(part for p in paths for part in p.split("."))
 
 
 def register(op: Elementwise) -> Elementwise:
@@ -224,10 +308,13 @@ from . import (  # noqa: F401
     exp,
     expm1,
     log,
+    log1p,
     log2,
+    log10,
     maximum,
     mean,
     minimum,
+    norm,
     sigmoid,
     sin,
     sinh,

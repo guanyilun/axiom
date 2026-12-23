@@ -2,7 +2,6 @@
 
 import ast
 import inspect
-import sys
 import textwrap
 from dataclasses import dataclass
 from hashlib import sha256
@@ -280,10 +279,10 @@ def _read(fn, parameters, on_call) -> SourceTree:
         match func:
             case ast.Name(id=name) if name not in env:
                 return bindings.get(name)
-            case ast.Attribute(value=ast.Name(id=name), attr=attr) if name not in env:
-                module = bindings.get(name)
-                if module in (sys.modules["axiom"], sys.modules["axiom.numpy"]):
-                    return vars(module).get(attr)
+            case ast.Attribute(value=value, attr=attr):
+                owner = target(value)
+                if ops.public_namespace(owner):
+                    return vars(owner).get(attr)
         return None
 
     def is_sum(func):
@@ -440,19 +439,15 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     statements = []
     from .. import ops
 
-    allowed = operators or ("sum", "size", *ops.names(), *ops.composite_names())
+    allowed = operators or ("sum", "size", *ops.public_parts())
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
             return bindings.get(node.id)
         if isinstance(node, ast.Attribute) and node.attr in allowed:
-            import axiom
-
-            from .. import numpy as axnp
-
             owner = resolve(node.value)
-            if owner is axiom or owner is axnp:
-                return getattr(owner, node.attr, None)
+            if ops.public_namespace(owner):
+                return vars(owner).get(node.attr)
         return None
 
     def build(kind, parameters, children):

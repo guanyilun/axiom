@@ -16,12 +16,16 @@ import sympy as sp
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import ops
+from axiom import nn, ops
 from axiom.backends.exact import DomainError
 from axiom.backends.exact import evaluate as exact_evaluate
 from axiom.core import REAL, Index, Matrix, Pointwise, Var, Vector, obligations
 from axiom.equivalence import _compile
 from axiom.frontends.tracing import capture
+from axiom.scipy import special, stats
+
+# Names call texts may use.
+SCOPE = {"ax": ax, "anp": anp, "nn": nn, "special": special, "stats": stats}
 
 # name -> the call as source text over x and y (default anp.<name>(x)),
 # points inside the domain with exact values, points outside it, and Lean
@@ -433,6 +437,98 @@ SPECS = {
             ("anp.power(x, y)", "anp.power(x, y) + 0", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    # scipy.special functions with a value at 0 that their formula lacks.
+    "entr": {
+        "path": "scipy.special.entr",
+        "call": "special.entr(x)",
+        "inside": [(Fraction(1), 0), (Fraction(1, 2), sp.log(2) / 2), (0, 0)],
+        "outside": [Fraction(-1)],
+        "claims": [
+            ("0 - x * anp.log(x)", "special.entr(x)", "x > 0", {"PROVED"}),
+            ("0", "special.entr(x * 0)", None, {"PROVED"}),
+            ("special.entr(x)", "x", "x > 0", {"UNKNOWN", "REFUTED"}),
+            ("special.entr(x)", "special.entr(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "xlogy": {
+        "path": "scipy.special.xlogy",
+        "call": "special.xlogy(x, y)",
+        "inside": [
+            ((Fraction(0), Fraction(-1)), 0),
+            ((Fraction(2), Fraction(1)), 0),
+            ((Fraction(3), Fraction(2)), 3 * sp.log(2)),
+        ],
+        "outside": [(Fraction(1), Fraction(-1)), (Fraction(1), Fraction(0))],
+        "claims": [
+            ("x * anp.log(y)", "special.xlogy(x, y)", "y > 0", {"PROVED"}),
+            ("0", "special.xlogy(x * 0, y)", None, {"PROVED"}),
+            ("x * anp.log(y)", "special.xlogy(x, y)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "xlog1py": {
+        "path": "scipy.special.xlog1py",
+        "call": "special.xlog1py(x, y)",
+        "inside": [
+            ((Fraction(0), Fraction(-2)), 0),
+            ((Fraction(2), Fraction(0)), 0),
+            ((Fraction(3), Fraction(1)), 3 * sp.log(2)),
+        ],
+        "outside": [(Fraction(1), Fraction(-2)), (Fraction(1), Fraction(-1))],
+        "claims": [
+            ("special.xlogy(x, 1 + y)", "special.xlog1py(x, y)", "y > -1", {"PROVED"}),
+            ("0", "special.xlog1py(x * 0, y)", None, {"PROVED"}),
+            (
+                "x * anp.log(1 + y)",
+                "special.xlog1py(x, y)",
+                None,
+                {"UNKNOWN", "REFUTED"},
+            ),
+        ],
+    },
+    "rel_entr": {
+        "path": "scipy.special.rel_entr",
+        "call": "special.rel_entr(x, y)",
+        "inside": [
+            ((Fraction(1), Fraction(1)), 0),
+            ((Fraction(0), Fraction(2)), 0),
+            ((Fraction(0), Fraction(0)), 0),
+            ((Fraction(2), Fraction(1)), 2 * sp.log(2)),
+        ],
+        "outside": [(Fraction(-1), Fraction(1)), (Fraction(1), Fraction(0))],
+        "claims": [
+            (
+                "x * anp.log(x) - x * anp.log(y)",
+                "special.rel_entr(x, y)",
+                "x > 0 and y > 0",
+                {"PROVED"},
+            ),
+            ("0", "special.rel_entr(x, x)", "x >= 0", {"PROVED"}),
+            ("special.rel_entr(x, y)", "x", "x > 0 and y > 0", {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    # Defined for x > 0, narrower than SciPy at x = 0 (as power's domain).
+    "boxcox": {
+        "path": "scipy.special.boxcox",
+        "call": "special.boxcox(x, y)",
+        "inside": [
+            ((Fraction(1), Fraction(0)), 0),
+            ((Fraction(4), Fraction(1, 2)), 2),
+            ((Fraction(2), Fraction(0)), sp.log(2)),
+            ((Fraction(3), Fraction(2)), 4),
+        ],
+        "outside": [(Fraction(-1), Fraction(1)), (Fraction(0), Fraction(0))],
+        "claims": [
+            ("anp.log(x)", "special.boxcox(x, y * 0)", "x > 0", {"PROVED"}),
+            ("x - 1", "special.boxcox(x, 1 + y * 0)", "x > 0", {"PROVED"}),
+            ("special.boxcox(x, y)", "anp.log(x)", "x > 0", {"UNKNOWN", "REFUTED"}),
+            (
+                "special.boxcox(x, y)",
+                "special.boxcox(x, y) + 0",
+                None,
+                {"UNKNOWN", "REFUTED"},
+            ),
+        ],
+    },
     "maximum": {
         "call": "anp.maximum(x, y)",
         "inside": [
@@ -508,12 +604,12 @@ def _xy(point):
 
 
 def _run(name, x, y):
-    return eval(_call(name), {"anp": anp}, {"x": x, "y": y})
+    return eval(_call(name), dict(SCOPE), {"x": x, "y": y})
 
 
 def _claim(name, spec_body, impl_body, guard):
     """Build an @ax.spec and @ax.implements pair from source text."""
-    scope = {"ax": ax, "anp": anp}
+    scope = dict(SCOPE)
     source = f"""
 @ax.spec
 def {name}_spec(x: ax.Real, y: ax.Real):
@@ -548,7 +644,7 @@ class Registry(unittest.TestCase):
     def test_every_function_has_a_reference(self):
         self.assertLessEqual(set(ops.names()), set(SPECS))
         for name in ops.names():
-            self.assertIs(getattr(anp, name), ops.get(name))
+            self.assertIs(ops.public(name), ops.get(name))
 
     def test_requested_functions_are_checked(self):
         # A requested entry is never skipped: its elementwise function must exist.

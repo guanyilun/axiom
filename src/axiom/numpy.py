@@ -11,9 +11,12 @@ exp = _get("exp")
 expm1 = _composite("expm1")
 log = _get("log")
 log2 = _get("log2")
+log10 = _get("log10")
+log1p = _composite("log1p")
 maximum = _get("maximum")
 mean = _composite("mean")
 minimum = _get("minimum")
+norm = _composite("norm")
 sigmoid = _composite("sigmoid")
 sin = _get("sin")
 sinh = _get("sinh")
@@ -32,10 +35,13 @@ __all__ = [
     "exp",
     "expm1",
     "log",
+    "log1p",
     "log2",
+    "log10",
     "maximum",
     "mean",
     "minimum",
+    "norm",
     "sigmoid",
     "sin",
     "sinh",
