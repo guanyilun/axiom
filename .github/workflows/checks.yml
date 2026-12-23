@@ -45,7 +45,8 @@ jobs:
             Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith Mathlib.MeasureTheory.Integral.Bochner.Basic \
             Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
             Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
-            Mathlib.Tactic.Positivity.Finset $FUNCTIONS
+            Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
+            $FUNCTIONS
       - run: uv run --locked --extra jax python -m unittest discover -s tests
         env:
           AXIOM_LEAN: "1"

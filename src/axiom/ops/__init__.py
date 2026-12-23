@@ -77,11 +77,22 @@ class Elementwise:
         for arg in args:
             if symbolic(arg):
                 return arg._axiom_apply(self.name, args)
-        if any(isinstance(x, Fraction) or hasattr(x, "is_Rational") for x in args):
-            return self.evaluate(*args)
+        if any(exact_value(x) for x in args):
+            return self.evaluate(*(_tuples(x) for x in args))
         import numpy as np
 
         return getattr(np, self.numpy)(*args)
+
+
+def exact_value(x) -> bool:
+    """Whether x is an exact real (a Fraction or SymPy number) or a sequence of them."""
+    if isinstance(x, tuple | list):
+        return any(exact_value(v) for v in x)
+    return isinstance(x, Fraction) or hasattr(x, "is_Rational")
+
+
+def _tuples(x):
+    return tuple(_tuples(v) for v in x) if isinstance(x, tuple | list) else x
 
 
 @dataclass(frozen=True)
@@ -106,7 +117,7 @@ class Composite:
             raise TypeError(f"{self.name} expects {self.arity} arguments")
         if any(symbolic(a) for a in args):
             return self.define(*args)
-        if any(isinstance(a, tuple | list) for a in args):
+        if any(isinstance(a, tuple | list) or exact_value(a) for a in args):
             return self.evaluate(*args)
         if self.numpy is None:
             return self.define(*args)

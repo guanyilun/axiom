@@ -472,7 +472,8 @@ alone does not produce a proof.
 
 Formal verification uses a trusted Lake project with mathlib. To use the pinned
 project shipped in the source repository, install elan, then run these commands
-in the repository root. The wheel includes the Lean matrix lemmas. The Lean toolchain and mathlib are installed separately.
+in the repository root, in an environment where `axiom` is installed (the last
+line asks it which modules its `axiom.numpy` functions import). The wheel includes the Lean matrix lemmas. The Lean toolchain and mathlib are installed separately.
 
 ```sh
 export PATH="$HOME/.elan/bin:$PATH"
@@ -482,10 +483,8 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith \
   Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
   Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
-  Mathlib.Tactic.Positivity.Finset \
-  Mathlib.Analysis.SpecialFunctions.Sqrt Mathlib.Analysis.SpecialFunctions.Exp \
-  Mathlib.Analysis.SpecialFunctions.Log.Basic \
-  Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
+  Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
+  $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
 ```
 

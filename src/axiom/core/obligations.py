@@ -50,6 +50,8 @@ def _entrywise(domain, expr: Pointwise) -> tuple[Expr, ...]:
     sort = expr.sort
     if sort is REAL:
         indices = (None,)
+    elif sort == Vector("n"):
+        return ()  # only total functions apply to vectors of length n
     elif isinstance(sort, Vector):
         indices = tuple(range(sort.length))
     elif isinstance(sort, Matrix):

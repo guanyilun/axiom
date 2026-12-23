@@ -242,6 +242,197 @@ SPECS = {
             ("anp.log10(x)", "anp.log10(x) + 0", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    "arcsin": {
+        "inside": [
+            (0, 0),
+            (Fraction(1, 2), sp.pi / 6),
+            (Fraction(-1), -sp.pi / 2),
+            (Fraction(1), sp.pi / 2),
+        ],
+        "outside": [Fraction(2), Fraction(-3, 2)],
+        "claims": [
+            ("x", "anp.sin(anp.arcsin(x))", "-1 <= x <= 1", {"PROVED"}),
+            ("0 - anp.arcsin(x)", "anp.arcsin(0 - x)", "-1 <= x <= 1", {"PROVED"}),
+            ("anp.arcsin(x)", "x", "-1 <= x <= 1", {"UNKNOWN", "REFUTED"}),
+            ("anp.arcsin(x)", "anp.arcsin(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "arccos": {
+        "inside": [
+            (Fraction(1), 0),
+            (0, sp.pi / 2),
+            (Fraction(1, 2), sp.pi / 3),
+            (Fraction(-1), sp.pi),
+        ],
+        "outside": [Fraction(2), Fraction(-2)],
+        "claims": [
+            ("x", "anp.cos(anp.arccos(x))", "-1 <= x <= 1", {"PROVED"}),
+            (
+                "anp.arccos(x)",
+                "anp.arccos(0) - anp.arcsin(x)",
+                "-1 <= x <= 1",
+                {"PROVED"},
+            ),
+            ("anp.arccos(x)", "anp.arcsin(x)", "-1 <= x <= 1", {"UNKNOWN", "REFUTED"}),
+            ("anp.arccos(x)", "anp.arccos(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "arcsinh": {
+        "inside": [
+            (0, 0),
+            (Fraction(1), sp.asinh(1)),
+            (Fraction(-1, 2), -sp.asinh(sp.Rational(1, 2))),
+        ],
+        "outside": [],
+        "claims": [
+            ("x", "anp.sinh(anp.arcsinh(x))", None, {"PROVED"}),
+            ("0 - anp.arcsinh(x)", "anp.arcsinh(0 - x)", None, {"PROVED"}),
+            ("anp.arcsinh(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "arccosh": {
+        "inside": [
+            (Fraction(1), 0),
+            (Fraction(5, 4), sp.log(2)),
+            (Fraction(2), sp.acosh(2)),
+        ],
+        "outside": [Fraction(1, 2), Fraction(-2)],
+        "claims": [
+            ("x", "anp.cosh(anp.arccosh(x))", "x >= 1", {"PROVED"}),
+            (
+                "anp.arccosh(x)",
+                "anp.log(x + anp.sqrt(x * x - 1))",
+                "x >= 1",
+                {"PROVED"},
+            ),
+            ("anp.arccosh(x)", "x", "x >= 1", {"UNKNOWN", "REFUTED"}),
+            ("anp.arccosh(x)", "anp.arccosh(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "arctanh": {
+        "inside": [
+            (0, 0),
+            (Fraction(1, 2), sp.log(3) / 2),
+            (Fraction(-1, 2), -sp.log(3) / 2),
+        ],
+        "outside": [Fraction(1), Fraction(-1), Fraction(2)],
+        "claims": [
+            ("x", "anp.tanh(anp.arctanh(x))", "-1 < x < 1", {"PROVED"}),
+            (
+                "anp.arctanh(x)",
+                "anp.log((1 + x) / (1 - x)) / 2",
+                "-1 < x < 1",
+                {"PROVED"},
+            ),
+            ("anp.arctanh(x)", "x", "-1 < x < 1", {"UNKNOWN", "REFUTED"}),
+            ("anp.arctanh(x)", "anp.arctanh(x) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "sign": {
+        "inside": [(Fraction(-3, 2), -1), (0, 0), (Fraction(2), 1)],
+        "outside": [],
+        "claims": [
+            ("x", "anp.sign(x) * anp.abs(x)", None, {"PROVED"}),
+            ("anp.abs(x)", "anp.sign(x) * x", None, {"PROVED"}),
+            ("anp.sign(x * y)", "anp.sign(x) * anp.sign(y)", None, {"PROVED"}),
+            ("anp.sign(x)", "1", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "deg2rad": {
+        "inside": [(Fraction(180), sp.pi), (Fraction(90), sp.pi / 2), (0, 0)],
+        "outside": [],
+        "claims": [
+            ("anp.deg2rad(x + y)", "anp.deg2rad(x) + anp.deg2rad(y)", None, {"PROVED"}),
+            (
+                "anp.sin(anp.deg2rad(x))",
+                "anp.sin(anp.deg2rad(x + 360))",
+                None,
+                {"PROVED"},
+            ),
+            ("anp.deg2rad(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "rad2deg": {
+        "inside": [(Fraction(1), 180 / sp.pi), (Fraction(-2), -360 / sp.pi), (0, 0)],
+        "outside": [],
+        "claims": [
+            ("x", "anp.rad2deg(anp.deg2rad(x))", None, {"PROVED"}),
+            ("anp.rad2deg(x * y)", "anp.rad2deg(x) * y", None, {"PROVED"}),
+            ("anp.rad2deg(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "floor": {
+        "inside": [
+            (Fraction(3, 2), 1),
+            (Fraction(-3, 2), -2),
+            (Fraction(2), 2),
+            (0, 0),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.floor(x) + 1", "anp.floor(x + 1)", None, {"PROVED"}),
+            ("anp.floor(x)", "anp.floor(anp.floor(x))", None, {"PROVED"}),
+            ("anp.floor(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "ceil": {
+        "inside": [(Fraction(3, 2), 2), (Fraction(-3, 2), -1), (Fraction(2), 2)],
+        "outside": [],
+        "claims": [
+            ("anp.ceil(x)", "0 - anp.floor(0 - x)", None, {"PROVED"}),
+            ("anp.ceil(x) + 1", "anp.ceil(x + 1)", None, {"PROVED"}),
+            ("anp.ceil(x)", "anp.floor(x)", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "sinc": {
+        "inside": [
+            (0, 1),
+            (Fraction(1), 0),
+            (Fraction(1, 2), 2 / sp.pi),
+            (Fraction(-1, 2), 2 / sp.pi),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.sinc(x)", "anp.sinc(0 - x)", None, {"PROVED"}),
+            # Proves only if sinc is total, including at 0.
+            ("anp.sinc(x)", "anp.sinc(x) + 0", None, {"PROVED"}),
+            ("anp.sinc(x)", "1", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    "cbrt": {
+        "inside": [
+            (Fraction(8), 2),
+            (Fraction(-27, 8), sp.Rational(-3, 2)),
+            (0, 0),
+            (Fraction(2), sp.cbrt(2)),
+        ],
+        "outside": [],
+        "claims": [
+            ("0 - anp.cbrt(x)", "anp.cbrt(0 - x)", None, {"PROVED"}),
+            ("x", "anp.cbrt(x) * anp.cbrt(x) * anp.cbrt(x)", None, {"PROVED"}),
+            ("anp.cbrt(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
+    # Real powers of a positive base. The domain is x > 0, narrower than
+    # NumPy's (which also allows a zero base with a positive exponent and a
+    # negative base with an integer exponent); integer powers are x ** k.
+    "power": {
+        "call": "anp.power(x, y)",
+        "inside": [
+            ((Fraction(2), Fraction(3)), 8),
+            ((Fraction(4), Fraction(1, 2)), 2),
+            ((Fraction(9), Fraction(-1, 2)), sp.Rational(1, 3)),
+            ((Fraction(2), Fraction(1, 2)), sp.sqrt(2)),
+        ],
+        "outside": [(Fraction(-1), Fraction(1, 2)), (Fraction(0), Fraction(-1))],
+        "claims": [
+            ("anp.power(x, y + 1)", "anp.power(x, y) * x", "x > 0", {"PROVED"}),
+            ("anp.log(anp.power(x, y))", "y * anp.log(x)", "x > 0", {"PROVED"}),
+            ("x * x", "anp.power(x, 2)", "x > 0", {"PROVED"}),
+            ("anp.power(x, y)", "x * y", "x > 0", {"UNKNOWN", "REFUTED"}),
+            ("anp.power(x, y)", "anp.power(x, y) + 0", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "maximum": {
         "call": "anp.maximum(x, y)",
         "inside": [
@@ -352,8 +543,7 @@ class Registry(unittest.TestCase):
         with open(Path(__file__).parents[1] / "LIBRARY.md", encoding="utf-8") as f:
             text = f.read()
         command = text[text.index("lake exe cache get") :].split("```")[0]
-        for module in ops.all_imports():
-            self.assertIn(module, command.split())
+        self.assertIn("print(*ops.all_imports())", command)
 
     def test_every_function_has_a_reference(self):
         self.assertLessEqual(set(ops.names()), set(SPECS))
@@ -400,8 +590,16 @@ class Layers(unittest.TestCase):
                     if c is not None
                 )
                 self.assertEqual(obligations(node), expected)
-            with self.assertRaises(TypeError):
-                Pointwise(name, tuple(Var("n", Vector("n")) for _ in fn.params))
+            # Vectors of length n take only total functions (no condition per entry).
+            symbolic = tuple(
+                Var("v", Vector("n")) if p is REAL else Var("b", p) for p in fn.params
+            )
+            placeholders = tuple(Var(f"t{k}", p) for k, p in enumerate(fn.params))
+            if fn.domain(*placeholders) is None:
+                self.assertEqual(Pointwise(name, symbolic).sort, Vector("n"))
+            else:
+                with self.assertRaises(TypeError):
+                    Pointwise(name, symbolic)
             with self.assertRaises(TypeError):
                 Pointwise(name, (Var("x", REAL),) * (len(fn.params) + 1))
 

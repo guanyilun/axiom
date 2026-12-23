@@ -202,6 +202,15 @@ def _function_text(function, args, obligations):
             )
             for k in range(len(arrays[0]))
         )
+    if any(isinstance(a, Series) for a in args):
+        # Entry i of a vector of length n. Only total functions apply (the core
+        # rejects others); the result is a new vector, opaque to expansions.
+        if function.domain_text(*(["t"] * len(args))) is not None:
+            raise TypeError(
+                f"{function.name} of a vector of length n needs a total function"
+            )
+        entries = [a.expression if isinstance(a, Series) else a for a in args]
+        return Series.variable(f"(fun i => {function.lean_text(*entries)})")
     if not all(isinstance(a, str) for a in args):
         raise TypeError(f"{function.name} of symbolic vectors is unsupported")
     condition = function.domain_text(*args)

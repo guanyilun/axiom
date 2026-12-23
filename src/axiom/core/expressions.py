@@ -157,6 +157,11 @@ class Binary(Expr):
         return self.op in ("and", "or", "implies") and sort is BOOL
 
 
+def _total(fn) -> bool:
+    """Whether a registered function is defined at every argument."""
+    return fn.domain(*(Var(f"t{k}", p) for k, p in enumerate(fn.params))) is None
+
+
 def _fixed(sort: Sort) -> bool:
     return isinstance(sort, Matrix) or isinstance(sort, Vector) and sort.length != "n"
 
@@ -222,6 +227,15 @@ class Pointwise(Expr):
             if param is REAL and _fixed(arg.sort):
                 shapes.add(arg.sort)
                 continue
+            if param is REAL and arg.sort == Vector("n"):
+                # A condition at each of n entries is not expressible yet, so
+                # only total functions apply to vectors of symbolic length.
+                if _total(fn):
+                    shapes.add(arg.sort)
+                    continue
+                raise TypeError(
+                    f"{self.name} of a vector of length n needs a total function"
+                )
             raise TypeError(f"invalid {self.name} operand: {arg.sort}")
         if len(shapes) > 1:
             raise TypeError(f"{self.name} operands have different shapes")

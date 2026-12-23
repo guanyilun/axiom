@@ -104,7 +104,7 @@ def evaluate(
                 return -visit(node.arg, scope)
             case Unary(op="not"):
                 return not visit(node.arg, scope)
-            case Pointwise() if node.sort is REAL:
+            case Pointwise():
                 args = [visit(a, scope) for a in node.args]
                 try:
                     return ops.get(node.name).evaluate(*args)

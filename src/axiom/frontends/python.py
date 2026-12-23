@@ -333,9 +333,11 @@ def _read(fn, parameters, on_call) -> SourceTree:
             ):
                 function = ops.of(target(func))
                 values = tuple(read(a, path + (k,)) for k, a in enumerate(args))
-                if any(v.sort not in (REAL, BOOL) for v in values):
-                    # Backends of captured programs apply functions to scalars.
-                    raise TypeError(f"{function.name} expects scalar arguments")
+                if any(v.sort not in (REAL, BOOL, Vector("n")) for v in values):
+                    # Captured programs apply functions to scalars and vectors of length n.
+                    raise TypeError(
+                        f"{function.name} expects scalars or vectors of length n"
+                    )
                 return Pointwise(function.name, values)
             case ast.BinOp(left=a, op=ast.MatMult(), right=b):
                 mark(node, path + (0,))

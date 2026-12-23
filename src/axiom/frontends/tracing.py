@@ -97,9 +97,9 @@ class _Proxy:
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""
         operands = tuple(map(self._tape.operand, args))
-        if any(a.sort not in (REAL, BOOL) for a in operands):
-            # Backends of captured programs apply functions to scalars.
-            raise TypeError(f"{name} expects scalar arguments")
+        if any(a.sort not in (REAL, BOOL, Vector("n")) for a in operands):
+            # Captured programs apply functions to scalars and vectors of length n.
+            raise TypeError(f"{name} expects scalars or vectors of length n")
         return self._tape.record(Pointwise(name, operands))
 
     def __matmul__(self, other):

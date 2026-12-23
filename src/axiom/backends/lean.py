@@ -91,6 +91,14 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"(¬ {child(node.arg)})"
         case Pointwise() if node.sort is REAL:
             return ops.get(node.name).lean_text(*map(child, node.args))
+        case Pointwise() if node.sort == _VECTOR:
+
+            def entry(arg):
+                term = child(arg)
+                return f"(({term}) i)" if arg.sort == _VECTOR else term
+
+            text = ops.get(node.name).lean_text(*map(entry, node.args))
+            return f"(fun i : Fin n => {text})"
         case Binary() if node.sort == _VECTOR:
 
             def at(arg):
@@ -156,6 +164,10 @@ def domain_tactic(lemmas=()) -> str:
         f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
         " <;> (repeat' apply And.intro)"
         " <;> first | assumption | positivity | (intro hz; linarith)"
+        # A sum of positive terms over Fin n is positive when 0 < n holds.
+        " | (apply Finset.sum_pos (fun i _ => by positivity);"
+        " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
+        " (by exact_mod_cast (by assumption : (0 : ℝ) < (n : ℝ)))))"
         " | (simp_all <;> grind) | grind)"
     )
 
@@ -173,6 +185,13 @@ def function_proofs(text: str) -> str:
             proofs += (
                 f" | ((try simp only [Pi.pow_apply] at *) <;> {simp} at *"
                 " <;> (try field_simp) <;> ring1)"
+            )
+        if "∑" in text:
+            # Function facts first (exp (a + b) = exp a * exp b), then the sum
+            # algebra pulls the constant factors out of the sums.
+            proofs += (
+                f" | ((try simp only [Pi.pow_apply] at *) <;> (try simp only [{lemmas}] at *)"
+                f" <;> {SUM_ALGEBRA})"
             )
     return proofs + "".join(f" | {t}" for t in ops.tactics_for(text))
 
@@ -195,6 +214,7 @@ def imports_for(parameters):
         imports += "import Mathlib.Algebra.BigOperators.Ring.Finset\n"
         imports += "import Mathlib.Tactic.FieldSimp\n"
         imports += "import Mathlib.Tactic.Positivity.Finset\n"
+        imports += "import Mathlib.Algebra.Order.BigOperators.Group.Finset\n"
         imports += "import Mathlib.Tactic.Linarith\n"
     return imports
 
