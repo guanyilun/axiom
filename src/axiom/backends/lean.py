@@ -166,6 +166,7 @@ def domain_tactic(lemmas=()) -> str:
         f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
         " <;> (repeat' apply And.intro)"
         " <;> first | assumption | positivity | (intro hz; linarith)"
+        " | (apply div_pos <;> linarith) | (apply mul_pos <;> linarith)"
         # A sum of positive terms over Fin n is positive when 0 < n holds.
         " | (apply Finset.sum_pos (fun i _ => by positivity);"
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"

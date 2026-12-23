@@ -69,6 +69,9 @@ def _tactic(goal, assumptions, candidates, competitor):
     lemmas = ", ".join(("zero_sub", *ops.lemmas_for(goal)))
     return (
         "first | assumption | positivity | linarith | nlinarith"
+        # A quotient or product of factors the hypotheses make positive, such
+        # as 0 < (1 + x) / (1 - x) from -1 < x < 1.
+        " | (apply div_pos <;> linarith) | (apply mul_pos <;> linarith)"
         f" | (simp only [{lemmas}] at * <;> first | assumption | positivity | linarith)"
         " | grind"
     )

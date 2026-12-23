@@ -45,6 +45,23 @@ class _Tape:
 _active: ContextVar[_Tape | None] = ContextVar("axiom_trace", default=None)
 
 
+def capturing() -> bool:
+    """Whether a capture is running in this context."""
+    tape = _active.get()
+    return tape is not None and not tape.closed
+
+
+def record_constant_call(name, args):
+    """During a capture, a registered function of constants (anp.log(2)) is a
+    term of the program, not a float. None outside a capture or for arrays."""
+    tape = _active.get()
+    if tape is None or tape.closed:
+        return None
+    if not all(type(a) in (int, float, Fraction, bool) for a in args):
+        return None
+    return tape.record(Pointwise(name, tuple(map(tape.operand, args))))
+
+
 class _Proxy:
     __slots__ = ("_tape", "_var")
 

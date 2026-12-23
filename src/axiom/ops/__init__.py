@@ -89,6 +89,11 @@ class Elementwise:
         for arg in args:
             if symbolic(arg):
                 return arg._axiom_apply(self.name, args)
+        from ..frontends.tracing import record_constant_call
+
+        recorded = record_constant_call(self.name, args)
+        if recorded is not None:
+            return recorded
         if any(exact_value(x) for x in args):
             return self.evaluate(*(_tuples(x) for x in args))
         import numpy as np
@@ -142,7 +147,11 @@ class Composite:
             args = (*args, *self.defaults[len(self.defaults) - missing :])
         if len(args) != self.arity:
             raise TypeError(f"{self.name} expects {self.arity} arguments")
-        if any(symbolic(a) for a in args):
+        from ..frontends.tracing import capturing
+
+        # During a capture, constants follow the definition so the program
+        # records terms such as log(2) instead of floats.
+        if any(symbolic(a) for a in args) or capturing():
             return self.define(*args)
         if any(isinstance(a, tuple | list) or exact_value(a) for a in args):
             return self.evaluate(*args)
