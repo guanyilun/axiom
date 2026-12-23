@@ -223,6 +223,7 @@ PUBLIC_MODULES = (
     "axiom.scipy",
     "axiom.scipy.special",
     "axiom.scipy.stats",
+    "axiom.lax",
 )
 
 
@@ -270,10 +271,30 @@ def public(name: str):
     return None
 
 
+# Further paths of registered functions: one definition, with its facts and
+# proofs, exported wherever the libraries Axiom mirrors name it (jax.lax.exp is
+# jax.numpy.exp; jax.nn.sigmoid and scipy.special.expit are jax.numpy's sigmoid).
+# A function's own module never needs to change for another library to export it.
+_ALIASES: dict[str, list[str]] = {}
+
+
+def alias(name: str, *paths: str) -> None:
+    """Export the registered function name also at each of paths (relative to
+    axiom, such as "lax.exp")."""
+    _ALIASES.setdefault(name, []).extend(paths)
+
+
+def paths(name: str) -> tuple[str, ...]:
+    """Every path a registered function is exported at: its own, then aliases.
+    Aliases of functions not registered here are ignored."""
+    own = path(name)
+    return () if own is None else (own, *_ALIASES.get(name, ()))
+
+
 def public_parts() -> frozenset[str]:
     """Every attribute name on a path to a registered function."""
-    paths = (path(n) for n in (*names(), *composite_names()))
-    return frozenset(part for p in paths for part in p.split("."))
+    found = (p for n in (*names(), *composite_names()) for p in paths(n))
+    return frozenset(part for p in found for part in p.split("."))
 
 
 def register(op: Elementwise) -> Elementwise:
@@ -353,8 +374,10 @@ def exports(module: str) -> dict:
     level deeper (scipy.stats.norm.logpdf) a Namespace per group."""
     found: dict = {}
     depth = module.count(".") + 1
-    for name in (*names(), *composite_names()):
-        parts = path(name).split(".")
+    for name, where in (
+        (n, p) for n in (*names(), *composite_names()) for p in paths(n)
+    ):
+        parts = where.split(".")
         if ".".join(parts[:depth]) != module:
             continue
         op = _REGISTRY.get(name) or _COMPOSITES.get(name)

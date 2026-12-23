@@ -16,7 +16,7 @@ import sympy as sp
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import nn, ops
+from axiom import lax, nn, ops
 from axiom.backends.exact import DomainError
 from axiom.backends.exact import evaluate as exact_evaluate
 from axiom.core import REAL, Index, Matrix, Pointwise, Var, Vector, obligations
@@ -25,7 +25,14 @@ from axiom.frontends.tracing import capture
 from axiom.scipy import special, stats
 
 # Names call texts may use.
-SCOPE = {"ax": ax, "anp": anp, "nn": nn, "special": special, "stats": stats}
+SCOPE = {
+    "ax": ax,
+    "anp": anp,
+    "lax": lax,
+    "nn": nn,
+    "special": special,
+    "stats": stats,
+}
 
 # name -> the call as source text over x and y (default anp.<name>(x)),
 # points inside the domain with exact values, points outside it, and Lean
@@ -440,6 +447,21 @@ SPECS = {
         ],
     },
     # scipy.special functions with a value at 0 that their formula lacks.
+    "copysign": {
+        "call": "anp.copysign(x, y)",
+        "inside": [
+            ((Fraction(3), Fraction(-1)), -3),
+            ((Fraction(-3), Fraction(2)), 3),
+            ((Fraction(-2), Fraction(0)), 2),
+            ((Fraction(1, 2), Fraction(-1, 2)), Fraction(-1, 2)),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.abs(x)", "anp.abs(anp.copysign(x, y))", None, {"PROVED"}),
+            ("x", "anp.copysign(x, x)", None, {"PROVED"}),
+            ("anp.copysign(x, y)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "logit": {
         "path": "scipy.special.logit",
         "call": "special.logit(x)",
@@ -665,9 +687,24 @@ class Registry(unittest.TestCase):
         self.assertIn("print(*ops.all_imports())", command)
 
     def test_every_function_has_a_reference(self):
-        self.assertLessEqual(set(ops.names()), set(SPECS))
+        # An elementwise function's reference is here, or in test_reductions'
+        # REDUCTIONS when its claims need more than two variables (clip(x, lo,
+        # hi)) or a function's own definition backs a scalar entry written there.
+        from test_reductions import REDUCTIONS
+
+        self.assertLessEqual(set(ops.names()), set(SPECS) | set(REDUCTIONS))
         for name in ops.names():
             self.assertIs(ops.public(name), ops.get(name))
+
+    def test_aliases_are_the_same_function(self):
+        # Every further path of a function (lax.max, nn.sigmoid) is the
+        # registered object itself, so it shares its facts and proofs.
+        for name in (*ops.names(), *ops.composite_names()):
+            for where in ops.paths(name):
+                obj = ax
+                for part in where.split("."):
+                    obj = getattr(obj, part)
+                self.assertIs(obj, ops.get(name) or ops.composite_named(name), where)
 
     def test_requested_functions_are_checked(self):
         # A requested entry is never skipped: its elementwise function must exist.
@@ -782,6 +819,16 @@ class Execution(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
 class Proofs(unittest.TestCase):
+    def test_alias_claims(self):
+        # Source programs call an alias as the function itself.
+        for spec_body, impl_body in (
+            ("anp.maximum(x, y)", "lax.max(x, y)"),
+            ("anp.sigmoid(x)", "lax.logistic(x)"),
+            ("anp.exp(x) * anp.exp(y)", "lax.exp(x + y)"),
+        ):
+            impl = _claim("alias", spec_body, impl_body, None)
+            self.assertIn(ax.verify(impl).status, {"PROVED", "CHECKED"}, impl_body)
+
     def test_libraries_prove_their_facts(self):
         # Axiom's own Lean definitions compile alone, and each fact rests only
         # on Lean's standard axioms (no sorry).

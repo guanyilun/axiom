@@ -144,14 +144,23 @@ def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
 # Expand each summand into monomials, split the sums, pull constant factors
 # out and count constant terms. What remains is polynomial in a few sums and
 # n, so field_simp can clear denominators such as a mean's length n.
-SUM_ALGEBRA = (
-    "((try simp only [Pi.pow_apply] at *) <;> (try ring_nf at *)"
-    " <;> (try simp only [Finset.sum_add_distrib, Finset.sum_sub_distrib,"
+_SUM_FACTS = (
+    "Finset.sum_add_distrib, Finset.sum_sub_distrib,"
     " Finset.sum_neg_distrib, ← Finset.mul_sum, ← Finset.sum_mul, Finset.sum_const,"
-    " Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, smul_eq_mul] at *)"
+    " Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, smul_eq_mul"
+)
+SUM_ALGEBRA = (
+    "(first"
+    # Split the sums before normalizing: ring_nf under a sum's binder may order
+    # a product inside exp differently from the same product outside a sum
+    # (sum ((x - d) / e - exp ((x - d) / e)) against its split form).
+    f" | ((try simp only [Pi.pow_apply] at *) <;> simp only [{_SUM_FACTS}, ← Finset.sum_div] at *"
+    " <;> ring1)"
+    " | ((try simp only [Pi.pow_apply] at *) <;> (try ring_nf at *)"
+    f" <;> (try simp only [{_SUM_FACTS}] at *)"
     # A second normalization brings terms inside |..| and other functions to
     # the same form on both sides.
-    " <;> (try field_simp) <;> (try ring_nf) <;> ring1)"
+    " <;> (try field_simp) <;> (try ring_nf) <;> ring1))"
 )
 
 
@@ -220,6 +229,7 @@ def imports_for(parameters):
         imports += "import Mathlib.Data.Fintype.Card\n"
         imports += "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n"
         imports += "import Mathlib.Algebra.BigOperators.Ring.Finset\n"
+        imports += "import Mathlib.Algebra.BigOperators.Field\n"
         imports += "import Mathlib.Tactic.FieldSimp\n"
         imports += "import Mathlib.Tactic.Positivity.Finset\n"
         imports += "import Mathlib.Algebra.Order.BigOperators.Group.Finset\n"

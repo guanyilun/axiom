@@ -16,7 +16,7 @@ import sympy as sp
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import nn, ops
+from axiom import lax, nn, ops
 from axiom.backends.exact import DomainError
 from axiom.backends.exact import evaluate as exact_evaluate
 from axiom.core import REAL, Var, Vector
@@ -26,7 +26,14 @@ from axiom.scipy import special, stats
 
 F = Fraction
 # Names call texts may use.
-SCOPE = {"ax": ax, "anp": anp, "nn": nn, "special": special, "stats": stats}
+SCOPE = {
+    "ax": ax,
+    "anp": anp,
+    "lax": lax,
+    "nn": nn,
+    "special": special,
+    "stats": stats,
+}
 
 # name -> the call as source text over a vector x and reals c, d, e, points
 # (x, scalars, exact value), whether the empty vector is undefined, points
@@ -294,22 +301,6 @@ REDUCTIONS = {
         ],
     },
     # On reals -0 = 0, so the sign of a zero second argument is +.
-    "copysign": {
-        "call": "anp.copysign(c, d)",
-        "scalars": 2,
-        "points": [
-            ((), (F(3), F(-1)), F(-3)),
-            ((), (F(-3), F(2)), F(3)),
-            ((), (F(-2), F(0)), F(2)),
-            ((), (F(1, 2), F(-1, 2)), F(-1, 2)),
-        ],
-        "empty_undefined": False,
-        "claims": [
-            ("anp.abs(c)", "anp.abs(anp.copysign(c, d))", None, {"PROVED"}),
-            ("c", "anp.copysign(c, c)", None, {"PROVED"}),
-            ("anp.copysign(c, d)", "c", None, {"UNKNOWN"}),
-        ],
-    },
     "fmax": {
         "call": "anp.fmax(c, d)",
         "scalars": 2,
@@ -739,7 +730,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.norm.logpdf(c, d, e))",
                 "stats.norm.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.norm.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -798,7 +789,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.laplace.logpdf(c, d, e))",
                 "stats.laplace.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.laplace.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -855,7 +846,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.logistic.logpdf(c, d, e))",
                 "stats.logistic.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.logistic.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -908,7 +899,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.cauchy.logpdf(c, d, e))",
                 "stats.cauchy.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.cauchy.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -970,7 +961,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.gumbel_r.logpdf(c, d, e))",
                 "stats.gumbel_r.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.gumbel_r.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -1032,7 +1023,7 @@ REDUCTIONS = {
             (
                 "anp.exp(stats.gumbel_l.logpdf(c, d, e))",
                 "stats.gumbel_l.pdf(c, d, e)",
-                None,
+                "positive_e",
                 {"PROVED"},
             ),
             ("stats.gumbel_l.pdf(c, d, e)", "c", "positive_e", {"UNKNOWN"}),
@@ -1042,6 +1033,63 @@ REDUCTIONS = {
                 None,
                 {"UNKNOWN"},
             ),
+        ],
+    },
+    # jax.lax functions that are not axiom.numpy functions under another name.
+    "lax.rsqrt": {
+        "call": "lax.rsqrt(c)",
+        "points": [((), F(4), F(1, 2)), ((), F(1), F(1)), ((), F(2), 1 / sp.sqrt(2))],
+        "empty_undefined": False,
+        "outside": [((), F(0)), ((), F(-1))],
+        "claims": [
+            ("1 / anp.sqrt(c)", "lax.rsqrt(c)", "positive", {"PROVED"}),
+            ("lax.rsqrt(c) * lax.rsqrt(c)", "1 / c", "positive", {"PROVED"}),
+            ("lax.rsqrt(c)", "c", "positive", {"UNKNOWN"}),
+        ],
+    },
+    # The exponent is a Python int, as in JAX; negative ones need c != 0.
+    "lax.integer_pow": {
+        "call": "lax.integer_pow(c, 3)",
+        "points": [((), F(2), F(8)), ((), F(-2), F(-8)), ((), F(1, 2), F(1, 8))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * c * c", "lax.integer_pow(c, 3)", None, {"PROVED"}),
+            ("lax.integer_pow(c, 2)", "anp.square(c)", None, {"PROVED"}),
+            ("1 / (c * c)", "lax.integer_pow(c, -2)", "c_nonzero", {"PROVED"}),
+            ("lax.integer_pow(c, 3)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    # clamp(lo, x, hi): the bounds first, as in jax.lax.
+    "lax.clamp": {
+        "call": "lax.clamp(d, c, e)",
+        "scalars": 3,
+        "points": [
+            ((), (F(5), F(0), F(1)), F(1)),
+            ((), (F(-1), F(0), F(1)), F(0)),
+            ((), (F(1, 2), F(0), F(1)), F(1, 2)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.clip(c, d, e)", "lax.clamp(d, c, e)", None, {"PROVED"}),
+            ("c", "lax.clamp(d, c, e)", "between", {"PROVED"}),
+            ("lax.clamp(d, c, e)", "c", None, {"UNKNOWN"}),
+        ],
+    },
+    # Rounds halves away from zero (jax.lax's default), unlike numpy.round.
+    "lax.round": {
+        "call": "lax.round(c)",
+        "points": [
+            ((), F(1, 2), F(1)),
+            ((), F(-1, 2), F(-1)),
+            ((), F(5, 2), F(3)),
+            ((), F(6, 5), F(1)),
+            ((), F(-7, 5), F(-1)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.floor(c + 1 / 2)", "lax.round(c)", "nonnegative", {"PROVED"}),
+            ("0 - lax.round(c)", "lax.round(0 - c)", None, {"PROVED"}),
+            ("lax.round(c)", "c", None, {"UNKNOWN"}),
         ],
     },
     "dot": {

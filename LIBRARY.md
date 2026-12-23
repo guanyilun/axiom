@@ -411,6 +411,9 @@ another's goal out of the form its identities need.
 Functions of `jax.nn`, `scipy.special` and `scipy.stats` live in `axiom.nn`,
 `axiom.scipy.special` and `axiom.scipy.stats`, for example
 `axiom.scipy.stats.norm.logpdf(x, loc, scale)`, with the same checks.
+`axiom.lax` has the `jax.lax` names: most are the `axiom.numpy` function
+itself (`lax.max` is `maximum`, `lax.logistic` is `sigmoid`), exported again
+with its facts and proofs, and the rest are defined there.
 
 ## Use reductions
 
@@ -499,6 +502,7 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith \
   Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
   Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
+  Mathlib.Algebra.BigOperators.Field \
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
