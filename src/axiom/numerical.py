@@ -22,6 +22,7 @@ from .core import (
     Entry,
     Expr,
     Index,
+    Length,
     Let,
     Linear,
     Matrix,
@@ -195,6 +196,11 @@ def lower(
                 return append("pow", (emit(node.base, scope),), node.exponent)
             case Index():
                 return append("index", (emit(node.arg, scope),), node.index)
+            case Length():
+                # Evaluate the vector strictly, then use its known length.
+                emit(node.arg, scope)
+                length = n if node.arg.sort.length == "n" else node.arg.sort.length
+                return append("literal", (), policy.literal(length), Fraction(length))
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

@@ -9,6 +9,7 @@ from ..core import (
     Binary,
     Constant,
     Expr,
+    Length,
     Let,
     Pointwise,
     Power,
@@ -89,6 +90,9 @@ class _Proxy:
 
     def _axiom_sum(self):
         return self._tape.record(Unary("sum", self._tape.operand(self)))
+
+    def _axiom_length(self):
+        return self._tape.record(Length(self._tape.operand(self)))
 
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""

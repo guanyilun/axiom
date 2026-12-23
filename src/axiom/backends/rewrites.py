@@ -5,7 +5,15 @@ from dataclasses import replace
 from ..core import Vector
 from ..lean import Report, run_lean
 from ..transforms.exact import UNRESTRICTED, ExactStep
-from .lean import _term, binders, definitions, imports_for
+from .lean import (
+    DOMAIN,
+    SUM_ALGEBRA,
+    _term,
+    binders,
+    definitions,
+    imports_for,
+    with_function_imports,
+)
 
 
 def assumptions(step):
@@ -29,13 +37,23 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
     inputs = first.source.inputs
     params, args = binders(inputs)
     parts = [imports_for(inputs)]
-    vector_proof = ""
+    vector_proof = domain_proof = ""
     if any(isinstance(x.sort, Vector) for x in inputs):
+        domain_proof = f" | (constructor <;> intro hdom <;> {DOMAIN})"
         parts.append("import Mathlib.Tactic.Ring\n")
-        vector_proof = """
+        vector_proof = (
+            """
     | (funext i; ring1)
     | (apply Finset.sum_congr rfl; intro i _; ring1)
-    | ring1"""
+    | ring1
+    | """
+            + SUM_ALGEBRA
+            # Equal arguments of the same function, such as sqrt of two
+            # forms of one variance.
+            + "\n    | ((try simp only [Pi.pow_apply] at *) <;> congr 1 <;> "
+            + SUM_ALGEBRA
+            + ")"
+        )
 
     def define(name, expr):
         parts.append(f"namespace {name}\n{definitions(expr, inputs)}end {name}\n")
@@ -53,7 +71,7 @@ theorem edge{i} {params} (hg : G{i}.result{args}) :
   unfold G{i}.result at hg
   unfold P{i}.defined P{j}.defined P{i}.result P{j}.result
   constructor
-  · first | rfl | (simp_all <;> grind) | grind
+  · first | rfl | (simp_all <;> grind){domain_proof} | grind
   · intro hd
     first
     | rfl{vector_proof}
@@ -83,7 +101,7 @@ theorem preserved {params} (hg : G0.result{args}) :
         + " |>.trans ".join(f"(e{i}.2 h{i})" for i in range(len(steps)))
         + "\n#print axioms preserved\n"
     )
-    return "".join(parts)
+    return with_function_imports("".join(parts))
 
 
 def check(first: ExactStep, *rest: ExactStep) -> Report:

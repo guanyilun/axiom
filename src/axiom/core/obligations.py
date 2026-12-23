@@ -1,6 +1,6 @@
 """Definedness is computed from the tree, including strict evaluation and scope."""
 
-from .arrays import Index
+from .arrays import Index, Length
 from .bindings import Let, Quantifier
 from .elementwise import function
 from .expressions import Binary, Constant, Expr, Pointwise, Power, Require, Unary, Var
@@ -31,7 +31,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         if expr.op == "div":
             return (*checks, Binary("ne", expr.right, Constant(0)))
         return checks
-    if isinstance(expr, Power):
+    if isinstance(expr, Power | Length):
         return children[0]
     if isinstance(expr, Unary):
         if expr.op == "expect":

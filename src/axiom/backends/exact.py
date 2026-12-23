@@ -11,6 +11,7 @@ from ..core import (
     Binary,
     Constant,
     Expr,
+    Length,
     Let,
     Pointwise,
     Power,
@@ -89,7 +90,12 @@ def evaluate(
                     raise DomainError("unsatisfied requirement")
                 return visit(node.value, scope)
             case Power():
-                return visit(node.base, scope) ** node.exponent
+                base = visit(node.base, scope)
+                if isinstance(base, tuple):
+                    return tuple(b**node.exponent for b in base)
+                return base**node.exponent
+            case Length():
+                return Fraction(len(visit(node.arg, scope)))
             case Unary(op="sum"):
                 return sum(visit(node.arg, scope), Fraction(0))
             case Unary(op="neg") if node.sort == vector:

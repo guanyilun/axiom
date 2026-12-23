@@ -2,11 +2,12 @@
 
 from dataclasses import replace
 
+from ..core import Vector
 from ..helpers import helper
 from ..lean import Report, run_lean
 from ..program import Program
 from .calls import assemble
-from .lean import binders
+from .lean import DOMAIN, binders
 from .rewrites import assumptions, certificate
 
 
@@ -14,6 +15,8 @@ def _standalone(step):
     # A rewrite can preserve a partial domain. An implementation must also
     # be defined throughout the guard, even when both bodies are identical.
     params, args = binders(step.source.inputs)
+    vectors = any(isinstance(x.sort, Vector) for x in step.source.inputs)
+    domain = f" | {DOMAIN}" if vectors else ""
     return (
         certificate(step)
         + f"""
@@ -23,7 +26,7 @@ theorem programCorrect {params} (hg : G0.result{args}) :
   have hd : P0.defined{args} := by
     unfold G0.result at hg
     unfold P0.defined
-    first | trivial | (simp_all <;> grind) | grind
+    first | trivial | (simp_all <;> grind){domain} | grind
   exact ⟨hd, same.1.mp hd, same.2 hd⟩
 #print axioms programCorrect
 """

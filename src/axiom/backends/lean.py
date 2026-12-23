@@ -9,6 +9,7 @@ from ..core import (
     Binary,
     Constant,
     Expr,
+    Length,
     Let,
     Pointwise,
     Power,
@@ -75,6 +76,10 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return child(node.value)
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
+        case Length() if node.arg.sort == _VECTOR:
+            return "(n : ℝ)"
+        case Length():
+            return f"({node.arg.sort.length} : ℝ)"
         case Unary(op="sum"):
             return f"(∑ i : Fin n, ({child(node.arg)}) i)"
         case Unary(op="neg") if node.sort == _VECTOR:
@@ -127,12 +132,49 @@ def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
     )
 
 
+# Expand each summand into monomials, split the sums, pull constant factors
+# out and count constant terms. What remains is polynomial in a few sums and
+# n, so field_simp can clear denominators such as a mean's length n.
+SUM_ALGEBRA = (
+    "((try simp only [Pi.pow_apply] at *) <;> (try ring_nf at *)"
+    " <;> (try simp only [Finset.sum_add_distrib, Finset.sum_sub_distrib,"
+    " Finset.sum_neg_distrib, ← Finset.mul_sum, ← Finset.sum_mul, Finset.sum_const,"
+    " Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, smul_eq_mul] at *)"
+    " <;> (try field_simp) <;> ring1)"
+)
+
+
+# Definedness: unfold lets, write a * a as a square, split conjunctions, then
+# use positivity (sums of squares, lengths) or the guard (n ≠ 0 from 0 < n).
+DOMAIN = (
+    "((try simp (config := { zeta := true }) only [Pi.pow_apply, ← sq] at *)"
+    " <;> (try intro) <;> (repeat' apply And.intro)"
+    " <;> first | assumption | positivity | (intro hz; linarith)"
+    " | (simp_all <;> grind) | grind)"
+)
+
+
 def imports_for(parameters):
     imports = IMPORTS
     if any(isinstance(p, Var) and p.sort == _VECTOR for p in parameters):
         imports += "import Mathlib.Data.Fintype.Basic\n"
+        imports += "import Mathlib.Data.Fintype.Card\n"
         imports += "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n"
+        imports += "import Mathlib.Algebra.BigOperators.Ring.Finset\n"
+        imports += "import Mathlib.Tactic.FieldSimp\n"
+        imports += "import Mathlib.Tactic.Positivity.Finset\n"
+        imports += "import Mathlib.Tactic.Linarith\n"
     return imports
+
+
+def with_function_imports(source: str) -> str:
+    """Add the modules of registered functions the source uses after its imports."""
+    extra = "".join(f"import {m}\n" for m in ops.imports_for(source))
+    if not extra:
+        return source
+    lines = source.splitlines(keepends=True)
+    last = max(i for i, line in enumerate(lines) if line.startswith("import "))
+    return "".join(lines[: last + 1]) + extra + "".join(lines[last + 1 :])
 
 
 def render(expr: Expr, parameters: tuple[Var, ...]) -> str:

@@ -39,6 +39,23 @@ class Index(Expr):
 
 
 @dataclass(frozen=True)
+class Length(Expr):
+    """The number of entries of a vector, as a real: n for a vector of length n."""
+
+    arg: Expr
+    sort: Sort = field(init=False, default=REAL)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        if not isinstance(self.arg.sort, Vector):
+            raise TypeError("length expects a vector")
+
+
+@dataclass(frozen=True)
 class Transpose(Expr):
     """Swap the axes of a matrix or operator. A vector is its own transpose."""
 

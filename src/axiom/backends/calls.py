@@ -2,7 +2,15 @@
 
 from ..core import Let, Vector, obligations
 from ..helpers import Call
-from .lean import _sort, _term, binders, definitions, imports_for
+from .lean import (
+    SUM_ALGEBRA,
+    _sort,
+    _term,
+    binders,
+    definitions,
+    imports_for,
+    with_function_imports,
+)
 
 
 def bindings(body):
@@ -18,6 +26,12 @@ def composed(step, names):
     params, args = binders(inputs)
     env = {v: f"x{i}" for i, v in enumerate(inputs)}
     parts = [imports_for(inputs), "import Mathlib.Tactic.Ring\n"]
+    sums = ""
+    if any(isinstance(x.sort, Vector) for x in inputs):
+        congruence = (
+            f"((try simp only [Pi.pow_apply] at *) <;> congr 1 <;> {SUM_ALGEBRA})"
+        )
+        sums = f" | {SUM_ALGEBRA} | {congruence}"
     domain, proof, rules = [], [], []
     for i, (var, value) in enumerate(bindings(step.source.body)):
         name = f"step{i}"
@@ -72,10 +86,10 @@ theorem programCorrect {params} (hg : G0.result{args}) :
     all_goals first | trivial | (simp_all only [{simplify}] <;> grind)
   · first | trivial | (simp_all only [{simplify}] <;> grind) | grind
   · simp only [{simplify}] <;>
-      first | rfl | (funext i; ring1) | (apply Finset.sum_congr rfl; intro i _; ring1) | ring1 | grind
+      first | rfl | (funext i; ring1) | (apply Finset.sum_congr rfl; intro i _; ring1) | ring1{sums} | grind
 #print axioms programCorrect
 """)
-    return "".join(parts)
+    return with_function_imports("".join(parts))
 
 
 def callees(step):

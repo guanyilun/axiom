@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .. import ops
+from ..array_ops import size as vector_size
 from ..array_ops import sum as vector_sum
 from ..core import (
     BOOL,
@@ -17,6 +18,7 @@ from ..core import (
     Constant,
     Expr,
     Index,
+    Length,
     Let,
     Pointwise,
     Power,
@@ -27,6 +29,99 @@ from ..core import (
     Vector,
 )
 from ..program import Program
+
+
+class _Recorded:
+    """A value being lowered from source, passed to composites such as mean.
+
+    Arithmetic and the symbolic protocol of ``array_ops`` build nodes, so a
+    composite written in Python lowers to the primitives it uses.
+    """
+
+    __slots__ = ("_binary", "_build", "_table", "pair")
+
+    def __init__(self, pair, build, binary, table):
+        self.pair, self._build, self._binary, self._table = pair, build, binary, table
+
+    def _wrap(self, pair):
+        return _Recorded(pair, self._build, self._binary, self._table)
+
+    def _lift(self, other):
+        if isinstance(other, _Recorded):
+            return other.pair
+        if type(other) in (int, float):
+            return self._build(Constant, {"value": other}, [])
+        raise TypeError(f"unsupported operand: {type(other).__name__}")
+
+    def _op(self, op, other, reverse=False):
+        a, b = self.pair, self._lift(other)
+        if reverse:
+            a, b = b, a
+        return self._wrap(self._binary(op, [a, b], self._table, "unsupported operator"))
+
+    def __add__(self, other):
+        return self._op(ast.Add(), other)
+
+    def __radd__(self, other):
+        return self._op(ast.Add(), other, True)
+
+    def __sub__(self, other):
+        return self._op(ast.Sub(), other)
+
+    def __rsub__(self, other):
+        return self._op(ast.Sub(), other, True)
+
+    def __mul__(self, other):
+        return self._op(ast.Mult(), other)
+
+    def __rmul__(self, other):
+        return self._op(ast.Mult(), other, True)
+
+    def __truediv__(self, other):
+        return self._op(ast.Div(), other)
+
+    def __rtruediv__(self, other):
+        return self._op(ast.Div(), other, True)
+
+    def __neg__(self):
+        return self._wrap(self._build(Unary, {"op": "neg"}, [self.pair]))
+
+    def __pow__(self, exponent):
+        if type(exponent) is not int:
+            raise ValueError("power requires a literal integer")
+        return self._wrap(self._build(Power, {"exponent": exponent}, [self.pair]))
+
+    def _axiom_sum(self):
+        return self._wrap(self._build(Unary, {"op": "sum"}, [self.pair]))
+
+    def _axiom_length(self):
+        return self._wrap(self._build(Length, {}, [self.pair]))
+
+    def _axiom_apply(self, name, args):
+        children = [self._lift(a) for a in args]
+        return self._wrap(self._build(Pointwise, {"name": name}, children))
+
+
+_CORE = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
+
+
+def _core_build(kind, parameters, children):
+    """Build a core node directly, for composites in the source reader."""
+    if kind is Constant:
+        return Constant(parameters["value"])
+    if kind in (Binary, Unary):
+        return kind(parameters["op"], *children)
+    if kind is Power:
+        return Power(*children, parameters["exponent"])
+    if kind is Pointwise:
+        return Pointwise(parameters["name"], tuple(children))
+    return kind(*children)
+
+
+def _core_binary(op, children, table, unsupported):
+    if type(op) not in table:
+        raise ValueError(unsupported)
+    return Binary(table[type(op)], *children)
 
 
 def _parse(fn):
@@ -216,6 +311,23 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 on_call is None and is_sum(func)
             ):
                 return Unary("sum", read(arg, path + (0,)))
+            case ast.Call(func=ast.Name(id="len") as func, args=[arg], keywords=[]) if (
+                on_call is None and target(func) is None and "len" not in env
+            ):
+                return Length(read(arg, path + (0,)))
+            case ast.Call(func=func, args=[arg], keywords=[]) if (
+                on_call is None and target(func) is vector_size
+            ):
+                return Length(read(arg, path + (0,)))
+            case ast.Call(func=func, args=args, keywords=[]) if (
+                on_call is None and ops.composite(target(func)) is not None
+            ):
+                values = [read(a, path + (k,)) for k, a in enumerate(args)]
+                recorded = [
+                    _Recorded(v, _core_build, _core_binary, _CORE) for v in values
+                ]
+                result = ops.composite(target(func))(*recorded)
+                return result.pair if isinstance(result, _Recorded) else result
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.of(target(func)) is not None
             ):
@@ -326,7 +438,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     statements = []
     from .. import ops
 
-    allowed = operators or ("sum", *ops.names())
+    allowed = operators or ("sum", "size", *ops.names(), *ops.composite_names())
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -382,6 +494,15 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return build(Tuple, {}, [emit(x) for x in n.elts])
         if isinstance(n, ast.Attribute) and n.attr == "T":
             return build(Transpose, {}, [emit(n.value)])
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "len"
+            and resolve(n.func) is None
+            and len(n.args) == 1
+            and not operators
+        ):
+            return build(Length, {}, [emit(n.args[0])])
         if isinstance(n, ast.Call) and not n.keywords:
             child = resolve(n.func)
             function = ops.of(child)
@@ -397,6 +518,17 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 if operators or len(args) != 1:
                     raise TypeError("sum expects one array")
                 return build(Unary, {"op": "sum"}, args)
+            if child is vector_size:
+                if operators or len(args) != 1:
+                    raise TypeError("size expects one vector")
+                return build(Length, {}, args)
+            defined = ops.composite(child)
+            if defined is not None:
+                if operators:
+                    raise TypeError(f"{defined.name} is not an operator")
+                recorded = [_Recorded(a, build, binary, ARITHMETIC) for a in args]
+                result = defined(*recorded)
+                return result.pair if isinstance(result, _Recorded) else result
             if function is not None:
                 if operators or len(args) != len(function.params):
                     raise TypeError(

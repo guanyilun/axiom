@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
+from ..array_ops import symbolic
 from ..core import REAL, Expr, register_function
 
 
@@ -71,18 +72,82 @@ class Elementwise:
 
     def __call__(self, *args):
         """Run as ordinary Python, or record the call while tracing."""
-        from ..frontends.tracing import _Proxy
-
         if len(args) != len(self.params):
             raise TypeError(f"{self.name} expects {len(self.params)} arguments")
         for arg in args:
-            if isinstance(arg, _Proxy):
+            if symbolic(arg):
                 return arg._axiom_apply(self.name, args)
         if any(isinstance(x, Fraction) or hasattr(x, "is_Rational") for x in args):
             return self.evaluate(*args)
         import numpy as np
 
         return getattr(np, self.numpy)(*args)
+
+
+@dataclass(frozen=True)
+class Composite:
+    """A function defined from Axiom's primitives, such as mean = sum / size.
+
+    ``define`` uses only ``axiom.numpy`` functions and arithmetic, so each
+    frontend records it as the primitives it is made of and every layer
+    follows. Ordinary arrays run NumPy's function of the same meaning; exact
+    values (tuples of Fractions) follow the definition.
+    """
+
+    name: str
+    define: Callable
+    numpy: str
+    arity: int = 1
+
+    def __call__(self, *args):
+        if len(args) != self.arity:
+            raise TypeError(f"{self.name} expects {self.arity} arguments")
+        if any(symbolic(a) for a in args):
+            return self.define(*args)
+        if any(isinstance(a, tuple | list) for a in args):
+            return self.evaluate(*args)
+        import numpy as np
+
+        return getattr(np, self.numpy)(*args)
+
+    def evaluate(self, *args):
+        """Exact value at tuples of exact reals and exact scalars."""
+        from ..backends.exact import evaluate
+        from ..core import Var, Vector
+        from ..frontends.tracing import capture
+
+        inputs = tuple(
+            Var(f"a{k}", Vector("n") if isinstance(a, tuple | list) else REAL)
+            for k, a in enumerate(args)
+        )
+        program = capture(self.define, inputs)
+        values = (tuple(a) if isinstance(a, tuple | list) else a for a in args)
+        return evaluate(program.body, dict(zip(inputs, values, strict=True)))
+
+
+_COMPOSITES: dict[str, Composite] = {}
+
+
+def register_composite(op: Composite) -> Composite:
+    if op.name in _COMPOSITES and _COMPOSITES[op.name] is not op:
+        raise ValueError(f"function {op.name} is already registered")
+    _COMPOSITES[op.name] = op
+    return op
+
+
+def composite(fn) -> Composite | None:
+    """The composite a function object in ``axiom.numpy`` stands for."""
+    if isinstance(fn, Composite) and _COMPOSITES.get(fn.name) is fn:
+        return fn
+    return None
+
+
+def composite_named(name: str) -> Composite | None:
+    return _COMPOSITES.get(name)
+
+
+def composite_names() -> tuple[str, ...]:
+    return tuple(_COMPOSITES)
 
 
 _REGISTRY: dict[str, Elementwise] = {}
@@ -135,5 +200,20 @@ def tactics_for(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(t for t in found if t is not None))
 
 
-# Register the built-in functions.
-from . import abs, cos, exp, log, maximum, minimum, sin, sqrt, where  # noqa: F401
+# Register the built-in functions: elementwise ones, then composites, whose
+# definitions use them.
+from . import (  # noqa: F401
+    abs,
+    cos,
+    dot,
+    exp,
+    log,
+    maximum,
+    mean,
+    minimum,
+    sin,
+    sqrt,
+    std,
+    var,
+    where,
+)

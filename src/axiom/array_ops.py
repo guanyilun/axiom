@@ -78,11 +78,25 @@ def reduce_sum(a):
     return "(" + " + ".join(reduce_sum(x) for x in a) + ")"
 
 
+def symbolic(value) -> bool:
+    """Whether a frontend is recording operations on this value.
+
+    Symbolic values provide _axiom_sum, _axiom_apply(name, args) and
+    _axiom_length, and record arithmetic through Python's operators.
+    """
+    return hasattr(value, "_axiom_sum")
+
+
+def size(values):
+    """The number of entries of a vector, symbolic while recording."""
+    if symbolic(values):
+        return values._axiom_length()
+    return len(values)
+
+
 def sum(values):
     """Sum a runtime vector or matrix without requiring NumPy."""
-    from .frontends.tracing import _Proxy
-
-    if isinstance(values, _Proxy):
+    if symbolic(values):
         return values._axiom_sum()
     if hasattr(values, "shape"):
         if len(values.shape) not in (1, 2):

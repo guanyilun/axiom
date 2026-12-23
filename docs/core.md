@@ -70,7 +70,8 @@ Use `Var(name, sort)`, `Constant(value, sort=REAL)`, `Unary(op, arg)`,
 `Binary(op, left, right)`, `Power(real_base, natural_exponent)`, `Require(condition, value)`, `Let(var, value, body)`
 and `Quantifier(kind, var, body)`. `Pointwise(name, args)` applies a function
 registered in `axiom.ops`, such as `sqrt` or `where`, entrywise; its
-definedness conditions come from the function's domain. All are expressions. Predicates have sort
+definedness conditions come from the function's domain. `Length(vector)` is a
+vector's length as a real. All are expressions. Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.
 

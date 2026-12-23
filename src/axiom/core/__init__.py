@@ -1,6 +1,6 @@
 """The one mathematical representation shared by frontends, transforms and backends."""
 
-from .arrays import Apply, Index, Transpose, Tuple
+from .arrays import Apply, Index, Length, Transpose, Tuple
 from .bindings import (
     Let,
     Quantifier,
@@ -63,6 +63,7 @@ __all__ = [
     "Function",
     "Index",
     "Int",
+    "Length",
     "Let",
     "Linear",
     "LinearOperator",

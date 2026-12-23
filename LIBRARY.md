@@ -395,6 +395,51 @@ shape, mixed with scalars, and apply entrywise. Each function is one module in
 and JAX names and runtime check; `tests/test_ops.py` holds its reference points
 and Lean claims and runs the same checks for every registered function.
 
+## Use reductions
+
+`anp.mean`, `anp.var`, `anp.std` and `anp.dot` are defined from Axiom's
+primitives: `mean(x)` is `sum(x) / size(x)`, `var(x)` is the mean squared
+deviation (NumPy's default, dividing by the length), `std(x)` is
+`sqrt(var(x))` and `dot(x, y)` is `sum(x * y)`. Every layer sees those
+primitives, so a reduction needs no proof support of its own. `anp.size(x)`
+and, in source, `len(x)` give a vector's length as a real. On ordinary
+arrays these functions run NumPy's functions of the same name.
+
+Dividing by the length adds the goal `len(x) ≠ 0`, so claims about a mean
+need a nonempty vector:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom.core import REAL, Var, Vector
+from axiom.frontends.python import from_source
+from axiom.frontends.tracing import capture
+
+inputs = (Var("x", Vector("n")), Var("c", REAL))
+
+
+def reference(x, c):
+    return anp.var(x)
+
+
+def shifted(x, c):
+    return anp.var(x + c)
+
+
+nonempty = capture(lambda x, c: anp.size(x) > 0, inputs)
+report = ax.verify(
+    capture(shifted, inputs), against=from_source(reference, inputs), requires=nonempty
+)
+assert report.status == "PROVED", report.diagnostics
+```
+
+Without `requires`, the same claim is not proved: for the empty vector both
+sides are undefined. Proof search expands the summands, splits the sums and
+clears the length from denominators. It also proves the definedness of `std`
+(`0 ≤ var(x)`), since a sum of squares is nonnegative.
+`tests/test_reductions.py` holds each reduction's reference values and Lean
+claims.
+
 ## Derive a conditional rounding bound
 
 Run this example from a checkout. It requires Lean for the replay and works
@@ -434,6 +479,9 @@ MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
 lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.ColumnRowPartitioned \
   Mathlib.Tactic.FinCases Mathlib.Tactic.NormNum Mathlib.Tactic.Ring \
   Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith \
+  Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
+  Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
+  Mathlib.Tactic.Positivity.Finset \
   Mathlib.Analysis.SpecialFunctions.Sqrt Mathlib.Analysis.SpecialFunctions.Exp \
   Mathlib.Analysis.SpecialFunctions.Log.Basic \
   Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
@@ -467,7 +515,7 @@ enables optional tests. Normal verification calls do not need that flag.
 | Build linear expressions | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | Evaluate and check exact certificates | `evaluate`, `certify_injectivity`, `check_certificate` |
 | Select a measured implementation | `optimize`, `Optimization`, `Trial` |
-| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy` (`sum` and the functions above) |
+| Compile a mathematical program | `jit`, `Kernel`, `axiom.numpy` (`sum`, `size`, the functions and reductions above) |
 | Check numerical behavior | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
 
 ## Read a result

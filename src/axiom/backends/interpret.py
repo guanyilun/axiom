@@ -20,6 +20,7 @@ from ..core import (
     Constant,
     Expr,
     Index,
+    Length,
     Let,
     Matrix,
     Pointwise,
@@ -77,7 +78,7 @@ def head(node: Expr) -> tuple[type, dict]:
             return Apply, {"function": node.function}
         case Pointwise():
             return Pointwise, {"name": node.name}
-        case Transpose() | Tuple():
+        case Length() | Transpose() | Tuple():
             return type(node), {}
     raise TypeError(f"cannot interpret {type(node).__name__}")
 
@@ -94,6 +95,8 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         return ctx.literal(params["value"])
     if kind is Index:
         return args[0][params["index"]]
+    if kind is Length:
+        return ctx.literal(len(args[0]))
     if kind is Transpose:
         if not hasattr(args[0], "T"):
             raise TypeError("transpose expects an array or operator")
@@ -122,6 +125,12 @@ def _formal(kind, params, args, obligations, expansions):
     if kind is Pointwise:
         return _function_text(ops.get(params["name"]), args, obligations)
     a = args[0]
+    if kind is Length:
+        if isinstance(a, Series):
+            return "(n : ℝ)"
+        if not isinstance(a, tuple):
+            raise TypeError("length expects a vector")
+        return f"({len(a)} : ℝ)"
     if kind is Index:
         index = params["index"]
         for i in index if isinstance(index, tuple) else (index,):
