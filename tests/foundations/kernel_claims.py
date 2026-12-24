@@ -2,8 +2,8 @@
 
 The list was fixed before the first run. SCOPE says which ones use only what the
 check covers: arithmetic, functions of entries, reductions, matrix products,
-entries and rows at literal positions, and rows of a matrix with ``ax.vmap``,
-and loops.
+entries and rows at literal positions, rows of a matrix with ``ax.vmap``, loops
+and branches.
 """
 # ruff: noqa: F821  "n" names a size.
 
@@ -12,12 +12,12 @@ import axiom.numpy as anp
 from axiom import lax, nn
 
 SIZES = {"n": 2000, "m": 300}
-SCOPE, OUTSIDE = {}, {}
+SCOPE = {}
 
 
-def claim(reference, implementation, requires=None, into=SCOPE):
+def claim(reference, implementation, requires=None):
     pair = ax.implements(ax.spec(reference), requires=requires)(implementation)
-    into[implementation.__name__] = pair
+    SCOPE[implementation.__name__] = pair
 
 
 def some(x):
@@ -293,4 +293,4 @@ def branch(x):
     return lax.cond(x > 0, lambda: x, lambda: 0 * x)
 
 
-claim(branch_spec, branch, into=OUTSIDE)
+claim(branch_spec, branch)

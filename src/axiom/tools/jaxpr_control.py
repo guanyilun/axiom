@@ -1,13 +1,15 @@
-"""Read the loops of a jaxpr as loops of the core language.
+"""Read the loops and branches of a jaxpr as those of the core language.
 
-``scan`` over 0, 1, ... becomes a ``Loop`` and ``while`` a ``While``. The body is read
-as any other jaxpr, with variables for the states and the index.
+``scan`` over 0, 1, ... becomes a ``Loop``, ``while`` a ``While`` and ``cond`` a
+``Cond``. A body is read as any other jaxpr, with variables for the states and the
+index.
 """
 
 from ..core import (
     BOOL,
     REAL,
     Below,
+    Cond,
     Constant,
     Let,
     Loop,
@@ -17,7 +19,7 @@ from ..core import (
     free_vars,
     substitute,
 )
-from .jaxpr_values import Index, Integers, Unsupported, Value, parameters
+from .jaxpr_values import FLAGS, Index, Integers, Unsupported, Value, parameters
 
 
 def _scan_parts(eqn, args):
@@ -41,7 +43,7 @@ def _opened(jaxpr):
 
 
 def _scope(reader, body, args):
-    """The results of a loop's body, and the bindings that belong inside it."""
+    """The results of a body, and the bindings that belong inside it."""
     outside, reader.bindings = reader.bindings, []
     try:
         jaxpr, consts = _opened(body)
@@ -217,3 +219,42 @@ def read_while(reader, eqn, args) -> list[Value]:
         # Where the loop has stopped its condition is false.
         Value(Constant(False, BOOL), (), (), "bool"),
     ]
+
+
+def read_cond(reader, eqn, args) -> list[Value]:
+    """Two branches, of which only the selected one is evaluated.
+
+    The operands are evaluated before that, and every operation of a branch stays
+    inside it.
+    """
+    (branches,) = parameters(eqn, "branches")
+    which, *operands = args
+    if len(branches) != 2 or not isinstance(which, Value) or which.shape:
+        raise Unsupported("a branch selected by other than one condition")
+    if which.dtype not in FLAGS:
+        raise Unsupported(f"a branch selected by {which.dtype}")
+    condition = reader.bind(which).expr
+    operands = [reader.bind(value) for value in operands]
+    # In the order of the values they belong to: 0, 1.
+    (no, no_bindings), (yes, yes_bindings) = (
+        _scope(reader, branch, operands) for branch in branches
+    )
+
+    def choice(then, orelse):
+        return Cond(condition, _with(yes_bindings, then), _with(no_bindings, orelse))
+
+    if not eqn.outvars:
+        # A value that nothing uses, defined where the selected branch is.
+        nothing = choice(Constant(0), Constant(0))
+        reader.bind(Value(nothing, (), (), reader.dtype))
+    found = []
+    for a, b in zip(yes, no, strict=True):
+        if not all(isinstance(v, Value) for v in (a, b)) or a.dtype != b.dtype:
+            raise Unsupported("a branch that returns integers")
+        if a.dtype not in ("bool", reader.dtype):
+            raise Unsupported(f"a branch that returns {a.dtype}")
+        axes, exprs = a.axes, (a.expr, b.expr)
+        if a.axes != b.axes:
+            axes, exprs = tuple(range(len(a.shape))), (reader.whole(a), reader.whole(b))
+        found.append(Value(choice(*exprs), axes, a.shape, a.dtype))
+    return found

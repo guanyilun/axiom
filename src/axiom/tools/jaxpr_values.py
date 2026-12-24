@@ -11,6 +11,9 @@ from dataclasses import dataclass, replace
 
 from ..core import Expr, Var
 
+# The types a condition can have. As an integer it is 1 where it holds and 0 elsewhere.
+FLAGS = ("bool", "int32", "int64")
+
 
 class Unsupported(ValueError):
     """The jaxpr contains something the reader has no rule for."""
@@ -23,6 +26,9 @@ class Value:
     Entry k of ``axes`` is the axis of the expression that axis k of the array
     follows, or None where all entries along axis k are equal. So broadcasting
     and axes of size 1 need no expression of their own.
+
+    The expression is a condition if the type is one of ``FLAGS``. JAX selects a
+    branch by such an integer. No other integers are values of this kind.
     """
 
     expr: Expr

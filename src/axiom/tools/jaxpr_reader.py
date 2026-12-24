@@ -41,8 +41,9 @@ from ..core import (
     shape_of,
 )
 from ..program import Program
-from . import jaxpr_loops
+from . import jaxpr_control
 from .jaxpr_values import (
+    FLAGS,
     Index,
     Integers,
     Unsupported,
@@ -270,8 +271,8 @@ class _Reader:
             raise Unsupported(f"the primitive {name}, which is not JAX's own")
         if name in _CALLS:
             return self.call(eqn, args)
-        if name in ("scan", "while"):
-            return getattr(jaxpr_loops, f"read_{name}")(self, eqn, args)
+        if name in ("scan", "while", "cond"):
+            return getattr(jaxpr_control, f"read_{name}")(self, eqn, args)
         if not any(isinstance(arg, Value) for arg in args):
             if name == "convert_element_type":
                 return [self.converted(eqn, *args)]
@@ -280,6 +281,8 @@ class _Reader:
             return [evaluate(eqn, args)]
         if name in ("dynamic_slice", "gather", "scatter"):
             return [getattr(self, f"_{name}")(eqn, *args)]
+        if name == "eq" and any(arg.dtype in FLAGS[1:] for arg in args):
+            return [self.selected(eqn, *args)]
         if not all(isinstance(arg, Value) for arg in args):
             raise Unsupported(f"{name} of integers and other numbers")
         if name in _ENTRYWISE:
@@ -305,6 +308,23 @@ class _Reader:
         if rule is None:
             raise Unsupported(f"the primitive {name}")
         return [rule(eqn, *args)]
+
+    def selected(self, eqn, *args) -> Value:
+        """Whether a condition that is stored as an integer is 0, or is 1."""
+        parameters(eqn)
+        flag, number = args if isinstance(args[0], Value) else args[::-1]
+        if (
+            not isinstance(number, Integers)
+            or flag.dtype != number.dtype
+            or number.shape not in ((), flag.shape)
+        ):
+            raise Unsupported("eq of integers and other numbers")
+        found = set(number.entries.flat)
+        if found == {0}:
+            return self.entrywise(lambda c: Unary("not", c), [flag], "bool")
+        if found == {1}:
+            return replace(flag, dtype="bool")
+        raise Unsupported("eq of a condition and other than 0 or 1")
 
     def kinds(self, name, args, dtype):
         for arg in args:
@@ -373,12 +393,16 @@ class _Reader:
         size = shape_of(along[0].expr.sort)[0] if along else self.name(shape[0])
         index = Var(f"m{self.loops}", Below(size))
         self.loops += 1
-        row = rule(
-            *(
-                At(a.expr, index) if any(a is one for one in along) else a.expr
-                for a in args
-            )
-        )
+
+        def part(arg):
+            if not any(arg is one for one in along):
+                return arg.expr
+            if isinstance(arg.expr.sort, Mask):
+                # Only arrays of reals have an entry at a loop's index.
+                return condition("eq", At(_indicator(arg.expr), index), _ONE)
+            return At(arg.expr, index)
+
+        row = rule(*map(part, args))
         loop = Loop(index, (), self.length(size), (), Tuple(()), row, each=True)
         return Value(loop, (0, 1), shape, dtype)
 
@@ -485,9 +509,11 @@ class _Reader:
 
     def _select_n(self, eqn, which, *cases):
         parameters(eqn)
-        self.kinds("select_n by", [which], "bool")
+        if which.dtype not in FLAGS or len(cases) != 2:
+            raise Unsupported(f"select_n of {len(cases)} cases by {which.dtype}")
         self.reals("select_n", cases)
-        # The cases are in the order of the values they belong to: False, True.
+        # The cases are in the order of the values they belong to: False, True, or
+        # 0, 1.
         no, yes = cases
         return self.entrywise(_function("where"), [which, yes, no], self.dtype)
 
@@ -495,8 +521,12 @@ class _Reader:
         dtype, _ = parameters(eqn, "new_dtype", "weak_type")
         if str(dtype) == value.dtype:
             return value
-        if str(dtype) == self.dtype and value.dtype == "bool":
-            return self.entrywise(_indicator, [value], self.dtype)
+        if value.dtype in FLAGS:
+            if str(dtype) in FLAGS:
+                return replace(value, dtype=str(dtype))
+            if str(dtype) == self.dtype:
+                return self.entrywise(_indicator, [value], self.dtype)
+            raise Unsupported(f"conversion of {value.dtype} to {dtype}")
         if not isinstance(value.expr, Constant):
             raise Unsupported(f"conversion of {value.dtype} to {dtype}")
         return self.exactly(value, value.expr.value, dtype)
