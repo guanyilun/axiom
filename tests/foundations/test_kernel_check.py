@@ -211,6 +211,46 @@ def unused_outputs(x, c):
     return c * x + lax.scan(lambda s, a: (s, 1 / a), 0, x)[0]
 
 
+@ax.spec
+def quotient_or_zero_spec(x: ax.Real):
+    return lax.cond(x != 0, lambda: 1 / x, lambda: 0)
+
+
+@ax.implements(quotient_or_zero_spec)
+def quotient_or_zero(x):
+    return lax.cond(x == 0, lambda: 0, lambda: 1 / x)
+
+
+@ax.spec
+def scaled_if_positive_spec(x: ax.Vector["n"], c: ax.Real):
+    return lax.cond(c > 0, lambda: c * x, lambda: x)
+
+
+@ax.implements(scaled_if_positive_spec)
+def scaled_if_positive(x, c):
+    return lax.cond(c > 0, lambda: x * c, lambda: x)
+
+
+@ax.spec
+def positive_entries_spec(x: ax.Vector["n"]):
+    return anp.maximum(x, 0)
+
+
+@ax.implements(positive_entries_spec)
+def positive_entries(x):
+    return ax.vmap(lambda a: lax.cond(a > 0, lambda: a, lambda: 0))(x)
+
+
+@ax.spec
+def chosen_rows_spec(A: ax.Matrix["n", "n"], w: ax.Vector["n"]):
+    return ax.vmap(lambda a, k: a * anp.maximum(k, 0))(A, w)
+
+
+@ax.implements(chosen_rows_spec)
+def chosen_rows(A, w):
+    return ax.vmap(lambda a, k: anp.where(k > 0, a * k, 0 * a))(A, w)
+
+
 def steps(count, body, init):
     """A loop as Axiom compiles it: JAX's own fori_loop also counts in a state."""
     import jax
@@ -406,6 +446,68 @@ class Reader(unittest.TestCase):
                 with self.subTest(name, value=value):
                     self.assertEqual(defined(program, point), value not in undefined)
 
+    def test_branches_are_defined_where_the_selected_one_is(self):
+        import jax
+        import jax.numpy as jnp
+        from jax import lax
+
+        from axiom.tools import jaxpr_reader
+
+        def sums(q):
+            return 1 / q, 1 / (q - 1)
+
+        c = Var("c", REAL)
+        # A kernel, and the values of c where it is undefined.
+        cases = {
+            "the first": (
+                lambda c: lax.cond(c > 0, lambda: 1 / (c - 1), lambda: 1.0),
+                {1},
+            ),
+            "the second": (
+                lambda c: lax.cond(c > 0, lambda: 1.0, lambda: 1 / (c + 1)),
+                {-1},
+            ),
+            "not the other": (lambda c: lax.cond(c != 0, lambda: 1 / c, lambda: c), {}),
+            "an operand": (
+                lambda c: lax.cond(c > 0, lambda q: 1.0, lambda q: 2.0, 1 / c),
+                {0},
+            ),
+            "the condition": (
+                lambda c: lax.cond(1 / c > 0, lambda: 1.0, lambda: 2.0),
+                {0},
+            ),
+            "unused inside": (
+                lambda c: lax.cond(c > 0, lambda: (1 / (c - 2), c)[1], lambda: c),
+                {2},
+            ),
+            "several results": (
+                lambda c: lax.cond(c < 1, sums, lambda q: (q, q), c)[0],
+                {0},
+            ),
+            "no results": (
+                lambda c: lax.cond(c > 0, lambda: (1 / (c - 1), None)[1], lambda: None),
+                {1},
+            ),
+            "every entry": (
+                lambda c: jax.vmap(
+                    lambda a: lax.cond(a > 0, lambda: 1 / (a - 1), lambda: a)
+                )(jnp.broadcast_to(c, (2,)))[0],
+                {1},
+            ),
+        }
+        for name, (kernel, undefined) in cases.items():
+
+            def unused(c, kernel=kernel):
+                return (kernel(c), c)[1]
+
+            jaxpr = jax.make_jaxpr(unused)(jax.ShapeDtypeStruct((), "float32"))
+            program = jaxpr_reader.read(jaxpr, (c,), {}, "float32")
+            for value in range(-2, 4):
+                with self.subTest(name, value=value):
+                    self.assertEqual(
+                        defined(program, {c: Fraction(value)}), value not in undefined
+                    )
+
     def test_another_primitive_of_the_same_name(self):
         from jax.extend.core import Primitive
 
@@ -445,6 +547,7 @@ class Reader(unittest.TestCase):
         import jax
         import jax.numpy as jnp
         import numpy as np
+        from jax import lax
 
         from axiom.tools import jaxpr_reader
 
@@ -545,6 +648,45 @@ class Reader(unittest.TestCase):
             lambda A, x, u, c: repeat(
                 lambda s, t: s < t, lambda s, t: (s + 1, t), c, c + 2
             )[0],
+            lambda A, x, u, c: lax.cond(c > 0, lambda: x, lambda: 2 * x),
+            lambda A, x, u, c: lax.cond(c > 0, lambda: A.T, lambda: A.T * c),
+            lambda A, x, u, c: lax.cond(c > 0, lambda: x, lambda: 0 * x + c),
+            lambda A, x, u, c: jnp.where(
+                lax.cond(c > 0, lambda: (A > 0).T, lambda: (A < 0).T).T, A, 0
+            ),
+            lambda A, x, u, c: lax.cond(
+                c > 0, lambda: jnp.broadcast_to(c, x.shape), lambda: x
+            ),
+            lambda A, x, u, c: lax.cond(
+                c > 0, lambda: A, lambda: jnp.broadcast_to(x, A.shape)
+            ),
+            lambda A, x, u, c: lax.cond(
+                jnp.all(x > c), lambda q: (q, x @ x), lambda q: (q * q, q), c
+            )[1],
+            lambda A, x, u, c: lax.cond(
+                lax.cond(c > 0, lambda: x[0] > 0, lambda: x[0] <= 1),
+                lambda: lax.cond(c > 1, lambda: x[0], lambda: c),
+                lambda: x[-1],
+            ),
+            lambda A, x, u, c: jax.vmap(
+                lambda a: lax.cond(a > c, lambda: a * c, lambda: a - 1)
+            )(x),
+            lambda A, x, u, c: jax.vmap(
+                lambda r, w: lax.cond(w > c, lambda: r * w, lambda: r - 1)
+            )(A, u),
+            lambda A, x, u, c: steps(
+                x.shape[0],
+                lambda i, s: lax.cond(x[i] > s, lambda: x[i], lambda: s + 1),
+                c,
+            ),
+            lambda A, x, u, c: lax.cond(
+                c > 0,
+                lambda: steps(x.shape[0], lambda i, s: s + x[i], c),
+                lambda: repeat(lambda s: s < 3, lambda s: (s + 2,), c)[0],
+            ),
+            lambda A, x, u, c: jnp.where((x > c).astype("int32") == 0, x, 1),
+            lambda A, x, u, c: jnp.where(1 == (x > c).astype("int64"), x, 1),
+            lambda A, x, u, c: x * (x > c).astype("int32").astype(x.dtype),
         )
         generator, checked = Generator(random.Random(1)), 0
         for m, n in ((2, 3), (3, 3), (1, 3), (3, 1), (1, 1)):
@@ -592,7 +734,20 @@ class Reader(unittest.TestCase):
             "less precision": lambda x: x.astype("float16").astype("float32"),
             "rounded precision": lambda x: lax.reduce_precision(x, 5, 10),
             "rounding halves to even": jnp.round,
-            "a branch": lambda x: lax.cond(x > 0, lambda: x, lambda: x),
+            "one of three branches": lambda x: lax.switch(
+                (x > 0).astype("int32"), [lambda: x] * 3
+            ),
+            "three cases": lambda x: lax.select_n_p.bind(
+                (x > 0).astype("int32"), x, x, x
+            ),
+            "a branch by a sum": lambda x: lax.cond(
+                (x > 0).astype("int32") + 1 == 1, lambda: x, lambda: x
+            ),
+            "a condition as 2": lambda x: jnp.where((x > 0).astype("int32") == 2, 1, x),
+            "a condition as a result": lambda x: (x > 0).astype("int32"),
+            "a branch that returns an integer": lambda x: (
+                x + lax.cond(x > 0, lambda: 1, lambda: 1)
+            ),
             "two results": lambda x: (x, x),
             "a tuple": lambda x: (x,),
             "a dictionary": lambda x: {"answer": x},
@@ -711,6 +866,7 @@ class Proofs(unittest.TestCase):
             "first_twice": ("n", "m"),
             "rows": ("n", "m"),
             "loop_sum": ("n",),
+            "branch": (),
         }
         for name, names in cases.items():
             with self.subTest(name):
@@ -732,6 +888,16 @@ class Proofs(unittest.TestCase):
             (unused_outputs, {"n": 3}),
         ):
             with self.subTest(claim.__name__, sizes=sizes):
+                self.assertEqual(self.status(claim, sizes=sizes), ("PROVED", ""))
+
+    def test_branches(self):
+        for claim, sizes in (
+            (quotient_or_zero, {}),
+            (scaled_if_positive, {"n": 2000}),
+            (positive_entries, {"n": 3}),
+            (chosen_rows, {"n": 3}),
+        ):
+            with self.subTest(claim.__name__):
                 self.assertEqual(self.status(claim, sizes=sizes), ("PROVED", ""))
 
     def test_rounded_constant(self):
@@ -785,6 +951,7 @@ class BrokenCompiler(_Wrong):
             "running sum reduced": (claims["scaled_running_sum"], n, None),
             "constant changed": (claims["relu"], n, None),
             "wrong length": (claims["variance"], n, wrong_length),
+            "branches swapped": (claims["branch"], {}, None),
             "index shifted": (claims["first_twice"], {**n, "m": 300}, None),
         }
         for name, (claim, sizes, broken) in cases.items():
@@ -927,6 +1094,70 @@ class WrongLoops(_Wrong):
         for name, (claim, kernel) in cases.items():
             with self.subTest(name):
                 self.refused(claim, kernel)
+
+
+@unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")
+class WrongBranches(_Wrong):
+    def test_branches(self):
+        import jax
+        import jax.numpy as jnp
+        from jax import lax
+
+        def rows(kernel):
+            return lambda x: jax.vmap(kernel)(x)
+
+        quotient, entries = quotient_or_zero, positive_entries
+        cases = {
+            "the other way around": (
+                quotient,
+                lambda x: lax.cond(x == 0, lambda: 1 / x, lambda: 0 * x),
+            ),
+            "another condition": (
+                quotient,
+                lambda x: lax.cond(x > 0, lambda: 1 / x, lambda: 0 * x),
+            ),
+            "another value in one branch": (
+                quotient,
+                lambda x: lax.cond(x != 0, lambda: 1 / x, lambda: 0 * x + 1),
+            ),
+            "both evaluated": (
+                quotient,
+                lambda x: lax.cond(x != 0, lambda q: q, lambda q: 0 * q, 1 / x),
+            ),
+            "undefined and unused": (
+                identity,
+                lambda x: lax.cond(x > 0, lambda: (1 / (x - 1), x)[1], lambda: x),
+            ),
+            "an undefined condition": (
+                identity,
+                lambda x: lax.cond(1 / x > 0, lambda: x, lambda: x),
+            ),
+            "another condition in every row": (
+                entries,
+                rows(lambda a: lax.cond(a > 1, lambda: a, lambda: 0 * a)),
+            ),
+            "the first condition for every row": (
+                entries,
+                lambda x: lax.cond(x[0] > 0, lambda: x, lambda: 0 * x),
+            ),
+            "undefined in some rows": (
+                entries,
+                rows(lambda a: lax.cond(a > 0, lambda: a * a / a, lambda: 0 * a)),
+            ),
+        }
+        for name, (claim, kernel) in cases.items():
+            with self.subTest(name):
+                sizes = {"n": 3} if claim is entries else {}
+                self.refused(claim, kernel, sizes=sizes)
+
+        def otherwise(x):
+            return lax.cond(x == 0, lambda: 0 * x, lambda: 1 / x)
+
+        def selected(x):
+            return jnp.where(x > 0, x, 0)
+
+        self.assertEqual(check(quotient, otherwise).status, "PROVED")
+        self.assertEqual(check(entries, selected, sizes={"n": 3}).status, "PROVED")
 
 
 @unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")

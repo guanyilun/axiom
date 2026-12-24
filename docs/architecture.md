@@ -107,11 +107,14 @@ compiled from the same trace.
 
 This covers arithmetic, functions of entries, comparisons, reductions, running sums,
 matrix products, reading and updating at literal positions such as `x[-1]`, rows of a
-matrix with `ax.vmap`, and the loops `fori_loop`, `scan` and `while_loop`. A loop that
-needs `invariant=` or `decreases=` in `ax.verify` needs it here too. Branches, solves,
-loops up to the index of another loop, and nested `vmap` with an entry for each pair of
-rows are `UNSUPPORTED`. JAX moves positions that are out of range back
-into it, so every position must be known to be in range: a number or a loop's index. The
+matrix with `ax.vmap`, the loops `fori_loop`, `scan` and `while_loop`, and the branches
+of `lax.cond`. A loop that needs `invariant=` or `decreases=` in `ax.verify` needs it
+here too. Only the selected branch must be defined, except inside `ax.vmap`: there JAX
+evaluates both branches for every row, so both must be. `UNSUPPORTED` are solves, loops
+up to the index of another loop, nested `vmap` with an entry for each pair of rows, and
+branches inside `ax.vmap` that use a row of a matrix. JAX moves positions that are out
+of range back into it, so every position must be known to be in range: a number or a
+loop's index. The
 numbers are exact reals: rounding, XLA and the device are not covered, and a kernel
 whose constant had to be rounded, such as `0.1` in float32, is `UNKNOWN`. The reader
 itself is trusted, so it shares no code with the compiler and refuses every primitive
