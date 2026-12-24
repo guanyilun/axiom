@@ -33,13 +33,14 @@ from ..core import (
     Tuple,
     Unary,
     Var,
+    While,
     condition,
     named,
     shape_of,
 )
 from ..program import Program
 from ..shapes import SHAPINGS, Shaping, record, take
-from .loops import fori_loop, literal_steps, loop_index, scan
+from .loops import fori_loop, literal_steps, loop_index, scan, while_loop
 from .tracing import cond, constant_calls
 
 
@@ -551,6 +552,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
                     return counted(node, path)
                 case ast.Call(func=func) if target(func) is scan:
                     return scanned(node, path)
+                case ast.Call(func=func) if target(func) is while_loop:
+                    return repeated(node, path)
                 case ast.Subscript(value=ast.Attribute(attr="shape")):
                     pass
                 case ast.Subscript(value=value, slice=index):
@@ -684,6 +687,21 @@ def _read(fn, parameters, on_call) -> SourceTree:
         each = [Loop(index, states, stop, init, step, e, True) for e in outputs]
         return rebuilt(start, iter(final)), rebuilt(y, iter(each))
 
+    def repeated(node, path):
+        test, body, init = _loop_arguments(node, 3)
+        start = evaluate(init, path + (1,))
+        starts = tuple(scalar(e, node) for e in leaves(start))
+        states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
+        held = rebuilt(start, iter(states))
+        condition = branch(test, (held,), path + (0,))
+        bound, value = apply(body, (held,), path + (2,))
+        if _form(value) != _form(start):
+            raise ValueError(f"the step at line {node.lineno} changes the state's form")
+        results = tuple(scalar(e, node) for e in leaves(value))
+        step = closed(bound, results[0] if len(results) == 1 else Tuple(results))
+        final = [While(states, condition, starts, step, s) for s in states]
+        return rebuilt(start, iter(final))
+
     def assign(stmt, bound, path):
         """Bind one statement's values, giving the path to what follows."""
         if isinstance(stmt, ast.FunctionDef) and on_call is None:
@@ -737,7 +755,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 return Transpose(read(arg, path + (0,)))
             case ast.Call() | ast.Subscript() if on_call is None and (
                 isinstance(node, ast.Subscript)
-                or target(node.func) in (fori_loop, scan)
+                or target(node.func) in (fori_loop, scan, while_loop)
             ):
                 return scalar(evaluate(node, path), node)
             case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if (

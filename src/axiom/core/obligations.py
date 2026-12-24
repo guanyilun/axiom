@@ -18,7 +18,7 @@ from .expressions import (
     Var,
     condition,
 )
-from .loops import At, Loop
+from .loops import At, Loop, While
 from .traversal import fold
 from .types import BOOL, REAL, Mask, Matrix, Vector, named
 
@@ -55,6 +55,20 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return (
             *(check for checks in outside for check in checks),
             *(replace(expr, output=check, each=True) for check in step),
+            *(replace(expr, output=check) for check in output),
+        )
+    if isinstance(expr, While):
+        test, *init, step, output = children
+
+        def always(check):
+            return replace(expr, output=check, kind="always")
+
+        return (
+            *(check for checks in init for check in checks),
+            *map(always, test),
+            # A step runs only where the condition holds.
+            *(always(Binary("implies", expr.condition, check)) for check in step),
+            replace(expr, output=Constant(True, BOOL), kind="stops"),
             *(replace(expr, output=check) for check in output),
         )
     if isinstance(expr, At | Tuple):

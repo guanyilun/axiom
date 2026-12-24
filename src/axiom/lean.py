@@ -624,12 +624,16 @@ def verify(
     libraries=(),
     lemmas=(),
     invariant=None,
+    decreases=None,
 ):
     """Check a mathematical reference or a predicate contract.
 
     ``invariant`` helps prove loops over the entries of a vector: a function of
     the index, the state and the inputs that states what holds before each step,
-    or a tuple with one such function, or None, per loop. Lean proves it too.
+    or a tuple with one such function, or None, per loop. For ``while_loop`` it
+    takes the state and the inputs. ``decreases`` shows that such a loop stops: a
+    function of the state and the inputs that is positive while the loop runs and
+    drops by 1 or more in every step. Lean proves both too.
     """
     from .program import Program as ScientificProgram
     from .theorem import Theorem as Property
@@ -647,6 +651,7 @@ def verify(
                 requires=requires,
                 against=against,
                 invariant=invariant,
+                decreases=decreases,
             )
     from .capture import Program
     from .rewrites import Theorem
@@ -657,8 +662,9 @@ def verify(
         raise TypeError(
             "use lemma hints on a direct contract or bind a primitive with proof="
         )
-    if invariant is not None and against is None and not hasattr(fn, "__axiom_impl__"):
-        raise TypeError("a loop invariant needs a program or @ax.implements")
+    hinted = invariant is not None or decreases is not None
+    if hinted and against is None and not hasattr(fn, "__axiom_impl__"):
+        raise TypeError("a hint for loops needs a program or @ax.implements")
     env = environment(libraries, lemmas)
     if isinstance(fn, Program):
         if inputs or against is not None or ensures is None:
@@ -685,7 +691,7 @@ def verify(
         return check_contract(fn.statement(*inputs), env=env)
     if against is not None or hasattr(fn, "__axiom_impl__"):
         from .equivalence import verify_equivalence
-        from .modular import loop_invariants
+        from .hints import loop_hints
 
         if requires is not None or ensures is not None:
             raise TypeError("decorated equivalence takes its contract from @ax.spec")
@@ -694,7 +700,7 @@ def verify(
             inputs,
             fn.__axiom_impl__ if against is None else against,
             forall=forall,
-            invariants=loop_invariants(invariant),
+            hints=loop_hints(invariant, decreases),
         )
     if hasattr(fn, "__axiom__"):
         from .modular import Session

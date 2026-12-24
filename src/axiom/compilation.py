@@ -13,8 +13,9 @@ from .equivalence import (
     source_claim,
     verify_equivalence,
 )
+from .hints import loop_hints
 from .lean import Report, check_contract
-from .modular import Session, _calls, loop_invariants
+from .modular import Session, _calls
 from .operator_calls import trace_graph
 from .operator_source import compile_operators
 from .transformations import Plan, plan
@@ -108,13 +109,14 @@ def jit(
     max_candidates=32,
     cost=None,
     invariant=None,
+    decreases=None,
 ):
     """JIT an implementation. Supply symbolic arguments for operator contracts.
 
-    ``invariant`` helps ``verify`` prove loops, as in ``ax.verify``.
+    ``invariant`` and ``decreases`` help ``verify`` prove loops, as in ``ax.verify``.
     """
     rules = tuple(rules)
-    invariants = loop_invariants(invariant)
+    hints = loop_hints(invariant, decreases)
     if fn is None:
         return partial(
             jit,
@@ -126,6 +128,7 @@ def jit(
             max_candidates=max_candidates,
             cost=cost,
             invariant=invariant,
+            decreases=decreases,
         )
     try:
         import jax
@@ -166,8 +169,8 @@ def jit(
         ref = fn.__axiom_impl__
         tasks, programs = {}, {}
         prove = (
-            partial(verify_equivalence, fn, inputs, ref, invariants=invariants)
-            if invariants
+            partial(verify_equivalence, fn, inputs, ref, hints=hints)
+            if hints
             else partial(check_tasks, fn, tasks)
         )
         try:
@@ -181,7 +184,7 @@ def jit(
                 error.add_note(f"As a captured program: {other}")
                 raise error from other
             programs = {(fn, False): claim.implementation}
-            prove = partial(claim.verify, invariants=invariants)
+            prove = partial(claim.verify, hints=hints)
         _, shapes = _shapes(ref, inputs)
         ir = ArrayProgram(
             fn, ref, fn.__axiom_requires__, shapes, MappingProxyType(programs)

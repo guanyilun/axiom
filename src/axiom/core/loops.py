@@ -1,7 +1,8 @@
-"""Loops over an axis of arrays whose sizes are names."""
+"""Loops over an axis of arrays whose sizes are names, and loops with a condition."""
 
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Literal
 
 from .arrays import Length
 from .expressions import Expr, Var
@@ -106,3 +107,60 @@ class Loop(Expr):
         return self.stop.free_variables.union(
             inside - {self.index, *self.states}, *(e.free_variables for e in self.init)
         )
+
+
+@dataclass(frozen=True)
+class While(Expr):
+    """Steps repeated while a condition on the states holds.
+
+    The value is ``output`` of the first states where the condition fails. There
+    is one only if the loop stops, which is an obligation. The other kinds state
+    obligations: that the loop "stops", and that the predicate ``output`` holds
+    "always", at every states whose condition is evaluated.
+    """
+
+    states: tuple[Var, ...]
+    condition: Expr
+    init: tuple[Expr, ...]
+    step: Expr
+    output: Expr
+    kind: Literal["value", "stops", "always"] = "value"
+
+    def __post_init__(self):
+        if any(not isinstance(v, Var) for v in self.states) or len(
+            set(self.states)
+        ) != len(self.states):
+            raise TypeError("a loop binds distinct variables")
+        self._inherit_space(*self.states, *self.children)
+        if self.kind not in ("value", "stops", "always"):
+            raise TypeError(f"unknown kind of loop {self.kind}")
+        sorts = tuple(s.sort for s in self.states)
+        if not sorts or any(s is not REAL for s in sorts):
+            raise TypeError("a loop carries real scalars")
+        if tuple(e.sort for e in self.init) != sorts:
+            raise TypeError("a loop starts from one real scalar per state")
+        if self.step.sort != (REAL if len(sorts) == 1 else Product(sorts)):
+            raise TypeError("a loop's step returns the sorts of its states")
+        if self.condition.sort is not BOOL:
+            raise TypeError("a loop continues while one truth value holds")
+        if self.output.sort is not BOOL and (
+            self.output.sort is not REAL or self.kind != "value"
+        ):
+            raise TypeError("a loop returns real scalars")
+        if any(s in e.free_variables for e in self.init for s in self.states):
+            raise TypeError("a loop's variables are bound in its body only")
+
+    @property
+    def sort(self):
+        return self.output.sort
+
+    @property
+    def children(self):
+        return self.condition, *self.init, self.step, self.output
+
+    @cached_property
+    def free_variables(self) -> frozenset[Var]:
+        inside = frozenset().union(
+            *(e.free_variables for e in (self.condition, self.step, self.output))
+        )
+        return (inside - set(self.states)).union(*(e.free_variables for e in self.init))

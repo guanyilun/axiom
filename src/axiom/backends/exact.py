@@ -28,6 +28,7 @@ from ..core import (
     Tuple,
     Unary,
     Var,
+    While,
     named,
     shape_of,
 )
@@ -46,6 +47,10 @@ _BINARY = {
     "or": operator.or_,
     "implies": lambda a, b: not a or b,
 }
+
+
+# Steps of a loop with a condition before exact evaluation gives up.
+MOST_STEPS = 100_000
 
 
 class DomainError(ValueError):
@@ -156,6 +161,8 @@ def evaluate(
                 return tuple(visit(item, scope) for item in node.items)
             case Loop():
                 return loop(node, scope)
+            case While():
+                return repeated(node, scope)
             case Unary(op="real"):
                 return Fraction(visit(node.arg, scope))
             case Unary(op="sum"):
@@ -201,6 +208,19 @@ def evaluate(
         if isinstance(node.left.sort, Matrix):
             return tuple(dot(row, b) for row in a)
         return dot(a, b)
+
+    def repeated(node, scope):
+        states = tuple(visit(e, scope) for e in node.init)
+        for _ in range(MOST_STEPS):
+            inner = {**scope, **dict(zip(node.states, states, strict=True))}
+            if node.kind == "always" and not visit(node.output, inner):
+                return False
+            if not visit(node.condition, inner):
+                return node.kind == "always" or visit(node.output, inner)
+            result = visit(node.step, inner)
+            states = result if isinstance(result, tuple) else (result,)
+        # Whether it would stop later is unknown, so this is not a DomainError.
+        raise RuntimeError(f"a loop is still running after {MOST_STEPS} steps")
 
     def loop(node, scope):
         stop = int(visit(node.stop, scope))

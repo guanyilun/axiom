@@ -10,6 +10,7 @@ from .core import REAL, Operator, Var, array_of
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
 from .helpers import helper
+from .hints import NO_HINTS
 from .lean import Obligation, Report, describe, run_lean
 from .program import Program
 from .series import Series
@@ -428,7 +429,7 @@ class SourceClaim:
     reference: Program
     guard: Program | None
 
-    def verify(self, cache=None, invariants=()) -> Report:
+    def verify(self, cache=None, hints=NO_HINTS) -> Report:
         from .backends.programs import verify_program
 
         report = verify_program(
@@ -436,7 +437,7 @@ class SourceClaim:
             self.reference,
             self.guard,
             cache,
-            invariants=invariants,
+            hints=hints,
         )
         return replace(report, scope="source_equivalence")
 
@@ -466,13 +467,13 @@ def source_claim(fn, ref, inputs=()) -> SourceClaim:
     return claim
 
 
-def verify_equivalence(fn, inputs, ref, cache=None, *, forall=(), invariants=()):
+def verify_equivalence(fn, inputs, ref, cache=None, *, forall=(), hints=NO_HINTS):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
-    if invariants:
+    if hints:
         # A loop over n steps is a program. Loops of other claims are written out.
         try:
-            return source_claim(fn, ref, inputs).verify(cache, invariants)
+            return source_claim(fn, ref, inputs).verify(cache, hints)
         except (ValueError, TypeError, OSError, SyntaxError) as e:
             return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
     if any(isinstance(x, Operator) for x in inputs):

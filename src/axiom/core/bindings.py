@@ -16,7 +16,7 @@ from .expressions import (
     Unary,
     Var,
 )
-from .loops import At, Loop
+from .loops import At, Loop, While
 from .traversal import sort_of
 from .types import BOOL
 
@@ -102,6 +102,10 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return replace(expr, body=a)
         case At(), (a, b):
             return At(a, b)
+        case While(), (condition, *init, step, output):
+            return replace(
+                expr, condition=condition, init=tuple(init), step=step, output=output
+            )
         case Loop(), (stop, *init, step, output):
             return replace(expr, stop=stop, init=tuple(init), step=step, output=output)
         case Index() | Length() | Transpose(), (a,):
@@ -175,6 +179,14 @@ def _substitute(expr, mapping: dict):
             if isinstance(node, Let):
                 return Let(node.var, visit(node.value), body)
             return replace(node, body=body)
+        if isinstance(node, While):
+            return replace(
+                node,
+                condition=under(node.condition, node.states),
+                init=tuple(map(visit, node.init)),
+                step=under(node.step, node.states),
+                output=under(node.output, node.states),
+            )
         if isinstance(node, Loop):
             bound = (node.index, *node.states)
             return replace(

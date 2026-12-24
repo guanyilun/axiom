@@ -28,6 +28,7 @@ from ..core import (
     Unary,
     Var,
     Vector,
+    While,
     named,
     obligations,
     shape_of,
@@ -120,6 +121,32 @@ def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ..
     )
 
 
+def while_terms(node: While, env, depth: int = 0) -> tuple[str, ...]:
+    """A loop's condition, initial state, step function and state type."""
+    s = f"s{depth}"
+    inner = {**env, **state_terms(node.states, s)}
+    kind = " × ".join("ℝ" for _ in node.states)
+    init = ", ".join(_term(e, env, depth) for e in node.init)
+    condition, step = (
+        f"(fun ({s} : {kind}) => {_term(e, inner, depth + 1)})"
+        for e in (node.condition, node.step)
+    )
+    return condition, f"(({init}) : {kind})", step, kind
+
+
+def _while(node: While, env, depth) -> str:
+    *terms, kind = while_terms(node, env, depth)
+    terms = " ".join(terms)
+    if node.kind == "stops":
+        return f"(AxiomLoop.Stops {terms})"
+    s = f"s{depth}"
+    inner = {**env, **state_terms(node.states, s)}
+    output = f"(fun ({s} : {kind}) => {_term(node.output, inner, depth + 1)})"
+    if node.kind == "always":
+        return f"(AxiomLoop.Always {terms} {output})"
+    return f"({output} (AxiomLoop.final {terms}))"
+
+
 def _loop(node: Loop, env, depth) -> str:
     stop, init, step, kind = loop_terms(node, env, depth)
     k, s = f"k{depth}", f"s{depth}"
@@ -175,6 +202,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"(if {condition} then {then} else {orelse})"
         case Loop():
             return _loop(node, env, depth)
+        case While():
+            return _while(node, env, depth)
         case At():
             return f"(AxiomLoop.get {child(node.arg)} {child(node.index)})"
         case Tuple():
@@ -468,6 +497,7 @@ def function_proofs(text: str) -> str:
 
 # Modules of the tactics a generated proof calls.
 TACTIC_IMPORTS = {
+    "casesm": "Mathlib.Tactic.CasesM",
     "linarith": "Mathlib.Tactic.Linarith",
     "positivity": "Mathlib.Tactic.Positivity",
     "field_simp": "Mathlib.Tactic.FieldSimp",
@@ -478,6 +508,8 @@ TACTIC_IMPORTS = {
 # Modules of proofs/loops.lean and proofs/matrices.lean.
 LIBRARY_IMPORTS = (
     "Mathlib.Algebra.BigOperators.Fin",
+    "Mathlib.Algebra.Order.Archimedean.Real.Basic",
+    "Mathlib.Tactic.Linarith",
     "Mathlib.Tactic.Ring",
 )
 

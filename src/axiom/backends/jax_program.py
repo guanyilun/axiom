@@ -139,6 +139,25 @@ def run(program: NumericalProgram, args, *, check: bool):
         )
         return valid, (*states, *each)
 
+    def repeated(step, init, before):
+        """Validity and the states where the condition first fails."""
+        condition, advance = step.literal
+
+        def test(valid, states):
+            good, (running,) = execute(condition, before, states)
+            valid = valid & good
+            # With invalid values the condition might hold forever.
+            return valid, states, running & valid if check else running
+
+        def body(carry):
+            valid, states, _ = carry
+            good, states = execute(advance, before, states)
+            return test(valid & good, states)
+
+        start = test(jnp.asarray(True), tuple(init))
+        valid, states, _ = jax.lax.while_loop(lambda carry: carry[2], body, start)
+        return valid, states
+
     def execute(block, before, arguments=()):
         """Run instructions after these slots, giving (valid, output)."""
         slots = list(before)
@@ -162,6 +181,11 @@ def run(program: NumericalProgram, args, *, check: bool):
                 good, value = loop(step, operands, tuple(slots))
                 valid = valid & good
                 # Its values were checked as they were computed.
+                slots.append(value)
+                continue
+            elif op == "while":
+                good, value = repeated(step, operands, tuple(slots))
+                valid = valid & good
                 slots.append(value)
                 continue
             elif op == "argument":

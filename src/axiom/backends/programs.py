@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from .. import ops
 from ..helpers import helper
+from ..hints import NO_HINTS
 from ..lean import Report, run_lean
 from ..program import Program
 from . import loops
@@ -40,17 +41,17 @@ def verify_program(
     guard,
     cache=None,
     artifact_dir=None,
-    invariants=(),
+    hints=NO_HINTS,
 ) -> Report:
-    """Invariants, one per loop of the implementation in order, are proof hints.
-    Lean proves them, so they add no assumption."""
+    """Hints are for the loops of the implementation. Lean proves them, so they
+    add no assumption."""
     step = helper(implementation, against=reference, requires=guard).contract
-    if invariants and not loops.found(implementation.body):
-        raise TypeError("the implementation has no loop for this invariant")
+    if hints and not loops.found(implementation.body):
+        raise TypeError("the implementation has no loop for this hint")
 
     def standalone(part):
         if any(loops.found(p.body) for p in (part.source, part.target)):
-            return loops.certificate(part, invariants if part is step else ())
+            return loops.certificate(part, hints if part is step else NO_HINTS)
         return _standalone(part)
 
     source, dependencies = assemble(step, standalone)
