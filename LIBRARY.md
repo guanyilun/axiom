@@ -560,9 +560,51 @@ row per step. An index of one size cannot read an axis of another, which would b
 out of range.
 
 - A matrix has two named sizes or two fixed ones, not one of each.
+- A slice such as `x[1:]` is not available, because its size has no name.
 - Shapes do not broadcast, except scalars.
 - Symmetric matrices and the linear algebra of operators, such as inverses, do not
   mix with named sizes. Use operator contracts for those.
+
+## Read and replace entries
+
+Arrays take literal indices, and `x.at[index]` returns an updated copy as in
+JAX. The methods are `set`, `add`, `subtract`, `multiply` (or `mul`), `divide`,
+`min` and `max`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def some(x, c):
+    return anp.size(x) > 0
+
+
+@ax.spec
+def shifted_total(x: ax.Vector["n"], c: ax.Real):
+    return anp.sum(x) + c
+
+
+@ax.implements(shifted_total, requires=some)
+def shift_first(x, c):
+    return anp.sum(x.at[0].add(c))
+
+
+print(ax.verify(shift_first).status)  # PROVED
+```
+
+An index must be in range, so with named sizes it needs a guard such as the one
+above: `x[2]` needs more than two entries and `x[-1]` at least one. Without the
+guard the claim is `UNKNOWN`, because JAX reads the nearest entry instead or
+leaves out the update.
+
+- With named sizes an index is an integer or `:` for each axis, as in `A[0]`,
+  `A[:, -1]` and `A.at[0, 1].set(c)`. Inside a loop, reading also takes the loop's
+  index: `A[i, 0]`.
+- With fixed sizes an index is an integer, a slice or, on one axis, a list of
+  integers. An update takes each index once.
+- The new value is a real or has exactly the shape it replaces.
+- Loops cannot update an array yet, since they carry real scalars.
 
 ## Prove a loop
 
@@ -612,7 +654,7 @@ Lean proves the invariant as well, so a wrong one makes the result `UNKNOWN` and
 never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
 
 - A loop runs from 0 to a vector's length, or to the index of the loop around it.
-  Reading `x[i]` is then always in range. Other subscripts such as `x[i + 1]` are
+  Reading `x[i]` is then always in range. Computed subscripts such as `x[i + 1]` are
   rejected, because JAX replaces an index out of range by the nearest valid one.
 - A loop carries real scalars, not vectors. Each step must be defined, so `1 / x[i]`
   needs a guard such as `anp.all(x != 0)`.

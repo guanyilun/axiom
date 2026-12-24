@@ -2,8 +2,10 @@
 
 from .arrays import (
     Apply,
+    Get,
     Index,
     Length,
+    Put,
     Rearrange,
     Reduce,
     Transpose,
@@ -92,6 +94,7 @@ __all__ = [
     "Entrywise",
     "Expr",
     "Function",
+    "Get",
     "Index",
     "Int",
     "Length",
@@ -107,6 +110,7 @@ __all__ = [
     "Predicate",
     "ProbabilitySpace",
     "Product",
+    "Put",
     "Quantifier",
     "Random",
     "Rearrange",

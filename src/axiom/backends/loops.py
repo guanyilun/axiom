@@ -44,6 +44,7 @@ from .lean import (
     entrywise_proofs,
     function_proofs,
     imports_for,
+    index_proofs,
     loop_terms,
     matrix_proofs,
     reduction_proofs,
@@ -330,7 +331,7 @@ def _attempt(chosen, text, conditional=()) -> str:
         f" | (funext i; {SUM_ALGEBRA})"
         f" | (apply Finset.sum_congr rfl; intro i _; {SUM_ALGEBRA})"
         f"{function_proofs(text)}{branch_proofs(text)}{entrywise_proofs(text)}"
-        f"{matrix_proofs(text)}{reduction_proofs(text)}"
+        f"{matrix_proofs(text)}{reduction_proofs(text)}{index_proofs(text)}"
         " | (apply AxiomLoop.run_congr <;> intros <;> ring1)"
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"
         f" | (funext i; {grind}) | (simp_all <;> grind) | {grind}"
@@ -366,7 +367,7 @@ def _attempt(chosen, text, conditional=()) -> str:
             f" | (field_simp <;> first | ring1 | linarith | {grind})"
             " | (field_simp at * <;> first | linarith | grind) | nlinarith"
         )
-    domain = domain_tactic(ops.lemmas_for(text))
+    domain = domain_tactic(ops.lemmas_for(text), text)
     defined = (
         f"((try dsimp only at *) <;> (try {_FORMS} at *) <;>"
         " (repeat' apply And.intro) <;> first | trivial | assumption"

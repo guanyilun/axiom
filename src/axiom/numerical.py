@@ -25,6 +25,7 @@ from .core import (
     Entry,
     Entrywise,
     Expr,
+    Get,
     Index,
     Length,
     Let,
@@ -36,6 +37,7 @@ from .core import (
     Pointwise,
     Power,
     Product,
+    Put,
     Rearrange,
     Reduce,
     Require,
@@ -320,6 +322,11 @@ def lower(
                 positions = tuple(starts[k] + i for k, i in node.entries)
                 args = [emit(a, scope) for a in node.args]
                 return append("rearrange", args, (positions, node.shape))
+            case Get():
+                return append("get", (emit(node.arg, scope),), node.index)
+            case Put():
+                args = [emit(a, scope) for a in node.children]
+                return append("put", args, node.index)
             case Reduce():
                 how = (node.op, node.axis, node.running)
                 return append("reduce", (emit(node.arg, scope),), how)

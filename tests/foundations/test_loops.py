@@ -25,7 +25,9 @@ from axiom.core import (
     free_vars,
     obligations,
     substitute,
+    walk,
 )
+from axiom.frontends.loops import invariant as read_invariant
 from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
@@ -348,7 +350,7 @@ class Capture(unittest.TestCase):
         for text in (
             f"lax.fori_loop(1, {n}, lambda i, s: s, 0)",
             "lax.fori_loop(0, c, lambda i, s: s, 0)",
-            f"lax.fori_loop(0, {n}, lambda i, s: s + x[0], 0)",
+            f"lax.fori_loop(0, {n}, lambda i, s: s + x[c], 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s + x[i + 1], 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s + c[i], 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s + anp.sum(x[:i]), 0)",
@@ -362,7 +364,7 @@ class Capture(unittest.TestCase):
             "lax.scan(lambda s, a: s + a, 0, x)[0]",
             "lax.scan(lambda s, a: (s, a), 0, c)[0]",
             "x.shape[1]",
-            "x[0]",
+            "x[c]",
         ):
             scope = load("bad", f"def bad(x, c):\n    return {text}\n")
             for read in (capture, from_source):
@@ -393,6 +395,11 @@ class Capture(unittest.TestCase):
                 ax.verify(program, against=plain, invariant=invariant)
         with self.assertRaises(TypeError):
             ax.verify(lambda x: x, ensures=lambda x, r: r >= x, invariant=holds)
+        # The entries so far are accepted, alone and in arithmetic.
+        loop = next(e for e in walk(total.body) if isinstance(e, Loop))
+        for invariant in (holds, lambda i, s, x: s == anp.sum(2 * x[:i]) / 2):
+            _, _, claim = read_invariant(invariant, loop, total.inputs)
+            self.assertEqual(claim.sort, BOOL)
 
 
 class Loops(Claims, unittest.TestCase):

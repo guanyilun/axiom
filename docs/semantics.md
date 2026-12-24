@@ -128,9 +128,11 @@ The Axiom construct `ax.sum` is recognized only when it resolves to the
 imported `axiom` module. It reduces a finite tuple or symbolic vector to its
 total. Ordinary
 Python comprehension, mutation, indexing with computed indices and dynamic
-lengths are not part of the source subset. Literal indices must be
-nonnegative, in bounds and constant integers; shape dimensions must be
-known before indexing. A slice takes literal bounds, which may be negative, and
+lengths are not part of the source subset. Literal indices are
+constant integers and count from the end if negative. They must be in bounds:
+for an axis with a named size this is a condition of the program, where JAX would
+read the nearest entry or leave out an update. `x.at[index].set(v)` is a copy of
+`x`; the entry it replaces is still evaluated. A slice takes literal bounds, which may be negative, and
 a literal step, and must keep at least one entry. The functions of
 `axiom.shapes`, such as `anp.reshape` and `anp.concatenate`, take literal sizes,
 axes and shifts and move entries of fixed-size arrays in row-major order. Every

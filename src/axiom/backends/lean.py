@@ -15,13 +15,16 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Get,
     Length,
     Let,
     Loop,
     Mask,
+    Matrix,
     Pointwise,
     Power,
     Product,
+    Put,
     Reduce,
     Require,
     Transpose,
@@ -225,6 +228,13 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return _product(node, child, entry)
         case Unary(op="sum"):
             return _over("∑", node.arg.sort, entry(node.arg))
+        case Get():
+            return f"(AxiomLoop.get {child(node.arg)} {_position(node)})"
+        case Put():
+            new = child(node.value)
+            if isinstance(node.arg.sort, Matrix) and node.value.sort is REAL:
+                new = f"(fun _ => {new})"
+            return f"(AxiomIndex.put {child(node.arg)} {_position(node)} {new})"
         case Reduce():
             return _reduce(node, child(node.arg))
         case Unary(op="neg") if named(node.sort):
@@ -251,6 +261,13 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({child(node.left)} {_SYMBOLS[node.op]} {child(node.right)})"
         case _:
             raise TypeError(f"unsupported Lean expression: {type(node).__name__}")
+
+
+def _position(node: Get | Put) -> str:
+    """A literal index as a natural number, counted from the start."""
+    if node.index >= 0:
+        return str(node.index)
+    return f"({size_text(shape_of(node.arg.sort)[0])} - {-node.index})"
 
 
 def _reduce(node: Reduce, array: str) -> str:
@@ -387,11 +404,31 @@ def entrywise_proofs(text: str) -> str:
     )
 
 
-def domain_tactic(lemmas=()) -> str:
+def _entries_of(text: str) -> str:
+    """Definitions to unfold so that every entry is one of an input."""
+    transposed = ", AxiomMatrix.T" if "AxiomMatrix." in text else ""
+    return f"AxiomLoop.get, AxiomIndex.put, dite_apply, ite_apply{transposed}"
+
+
+def index_domain(text: str) -> str:
+    """Definedness of terms at literal indices, such as 0 < x[0] from 0 < x i for
+    every i, for each position in range."""
+    if "AxiomIndex." not in text and "AxiomLoop.get" not in text:
+        return ""
+    return (
+        " | ((try dsimp only at *) <;> intros"
+        f" <;> (try simp only [{_entries_of(text)}] at *) <;> (try norm_cast at *)"
+        " <;> (split_ifs at * <;>"
+        " first | (simp_all <;> done) | (exfalso; omega) | positivity | grind))"
+    )
+
+
+def domain_tactic(lemmas=(), text="") -> str:
     """Definedness: unfold lets, write a * a as a square and use the facts of the
     functions involved, split conjunctions, then positivity (sums of squares,
     lengths, exp) or the guard (n ≠ 0 from 0 < n, cos x ≠ 0 from cos (-x) ≠ 0).
-    A condition on every entry is checked at an arbitrary entry i."""
+    A condition on every entry is checked at an arbitrary entry i. The text is
+    that of the programs, for terms that need rules of their own."""
     facts = ", ".join(("Pi.pow_apply", "← sq", "zero_sub", *lemmas))
     return (
         f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
@@ -405,7 +442,7 @@ def domain_tactic(lemmas=()) -> str:
         " ((Nat.cast_pos (α := ℝ)).mp (by assumption))))"
         " | (simp_all <;> grind) | grind"
         " | ((try dsimp only at *); intros;"
-        f" first | positivity | {_grind(lemmas)} | nlinarith))"
+        f" first | positivity | {_grind(lemmas)} | nlinarith){index_domain(text)})"
     )
 
 
@@ -549,6 +586,34 @@ def reduction_proofs(text: str) -> str:
     return proofs
 
 
+def index_proofs(text: str) -> str:
+    """Equality alternatives for entries at literal indices, by cases on whether
+    each position is the one an index names."""
+    if "AxiomIndex." not in text and "AxiomLoop.get" not in text:
+        return ""
+    entries = "(first | (funext i j) | (funext i) | skip)"
+    grind = _grind(ops.lemmas_for(text))
+    cases = (
+        "first | done | rfl | ring1 | (split_ifs <;>"
+        " first | rfl | ring1 | (exfalso; omega) | (simp_all <;> done) | grind)"
+        f" | {grind}"
+    )
+    proofs = (
+        f" | ((try dsimp only at *) <;> {entries}"
+        f" <;> (try simp only [{_entries_of(text)}] at *)"
+        f" <;> (try norm_cast at *) <;> ({cases}))"
+    )
+    if "∑" in text and "AxiomIndex.put" in text:
+        # The sum changes by the difference of the one entry.
+        side = "first | omega | ((try norm_cast at *) <;> omega)"
+        proofs += (
+            f" | ((try dsimp only at *) <;> simp (disch := ({side})) only"
+            " [AxiomIndex.sum_put, AxiomIndex.sum_put_mul, AxiomIndex.sum_mul_put,"
+            " AxiomIndex.get_put] <;> first | done | rfl | ring1 | linarith)"
+        )
+    return proofs
+
+
 def function_proofs(text: str) -> str:
     """Equality alternatives from the facts of the registered functions in text."""
     found = ops.lemmas_for(text)
@@ -633,13 +698,20 @@ def with_function_imports(source: str) -> str:
         wanted.append("matrices")
     if "AxiomReduce." in source and "namespace AxiomReduce" not in source:
         wanted.append("reductions")
+    if "AxiomIndex." in source and "namespace AxiomIndex" not in source:
+        if "loops" not in wanted and "namespace AxiomLoop" not in source:
+            wanted.append("loops")
+        wanted.append("indexing")
     if "Finset.Iic" in source:
         module = "Mathlib.Order.Interval.Finset.Fin"
         if f"import {module}\n" not in source + extra:
             extra += f"import {module}\n"
     for name in wanted:
         library += files("axiom").joinpath(f"proofs/{name}.lean").read_text("utf-8")
-        for module in (*LIBRARY_IMPORTS, *REDUCTION_IMPORTS * (name == "reductions")):
+        for module in (
+            *LIBRARY_IMPORTS,
+            *REDUCTION_IMPORTS * (name in ("reductions", "indexing")),
+        ):
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"
     if not extra and not library:

@@ -18,7 +18,7 @@ def _standalone(step):
     # be defined throughout the guard, even when both bodies are identical.
     params, args = binders(step.source.inputs)
     source = certificate(step)
-    domain = f" | {domain_tactic(ops.lemmas_for(source))}"
+    domain = f" | {domain_tactic(ops.lemmas_for(source), source)}"
     return with_function_imports(
         source
         + f"""

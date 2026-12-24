@@ -73,7 +73,7 @@ def composed(step, names):
     simplify = ", ".join(dict.fromkeys(rules))
     # Facts of the functions in the programs, for definedness and the value.
     text = "".join(parts) + conditions + definitions(step.target.body, inputs)
-    domain_alt = f" | {domain_tactic(ops.lemmas_for(text))}"
+    domain_alt = f" | {domain_tactic(ops.lemmas_for(text), text)}"
     sums += function_proofs(text) + branch_proofs(text) + entrywise_proofs(text)
     sums += matrix_proofs(text)
     parts.append(f"""

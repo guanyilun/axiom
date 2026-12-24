@@ -16,6 +16,7 @@ from .lean import (
     entrywise_proofs,
     function_proofs,
     imports_for,
+    index_proofs,
     matrix_proofs,
     reduction_proofs,
     with_function_imports,
@@ -73,7 +74,9 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         # Facts of the functions in this step's programs, for its domain and value.
         text = "".join(parts[-3:])
         lemmas = ops.lemmas_for(text)
-        domain_proof = f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas)})"
+        domain_proof = (
+            f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas, text)})"
+        )
         value_proof = (
             vector_proof
             + function_proofs(text)
@@ -81,6 +84,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
             + entrywise_proofs(text)
             + matrix_proofs(text)
             + reduction_proofs(text)
+            + index_proofs(text)
         )
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :

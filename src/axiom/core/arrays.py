@@ -141,6 +141,54 @@ def reduce(op: str, arg: Expr, axis: int | None = None, running: bool = False) -
 
 
 @dataclass(frozen=True)
+class Get(Expr):
+    """The entry of a vector or row of a matrix with named sizes at a literal
+    index, which counts from the end if negative and must be in range."""
+
+    arg: Expr
+    index: int
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        object.__setattr__(self, "sort", _row(self.arg.sort, self.index))
+
+
+@dataclass(frozen=True)
+class Put(Expr):
+    """The array with the entry or row at a literal index replaced. A real
+    fills a whole row."""
+
+    arg: Expr
+    index: int
+    value: Expr
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return self.arg, self.value
+
+    def __post_init__(self):
+        self._inherit_space(self.arg, self.value)
+        row = _row(self.arg.sort, self.index)
+        if self.value.sort not in (REAL, row):
+            raise TypeError(f"expected {row} or a real, not {self.value.sort}")
+        object.__setattr__(self, "sort", self.arg.sort)
+
+
+def _row(sort: Sort, index) -> Sort:
+    if not isinstance(sort, Vector | Matrix) or not named(sort):
+        raise TypeError(f"expected an array with named sizes, not {sort}")
+    if type(index) is not int:
+        raise TypeError("expected a literal integer index")
+    return Vector(sort.cols) if isinstance(sort, Matrix) else REAL
+
+
+@dataclass(frozen=True)
 class Length(Expr):
     """The size of an axis as a real: n for a vector of length n."""
 

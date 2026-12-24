@@ -20,6 +20,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Get,
     Index,
     Length,
     Let,
@@ -28,6 +29,7 @@ from ..core import (
     Matrix,
     Pointwise,
     Power,
+    Put,
     Rearrange,
     Transpose,
     Tuple,
@@ -39,9 +41,13 @@ from ..core import (
     reduce,
     shape_of,
 )
+from ..indexing import UPDATES
+from ..indexing import At as _At
+from ..indexing import read as read_entry
+from ..indexing import update as update_entry
 from ..program import Program
 from ..reductions import REDUCTIONS, Reduction
-from ..shapes import SHAPINGS, Shaping, record, take
+from ..shapes import SHAPINGS, Shaping, put, record, take
 from .loops import fori_loop, literal_steps, loop_index, scan, while_loop
 from .tracing import cond, constant_calls
 
@@ -166,6 +172,44 @@ class _Recorded:
             raise TypeError(f"{reduction.name} of a matrix needs an axis")
         return self._wrap(reduce(reduction.op, array, axis, reduction.running))
 
+    @property
+    def T(self):
+        return self._wrap(self._build(Transpose, {}, [self.pair]))
+
+    @property
+    def at(self):
+        return _At(self)
+
+    def _axiom_axes(self):
+        return len(shape_of(self.pair.sort))
+
+    def _axiom_get(self, k):
+        return self._wrap((Get if type(k) is int else At)(self.pair, k))
+
+    def _axiom_put(self, k, value):
+        return self._wrap(Put(self.pair, k, self._lift(value)))
+
+    def _axiom_update(self, index, name, value):
+        if isinstance(self.pair, Expr):
+            return update_entry(self, index, name, value)
+        # An array of fixed size: move entries, after arithmetic on the chosen ones.
+        value = self._wrap(self._lift(value))
+        if (combine := UPDATES[name]) is not None:
+            value = combine(self._axiom_take(index), value)
+        return record(lambda x, new: put(x, index, new), (self, value))
+
+    def _axiom_take(self, index):
+        """Entries of an array of fixed size at literal indices."""
+        shape = self._axiom_shape()
+        if len(index) > len(shape):
+            raise ValueError("too many indices")
+        if not all(type(k) is int for k in index):
+            return record(lambda x: take(x, index), (self,))
+        if any(not -d <= k < d for k, d in zip(index, shape, strict=False)):
+            raise ValueError("expected an in-bounds literal index")
+        index = tuple(k % d for k, d in zip(index, shape, strict=False))
+        return self._wrap(self._build(Index, {"index": index}, [self.pair]))
+
     def _axiom_entry(self, k):
         return self._wrap(self._build(Index, {"index": k}, [self.pair]))
 
@@ -257,10 +301,48 @@ def _static_int(node):
     return value
 
 
+def _plain(index):
+    """Whether a subscript has only nonnegative integers and computed indices."""
+    parts = list(ast.walk(index))
+    if any(isinstance(x, ast.Slice) for x in parts):
+        return False
+    return any(isinstance(x, ast.Name) for x in parts) or not any(
+        isinstance(x, ast.List | ast.USub)
+        or (isinstance(x, ast.Tuple) and x is not index)
+        for x in parts
+    )
+
+
+def _update_call(node):
+    """The parts of x.at[index].add(v), and None for other expressions."""
+    match node:
+        case ast.Call(
+            func=ast.Attribute(
+                value=ast.Subscript(
+                    value=ast.Attribute(value=array, attr="at"), slice=index
+                ),
+                attr=name,
+            ),
+            args=[value],
+            keywords=[],
+        ) if name in UPDATES:
+            return array, _axes_of(index), name, value
+    return None
+
+
+def _axes_of(index):
+    """The indices of a subscript, one per axis."""
+    return index.elts if isinstance(index, ast.Tuple) else [index]
+
+
 def _literal_index(node):
-    """An integer or a slice with literal bounds."""
+    """An integer, a slice with literal bounds or a list of integers."""
     if not isinstance(node, ast.Slice):
-        return ast.literal_eval(node)
+        index = ast.literal_eval(node)
+        chosen = index if isinstance(index, tuple | list) else (index,)
+        if not chosen or any(type(k) is not int for k in chosen):
+            raise ValueError("expected literal integer indices")
+        return index if type(index) is int else tuple(index)
     parts = (node.lower, node.upper, node.step)
     bounds = [None if p is None else ast.literal_eval(p) for p in parts]
     if any(b is not None and type(b) is not int for b in bounds):
@@ -626,18 +708,30 @@ def _read(fn, parameters, on_call) -> SourceTree:
                         for other in reversed(rest):
                             chosen[0] = Let(Var("unused", other.sort), other, chosen[0])
                         return rebuilt(whole[k], iter(chosen))
-                    indices = index.elts if isinstance(index, ast.Tuple) else [index]
-                    entry = scalar(whole, value)
-                    for k in indices:
-                        at = env.get(k.id) if isinstance(k, ast.Name) else None
-                        if not isinstance(at, Var) or not isinstance(at.sort, Below):
-                            raise ValueError(  # noqa: TRY004  Unsupported source.
-                                f"unsupported index at line {node.lineno}:"
-                                f" {ast.unparse(node)}"
-                            )
-                        entry = At(entry, at)
-                    return entry
+                    indices = tuple(entry_index(k, node) for k in _axes_of(index))
+                    return read_entry(core(scalar(whole, value)), indices).pair
         return read(node, path)
+
+    def core(expr):
+        return _Recorded(expr, _core_build, _core_binary, _CORE)
+
+    def entry_index(k, node):
+        """The index of a loop, a literal integer or a slice."""
+        at = env.get(k.id) if isinstance(k, ast.Name) else None
+        if isinstance(at, Var) and isinstance(at.sort, Below):
+            return at
+        literal = integer(k)
+        if type(literal) is int:
+            return literal
+        try:
+            found = _literal_index(k)
+        except ValueError:
+            found = None
+        if type(found) is int or isinstance(found, slice):
+            return found
+        raise ValueError(
+            f"unsupported index at line {node.lineno}: {ast.unparse(node)}"
+        )
 
     def integer(node):
         if not isinstance(node, ast.Name):
@@ -807,6 +901,17 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 if length is None:
                     raise ValueError("expected a literal axis of shape")
                 return length
+            case ast.Call() if on_call is None and _update_call(node) is not None:
+                array, index, name, new = _update_call(node)
+                indices = tuple(entry_index(k, node) for k in index)
+                if any(isinstance(k, Var) for k in indices):
+                    raise ValueError(
+                        f"an update takes literal indices, at line {node.lineno}"
+                    )
+                values = read(array, path + (0,)), read(new, path + (1,))
+                x, v = (Var("operand", e.sort) for e in values)
+                result = update_entry(core(x), indices, name, core(v)).pair
+                return Let(x, values[0], Let(v, values[1], result))
             case ast.Attribute(value=arg, attr="T") if on_call is None:
                 return Transpose(read(arg, path + (0,)))
             case ast.Call() | ast.Subscript() if on_call is None and (
@@ -1298,6 +1403,15 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return _integer(n, integer)
         return ast.literal_eval(n)
 
+    def literal_position(k):
+        """An index of one axis: arithmetic on loop indices, or a literal."""
+        if any(isinstance(x, ast.Name) for x in ast.walk(k)):
+            found = subscript(k)
+            if type(found) is not int or found < 0:
+                raise ValueError("expected an in-bounds, nonnegative index")
+            return found
+        return _literal_index(k)
+
     def compound(n):
         """Whether evaluate handles this expression itself."""
         if isinstance(n, ast.Subscript):
@@ -1334,6 +1448,14 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             and not operators
         ):
             return build(Length, {}, [emit(n.args[0])])
+        if not operators and _update_call(n) is not None:
+            array, index, name, new = _update_call(n)
+            index = tuple(literal_position(k) for k in index)
+            values = emit(array), emit(new)
+            if dry:
+                return None, None
+            x, v = (_Recorded(e, build, binary, ARITHMETIC) for e in values)
+            return x._axiom_update(index, name, v).pair
         if isinstance(n, ast.Call) and isinstance(resolve(n.func), Shaping):
             return rearrange(n, resolve(n.func))
         if isinstance(n, ast.Call) and not operators:
@@ -1430,16 +1552,13 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         if not operators:
             if isinstance(n, ast.Constant) and type(n.value) in (int, float):
                 return build(Constant, {"value": n.value}, [])
-            if isinstance(n, ast.Subscript) and any(
-                isinstance(x, ast.Slice) for x in ast.walk(n.slice)
-            ):
-                parts = n.slice.elts if isinstance(n.slice, ast.Tuple) else [n.slice]
-                index = tuple(map(_literal_index, parts))
+            if isinstance(n, ast.Subscript) and not _plain(n.slice):
+                index = tuple(literal_position(k) for k in _axes_of(n.slice))
                 value = emit(n.value)
                 if dry:
                     return None, None
                 recorded = _Recorded(value, build, binary, ARITHMETIC)
-                return record(lambda x: take(x, index), (recorded,)).pair
+                return recorded._axiom_take(index).pair
             if isinstance(n, ast.Subscript):
                 index = subscript(n.slice)
                 indices = index if isinstance(index, tuple) else (index,)

@@ -213,7 +213,7 @@ class Rejections(unittest.TestCase):
             "A + A.T",
             "A * x",
             "A.shape[2]",
-            "A[0]",
+            "A[1:]",
             "lax.fori_loop(0, A.shape[1], lambda j, t: t + y[j], 0)",
             "lax.fori_loop(0, A.shape[1], lambda j, t: t + A[j] @ x, 0)",
             "lax.fori_loop(0, A.shape[0], lambda i, t: t + A[i, i], 0)",
