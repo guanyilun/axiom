@@ -497,6 +497,31 @@ Programs with conditions per entry or branches may use inputs of sort `Real` and
 call other `@ax.spec` or `@ax.implements` functions, take `ensures=` or be used
 in an `ax.Theorem`, and arrays of fixed size have no conditions per entry.
 
+## Rearrange fixed-size arrays
+
+`anp.reshape`, `ravel`, `concatenate`, `stack`, `hstack`, `vstack`, `flip`,
+`roll`, `diff`, `outer` and slices such as `M[:, 1:]` work on arrays of fixed
+size in `@ax.spec` and `@ax.implements` programs, with NumPy's meaning:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def total(a: ax.Vector[2], M: ax.Matrix[2, 2]):
+    return a[0] + a[1] + anp.sum(M)
+
+
+@ax.implements(total)
+def joined(a, M):
+    return anp.sum(anp.concatenate((a, anp.ravel(M))))
+```
+
+Sizes, axes, shifts and slice bounds are literals, and results have one or two
+dimensions. `diff` takes first differences along the last axis. Captured
+programs and vectors of length `n` do not have these functions.
+
 ## Evaluate one branch
 
 `lax.cond(p, f, g, *operands)` runs only the function its condition selects, as

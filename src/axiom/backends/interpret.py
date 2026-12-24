@@ -26,12 +26,14 @@ from ..core import (
     Pointwise,
     Power,
     Product,
+    Rearrange,
     Transpose,
     Tuple,
     Unary,
     Vector,
 )
 from ..series import Series, pointwise
+from ..shapes import flatten, nested
 
 ARITHMETIC = {
     ast.Add: "add",
@@ -91,6 +93,8 @@ def head(node: Expr) -> tuple[type, dict]:
             return Power, {"exponent": node.exponent}
         case Index():
             return Index, {"index": node.index}
+        case Rearrange():
+            return Rearrange, {"entries": node.entries, "shape": node.shape}
         case Apply():
             return Apply, {"function": node.function}
         case Pointwise():
@@ -106,6 +110,8 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
         return ctx.call(params["function"], args)
     if kind is Tuple:
         return tuple(args)
+    if kind is Rearrange:
+        return _rearrange(params["entries"], params["shape"], args)
     if ctx.arithmetic is None:
         return _formal(kind, params, args, ctx.obligations, ctx.expansions)
     if kind is Constant:
@@ -131,6 +137,20 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
     if kind is Binary and params["op"] == "and":
         return bool(args[0]) and bool(args[1])
     return ctx.arithmetic(_AST[params["op"]](), *args)
+
+
+def _rearrange(entries, shape, args):
+    """Move entries. Values are Lean terms in nested tuples, or NumPy arrays."""
+    if any(isinstance(a, Series) for a in args):
+        raise TypeError("expected arrays of fixed size")
+    arrays = [a for a in args if not isinstance(a, tuple) and hasattr(a, "reshape")]
+    flat = [tuple(a.reshape(-1)) if hasattr(a, "reshape") else flatten(a) for a in args]
+    moved = tuple(flat[k][i] for k, i in entries)
+    if arrays or not any(isinstance(a, str | tuple) for a in args):
+        import numpy as np
+
+        return np.array(moved, dtype=object).reshape(shape)
+    return nested(moved, shape)
 
 
 def _formal(kind, params, args, obligations, expansions):

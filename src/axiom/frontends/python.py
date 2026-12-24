@@ -24,14 +24,17 @@ from ..core import (
     Mask,
     Pointwise,
     Power,
+    Rearrange,
     Transpose,
     Tuple,
     Unary,
     Var,
     Vector,
     condition,
+    shape_of,
 )
 from ..program import Program
+from ..shapes import SHAPINGS, Shaping, record, take
 from .tracing import cond, constant_calls
 
 
@@ -150,6 +153,20 @@ class _Recorded:
     def _axiom_length(self):
         return self._wrap(self._build(Length, {}, [self.pair]))
 
+    def _axiom_shape(self):
+        node = self.pair if isinstance(self.pair, Expr) else self.pair[0]
+        shape = shape_of(node.sort)
+        if "n" in shape:
+            raise TypeError("expected an array of fixed size")
+        return shape
+
+    def _axiom_rearrange(self, arrays, entries, shape):
+        children = [self._lift(a) for a in arrays]
+        if not shape:
+            raise TypeError("expected an array")
+        parameters = {"entries": entries, "shape": shape}
+        return self._wrap(self._build(Rearrange, parameters, children))
+
     def _axiom_apply(self, name, args):
         children = [self._lift(a) for a in args]
         return self._wrap(self._build(Pointwise, {"name": name}, children))
@@ -167,6 +184,17 @@ def _static_int(node):
     if type(value) is not int:
         raise ValueError("a static parameter takes a literal integer")
     return value
+
+
+def _literal_index(node):
+    """An integer or a slice with literal bounds."""
+    if not isinstance(node, ast.Slice):
+        return ast.literal_eval(node)
+    parts = (node.lower, node.upper, node.step)
+    bounds = [None if p is None else ast.literal_eval(p) for p in parts]
+    if any(b is not None and type(b) is not int for b in bounds):
+        raise ValueError("a slice takes literal integers")
+    return slice(*bounds)
 
 
 def _constant_call(name, args):
@@ -603,7 +631,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     statements = []
     from .. import ops
 
-    allowed = operators or ("sum", "size", *ops.public_parts())
+    allowed = operators or ("sum", "size", *SHAPINGS, *ops.public_parts())
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -634,6 +662,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             node = Index(*nodes, parameters["index"])
         elif kind is Tuple:
             node = Tuple(nodes)
+        elif kind is Rearrange:
+            node = Rearrange(nodes, parameters["entries"], parameters["shape"])
         else:
             node = kind(*nodes)
         return node, value
@@ -647,6 +677,31 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         return build(Binary, {"op": table[type(op)]}, children)
 
     conditions = set()
+
+    def rearrange(n, function):
+        """Array arguments are expressions, and the others are literals."""
+        if operators:
+            raise TypeError(f"{function.name} is not an operator")
+        if any(k.arg is None for k in n.keywords):
+            raise ValueError("expected named arguments")
+        keywords = {k.arg: ast.literal_eval(k.value) for k in n.keywords}
+        given = list(n.args)
+        if function.arrays == "many" and given:
+            if not isinstance(given[0], ast.Tuple | ast.List):
+                raise ValueError(f"{function.name} expects a literal tuple of arrays")
+            given[0] = tuple(given[0].elts)
+        arrays, literals = function.split(tuple(given), keywords)
+        literals = {
+            k: ast.literal_eval(v) if isinstance(v, ast.AST) else v
+            for k, v in literals.items()
+        }
+        values = [emit(a) for a in arrays]
+        if dry:
+            return None, None
+        recorded = [_Recorded(v, build, binary, ARITHMETIC) for v in values]
+        return record(
+            lambda *xs: function.apply(xs, literals), recorded, function.combine
+        ).pair
 
     def emit(n):
         if isinstance(n, ast.Name) and n.id in env:
@@ -664,6 +719,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             and not operators
         ):
             return build(Length, {}, [emit(n.args[0])])
+        if isinstance(n, ast.Call) and isinstance(resolve(n.func), Shaping):
+            return rearrange(n, resolve(n.func))
         if isinstance(n, ast.Call) and not n.keywords:
             child = resolve(n.func)
             function = ops.of(child)
@@ -757,6 +814,16 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         if not operators:
             if isinstance(n, ast.Constant) and type(n.value) in (int, float):
                 return build(Constant, {"value": n.value}, [])
+            if isinstance(n, ast.Subscript) and any(
+                isinstance(x, ast.Slice) for x in ast.walk(n.slice)
+            ):
+                parts = n.slice.elts if isinstance(n.slice, ast.Tuple) else [n.slice]
+                index = tuple(map(_literal_index, parts))
+                value = emit(n.value)
+                if dry:
+                    return None, None
+                recorded = _Recorded(value, build, binary, ARITHMETIC)
+                return record(lambda x: take(x, index), (recorded,)).pair
             if isinstance(n, ast.Subscript):
                 index = ast.literal_eval(n.slice)
                 indices = index if isinstance(index, tuple) else (index,)

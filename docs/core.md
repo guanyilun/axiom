@@ -42,7 +42,7 @@ today. Partial operands are retained when cancellation would erase their checks.
 | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
 | `core/predicates.py` | Symbolic integers and named predicates of operator contracts |
 | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
-| `core/arrays.py` | Literal indexing, transposes, calls and tuples of source programs |
+| `core/arrays.py` | Literal indexing, rearranged entries, transposes, calls and tuples of source programs |
 | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
 
 The obligations layer depends on binding and traversal. Both use the
@@ -77,7 +77,8 @@ turn a mask into one predicate, and a partial function of a vector requires
 its condition at all entries. `condition(op, a, b)` chooses between
 `Entrywise` and the scalar `Binary` from the operands. `Cond(p, a, b)` evaluates
 only the branch p selects, so its obligations are `p → D(a)` and `¬p → D(b)`.
-`Length(vector)` is a
+`Rearrange(args, entries, shape)` builds a fixed-size array from
+entries of its operands, all of which are evaluated. `Length(vector)` is a
 vector's length as a real. All are expressions. Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.
