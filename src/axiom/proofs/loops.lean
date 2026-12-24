@@ -57,6 +57,20 @@ theorem run_congr {α : Type} (k : ℕ) (a b : α) (f g : ℕ → α → α) (ha
   | succ k ih =>
     rw [run_succ, run_succ, ih (fun j hj => h j (by omega)), h k (by omega)]
 
+/-- A loop that changes nothing. -/
+theorem run_same {α : Type} (k : ℕ) (init : α) : run k init (fun _ s => s) = init := by
+  induction k with
+  | zero => rfl
+  | succ k ih => rw [run_succ, ih]
+
+/-- A loop over an array whose entries do not depend on each other. -/
+theorem run_apply {ι α : Type} (k : ℕ) (init : ι → α) (f : ℕ → (ι → α) → ι → α) (i : ι)
+    (a : α) (g : ℕ → α → α) (h0 : a = init i) (h : ∀ j s, g j (s i) = f j s i) :
+    run k a g = run k init f i := by
+  induction k with
+  | zero => exact h0
+  | succ k ih => rw [run_succ, run_succ, ih, h]
+
 /-- An invariant that holds first and survives every step always holds. -/
 theorem run_induct {α : Type} (P : ℕ → α → Prop) (m : ℕ) (init : α) (f : ℕ → α → α)
     (h0 : P 0 init) (hs : ∀ k, k < m → ∀ s, P k s → P (k + 1) (f k s)) :

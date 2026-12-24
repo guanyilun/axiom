@@ -23,6 +23,32 @@ THEOREM = "kernelCorrect"
 STEP = "kernelStep"
 
 
+def _loop_proofs(text: str) -> str:
+    """JAX runs a loop of every row as one loop of a vector, and drops a state that
+    does not change."""
+    if "AxiomLoop.run" not in text:
+        return ""
+    entries = "simp only [AxiomLoop.get, AxiomMatrix.T, dite_apply, ite_apply]"
+    # On one line, since Lean reads the alternatives by their indentation.
+    step = (
+        f"first | rfl | ({entries} <;> done)"
+        f" | ({entries} <;> split_ifs <;> first | rfl | ring1)"
+    )
+    return (
+        "\n    | (simp only [AxiomLoop.run_same] <;> done)"
+        "\n    | ((try dsimp only); funext i; apply AxiomLoop.run_apply <;> intros"
+        f" <;> (try dsimp only) <;> ({step}))"
+    )
+
+
+def _loop_domain(text: str) -> str:
+    """Conditions at every step of a loop are conditions at every row."""
+    if "AxiomLoop.run" not in text:
+        return ""
+    facts = "AxiomLoop.run_same, AxiomLoop.forall_lt, AxiomLoop.get_fin"
+    return f" | (simp only [{facts}] at hd ⊢ <;> first | done | exact hd)"
+
+
 def kernel_source(
     implementation: Program,
     reference: Program,
@@ -65,11 +91,11 @@ theorem {STEP} {params} (hg : G0.result{args}) {given}
   unfold P0.defined at hd
   unfold P0.result Kernel.defined Kernel.result
 {casts}  constructor
-  · first | trivial | exact hd | {domain} | (simp_all <;> grind)
+  · first | trivial | exact hd{_loop_domain(text)} | {domain} | (simp_all <;> grind)
   · first
     | with_reducible rfl
     | (dsimp only <;> with_reducible rfl)
-    | rfl{value_proofs(text, kernel.inputs)}
+    | rfl{value_proofs(text, kernel.inputs)}{_loop_proofs(text)}
     | (simp_all <;> grind) | grind
 
 theorem {THEOREM} {params} (hg : G0.result{args}) {given} :
