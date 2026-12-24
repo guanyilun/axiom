@@ -190,6 +190,9 @@ class Reader(unittest.TestCase):
             *reader._CONNECTIVES,
             *reader._REDUCTIONS,
         ):
+            # Older versions of JAX, such as 0.10, do not have it.
+            if name == "log2":
+                continue
             with self.subTest(name):
                 self.assertTrue(any(hasattr(m, f"{name}_p") for m in (primitives, lax)))
 
@@ -270,7 +273,7 @@ class Reader(unittest.TestCase):
         from jax import lax
 
         entry = {
-            "sinc": jnp.sinc,
+            "an unknown function": lax.erf,
             "a random number": lambda x: x + jax.random.uniform(jax.random.key(0)),
             "infinity": lambda x: jnp.minimum(x, jnp.inf),
             "an integer": lambda x: x.astype("int32").astype("float32"),
