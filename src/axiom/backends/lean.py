@@ -9,9 +9,11 @@ from ..core import (
     REAL,
     Binary,
     Constant,
+    Entrywise,
     Expr,
     Length,
     Let,
+    Mask,
     Pointwise,
     Power,
     Require,
@@ -38,6 +40,7 @@ _SYMBOLS = {
 
 
 _VECTOR = Vector("n")
+_MASK = Mask("n")
 
 
 def _sort(sort):
@@ -47,6 +50,8 @@ def _sort(sort):
         return "Prop"
     if sort == _VECTOR:
         return "Fin n → ℝ"
+    if sort == _MASK:
+        return "Fin n → Prop"
     raise TypeError("unsupported Lean sort")
 
 
@@ -55,6 +60,11 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
 
     def child(arg):
         return _term(arg, env, depth)
+
+    def entry(arg):
+        """The operand at index i; a scalar is the same at every entry."""
+        term = child(arg)
+        return f"(({term}) i)" if arg.sort in (_VECTOR, _MASK) else term
 
     match node:
         case Var():
@@ -87,25 +97,23 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"(fun i : Fin n => -(({child(node.arg)}) i))"
         case Unary(op="neg"):
             return f"(-{child(node.arg)})"
+        case Unary(op="all"):
+            return f"(∀ i : Fin n, {entry(node.arg)})"
+        case Unary(op="any"):
+            return f"(∃ i : Fin n, {entry(node.arg)})"
+        case Unary(op="not") if node.sort == _MASK:
+            return f"(fun i : Fin n => ¬ {entry(node.arg)})"
         case Unary(op="not"):
             return f"(¬ {child(node.arg)})"
         case Pointwise() if node.sort is REAL:
             return ops.get(node.name).lean_text(*map(child, node.args))
         case Pointwise() if node.sort == _VECTOR:
-
-            def entry(arg):
-                term = child(arg)
-                return f"(({term}) i)" if arg.sort == _VECTOR else term
-
             text = ops.get(node.name).lean_text(*map(entry, node.args))
             return f"(fun i : Fin n => {text})"
+        case Entrywise():
+            return f"(fun i : Fin n => {entry(node.left)} {_SYMBOLS[node.op]} {entry(node.right)})"
         case Binary() if node.sort == _VECTOR:
-
-            def at(arg):
-                term = child(arg)
-                return f"({term}) i" if arg.sort == _VECTOR else term
-
-            return f"(fun i : Fin n => {at(node.left)} {_SYMBOLS[node.op]} {at(node.right)})"
+            return f"(fun i : Fin n => {entry(node.left)} {_SYMBOLS[node.op]} {entry(node.right)})"
         case Binary():
             return f"({child(node.left)} {_SYMBOLS[node.op]} {child(node.right)})"
         case _:
@@ -164,12 +172,37 @@ SUM_ALGEBRA = (
 )
 
 
-# Definedness: unfold lets, write a * a as a square, split conjunctions, then
-# use positivity (sums of squares, lengths) or the guard (n ≠ 0 from 0 < n).
+def _grind(lemmas) -> str:
+    # A fact grind cannot index fails the whole call, so also try without them.
+    return f"grind [{', '.join(lemmas)}] | grind" if lemmas else "grind"
+
+
+def entrywise_proofs(text: str) -> str:
+    """Equality alternatives that use conditions per entry, such as
+    ∀ i, 0 < x i: compare vectors at entry i, and sums term by term."""
+    if "Fin n" not in text:
+        return ""
+    lemmas = ops.lemmas_for(text)
+    grind = _grind(lemmas)
+    entry = (
+        f"(first | {grind} | (simp_all [{', '.join(lemmas)}] <;> done)"
+        f" | (split_ifs <;> first | rfl | ring1 | linarith | {grind}))"
+    )
+    return (
+        " | ((try dsimp only at *); first"
+        f" | (funext i; {entry})"
+        " | ((try simp only [← Finset.sum_add_distrib, ← Finset.sum_sub_distrib]);"
+        f" apply Finset.sum_congr rfl; intro i _; {entry})"
+        # all and any as conditions of where.
+        " | (split_ifs <;> first | rfl | (simp_all <;> done) | grind))"
+    )
+
+
 def domain_tactic(lemmas=()) -> str:
     """Definedness: unfold lets, write a * a as a square and use the facts of the
     functions involved, split conjunctions, then positivity (sums of squares,
-    lengths, exp) or the guard (n ≠ 0 from 0 < n, cos x ≠ 0 from cos (-x) ≠ 0)."""
+    lengths, exp) or the guard (n ≠ 0 from 0 < n, cos x ≠ 0 from cos (-x) ≠ 0).
+    A condition on every entry is checked at an arbitrary entry i."""
     facts = ", ".join(("Pi.pow_apply", "← sq", "zero_sub", *lemmas))
     return (
         f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
@@ -180,7 +213,9 @@ def domain_tactic(lemmas=()) -> str:
         " | (apply Finset.sum_pos (fun i _ => by positivity);"
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
         " (by exact_mod_cast (by assumption : (0 : ℝ) < (n : ℝ)))))"
-        " | (simp_all <;> grind) | grind)"
+        " | (simp_all <;> grind) | grind"
+        " | ((try dsimp only at *); intro i;"
+        f" first | positivity | {_grind(lemmas)} | nlinarith))"
     )
 
 

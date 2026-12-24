@@ -6,7 +6,7 @@ from types import MappingProxyType
 
 from .array_rewrites import ArrayPlan, plan_array
 from .core import Operator
-from .equivalence import _compile, _shapes, check_tasks
+from .equivalence import _compile, _shapes, check_tasks, source_claim
 from .lean import Report, check_contract
 from .modular import Session, _calls
 from .operator_calls import trace_graph
@@ -153,12 +153,19 @@ def jit(
             )
         ref = fn.__axiom_impl__
         tasks, programs = {}, {}
-        _compile(fn, ref, inputs, tasks, set(), programs)
+        prove = partial(check_tasks, fn, tasks)
+        try:
+            _compile(fn, ref, inputs, tasks, set(), programs)
+        except (ValueError, TypeError):
+            claim = source_claim(fn, ref, inputs)
+            if claim is None or rules:
+                raise
+            programs = {(fn, False): claim.implementation}
+            prove = claim.verify
         _, shapes = _shapes(ref, inputs)
         ir = ArrayProgram(
             fn, ref, fn.__axiom_requires__, shapes, MappingProxyType(programs)
         )
-        prove = partial(check_tasks, fn, tasks)
         execution = ir.programs
         if rules:
             optimization = plan_array(

@@ -6,10 +6,13 @@ from dataclasses import dataclass, replace
 
 from .backends.interpret import Context, conditions, evaluate
 from .backends.lean import with_function_imports
-from .core import Operator
-from .frontends.python import lower_program
+from .core import REAL, Operator, Var
+from .core import Vector as VectorSort
+from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
+from .helpers import helper
 from .lean import Obligation, Report, describe, run_lean
+from .program import Program
 from .series import Series
 from .theorem import Theorem
 
@@ -414,6 +417,51 @@ theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
     return proof
 
 
+@dataclass(frozen=True)
+class SourceClaim:
+    """An implementation, its reference and guard as programs over shared inputs."""
+
+    implementation: Program
+    reference: Program
+    guard: Program | None
+
+    def verify(self, cache=None) -> Report:
+        from .backends.programs import verify_program
+
+        report = verify_program(self.implementation, self.reference, self.guard, cache)
+        return replace(report, scope="source_equivalence")
+
+
+def source_claim(fn, ref, inputs=()) -> SourceClaim | None:
+    """The claim of an implementation of vectors of length n, as programs.
+
+    Conditions per entry, such as x > 0 or the domain of log(x), exist only in
+    programs. This is None for claims programs do not state: fixed sizes,
+    postconditions, and calls of other specifications or implementations.
+    """
+    if isinstance(fn, Theorem) or getattr(fn, "__axiom_ensures__", None) is not None:
+        return None
+    try:
+        labels, shapes = _shapes(ref, inputs)
+        sorts = {(): REAL, ("n",): VectorSort("n")}
+        if ("n",) not in {s.dims for s in shapes}:
+            return None
+        variables = tuple(
+            Var(k, sorts[s.dims]) for k, s in zip(labels, shapes, strict=True)
+        )
+        guard = getattr(fn, "__axiom_requires__", None)
+        if guard is not None:
+            condition = from_source(guard, _guard_args(guard, variables))
+            guard = Program(variables, condition.body)
+        claim = SourceClaim(
+            from_source(fn, variables), from_source(ref, variables), guard
+        )
+        helper(claim.implementation, against=claim.reference, requires=guard)
+    except (KeyError, ValueError, TypeError, OSError, SyntaxError, OverflowError):
+        return None
+    return claim
+
+
 def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
@@ -437,6 +485,9 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     try:
         _compile(fn, ref, inputs, tasks, set())
     except (ValueError, TypeError, OSError, SyntaxError, OverflowError) as e:
+        claim = source_claim(fn, ref, inputs)
+        if claim is not None:
+            return claim.verify(cache)
         return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
     return check_tasks(fn, tasks, cache)
 

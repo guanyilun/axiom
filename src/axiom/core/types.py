@@ -29,6 +29,20 @@ class Vector:
 
 
 @dataclass(frozen=True)
+class Mask:
+    """A truth value per entry of a vector, such as x > 0.
+
+    A sort of its own, so whatever accepts real vectors rejects it.
+    """
+
+    length: int | Literal["n"]
+
+    def __post_init__(self):
+        if self.length != "n":
+            _dimension(self.length)
+
+
+@dataclass(frozen=True)
 class Matrix:
     rows: int
     cols: int
@@ -100,7 +114,7 @@ class Product:
     items: tuple
 
 
-Sort = Scalar | Vector | Matrix | Random | Linear | Product
+Sort = Scalar | Vector | Mask | Matrix | Random | Linear | Product
 
 
 def arithmetic(left: Sort, right: Sort) -> Sort:
@@ -113,7 +127,7 @@ def arithmetic(left: Sort, right: Sort) -> Sort:
         if isinstance(left, Random):
             return Random(arithmetic(left.value, right), left.space)
         return arithmetic(right, left)
-    if left is BOOL or right is BOOL:
+    if any(s is BOOL or isinstance(s, Mask) for s in (left, right)):
         raise TypeError("no arithmetic on predicates")
     if left == right:
         return left
@@ -178,6 +192,8 @@ def kind_of(sort) -> str:
         return "operator"
     if isinstance(sort, Vector | Matrix):
         return "array"
+    if isinstance(sort, Mask):
+        return "mask"
     if isinstance(sort, Random):
         return "random"
     if isinstance(sort, Product):
@@ -189,7 +205,7 @@ def shape_of(sort) -> tuple:
     """Spaces of an operator as (codomain, domain), or array dimensions."""
     if isinstance(sort, Linear):
         return (sort.codomain, sort.domain)
-    if isinstance(sort, Vector):
+    if isinstance(sort, Vector | Mask):
         return (sort.length,)
     if isinstance(sort, Matrix):
         return (sort.rows, sort.cols)
@@ -204,6 +220,8 @@ def sort_named(kind: str, shape: tuple = ()) -> Sort:
         return {v: k for k, v in _KINDS.items()}[kind]
     if kind == "operator":
         return Linear(*shape)
+    if kind == "mask" and len(shape) == 1:
+        return Mask(*shape)
     if kind == "array" and len(shape) == 1:
         return Vector(*shape)
     if kind == "array" and len(shape) == 2:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .. import ops
+from ..array_ops import CONDITIONS
 from ..array_ops import size as vector_size
 from ..array_ops import sum as vector_sum
 from ..core import (
@@ -19,6 +20,7 @@ from ..core import (
     Index,
     Length,
     Let,
+    Mask,
     Pointwise,
     Power,
     Transpose,
@@ -26,6 +28,7 @@ from ..core import (
     Unary,
     Var,
     Vector,
+    condition,
 )
 from ..program import Program
 from .tracing import constant_calls
@@ -110,6 +113,25 @@ class _Recorded:
     def __ge__(self, other):
         return self._compare(ast.LtE(), other, True)
 
+    def __eq__(self, other):
+        return self._compare(ast.Eq(), other)
+
+    def __ne__(self, other):
+        return self._compare(ast.NotEq(), other)
+
+    def __and__(self, other):
+        return self._wrap(
+            self._build(Binary, {"op": "and"}, [self.pair, self._lift(other)])
+        )
+
+    def __or__(self, other):
+        return self._wrap(
+            self._build(Binary, {"op": "or"}, [self.pair, self._lift(other)])
+        )
+
+    def __invert__(self):
+        return self._wrap(self._build(Unary, {"op": "not"}, [self.pair]))
+
     def __pow__(self, exponent):
         if type(exponent) is not int:
             raise ValueError("power requires a literal integer")
@@ -117,6 +139,12 @@ class _Recorded:
 
     def _axiom_sum(self):
         return self._wrap(self._build(Unary, {"op": "sum"}, [self.pair]))
+
+    def _axiom_quantify(self, op):
+        node = self.pair
+        if isinstance(node, Expr) and node.sort is BOOL:
+            return self
+        return self._wrap(self._build(Unary, {"op": op}, [node]))
 
     def _axiom_length(self):
         return self._wrap(self._build(Length, {}, [self.pair]))
@@ -126,6 +154,7 @@ class _Recorded:
         return self._wrap(self._build(Pointwise, {"name": name}, children))
 
 
+_CONDITION_OPS = ("eq", "ne", "lt", "le", "gt", "ge", "and", "or")
 _CORE = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
 
 
@@ -150,6 +179,8 @@ def _core_build(kind, parameters, children):
     """Build a core node directly, for composites in the source reader."""
     if kind is Constant:
         return Constant(parameters["value"])
+    if kind is Binary and parameters["op"] in _CONDITION_OPS:
+        return condition(parameters["op"], *children)
     if kind in (Binary, Unary):
         return kind(parameters["op"], *children)
     if kind is Power:
@@ -162,7 +193,7 @@ def _core_build(kind, parameters, children):
 def _core_binary(op, children, table, unsupported):
     if type(op) not in table:
         raise ValueError(unsupported)
-    return Binary(table[type(op)], *children)
+    return _core_build(Binary, {"op": table[type(op)]}, children)
 
 
 def _parse(fn):
@@ -289,6 +320,8 @@ def lower_calls(fn, parameters, on_call) -> Expr:
 
 
 def _read(fn, parameters, on_call) -> SourceTree:
+    from ..backends.interpret import RELATIONS
+
     source, names, body = _parse(fn)
     vector = Vector("n")
     allowed = (REAL,) if on_call is not None else (REAL, vector)
@@ -378,12 +411,20 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 finally:
                     constant_calls.reset(token)
                 return result.pair if isinstance(result, _Recorded) else result
+            case ast.Call(func=func, args=args, keywords=[]) if on_call is None and any(
+                target(func) is c for c in CONDITIONS
+            ):
+                recorded = [
+                    _Recorded(read(a, path + (k,)), _core_build, _core_binary, _CORE)
+                    for k, a in enumerate(args)
+                ]
+                return target(func)(*recorded).pair
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.of(target(func)) is not None
             ):
                 function = ops.of(target(func))
                 values = tuple(read(a, path + (k,)) for k, a in enumerate(args))
-                if any(v.sort not in (REAL, BOOL, Vector("n")) for v in values):
+                if any(v.sort not in (REAL, BOOL, vector, Mask("n")) for v in values):
                     # Captured programs apply functions to scalars and vectors of length n.
                     raise TypeError(
                         f"{function.name} expects scalars or vectors of length n"
@@ -423,10 +464,37 @@ def _read(fn, parameters, on_call) -> SourceTree:
                     mark(node, path + (1,))
                     right = read(b, path + (1, 0))
                     mark(a, path + (1, 1))
-                    return Let(temp, left, Binary(_CMP[type(op)], right, temp))
-                return Binary(
+                    return Let(temp, left, condition(_CMP[type(op)], right, temp))
+                return condition(
                     _CMP[type(op)], read(a, path + (0,)), read(b, path + (1,))
                 )
+            case ast.Compare(left=a, ops=links, comparators=rest) if all(
+                type(op) in RELATIONS for op in links
+            ):
+                # 0 < x < 1 holds when each link does. Each term is read once.
+                terms = [read(t, path + (k,)) for k, t in enumerate((a, *rest))]
+                temps = [Var("term", t.sort) for t in terms]
+                result = None
+                for op, left, right in zip(links, temps, temps[1:], strict=False):
+                    link = condition(RELATIONS[type(op)], left, right)
+                    result = link if result is None else Binary("and", result, link)
+                for temp, term in reversed(tuple(zip(temps, terms, strict=True))):
+                    result = Let(temp, term, result)
+                return result
+            case ast.BoolOp(op=ast.And(), values=parts):
+                # Python's and takes truth values, so vectors need & instead.
+                result = read(parts[0], path + (0,))
+                for k, part in enumerate(parts[1:], 1):
+                    result = Binary("and", result, read(part, path + (k,)))
+                return result
+            case ast.BinOp(left=a, op=ast.BitAnd() | ast.BitOr() as op, right=b):
+                return condition(
+                    "and" if isinstance(op, ast.BitAnd) else "or",
+                    read(a, path + (0,)),
+                    read(b, path + (1,)),
+                )
+            case ast.UnaryOp(op=ast.Invert(), operand=child):
+                return Unary("not", read(child, path + (0,)))
             case _:
                 raise ValueError(
                     f"unsupported expression at line {node.lineno}: {ast.unparse(node)}"

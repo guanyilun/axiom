@@ -29,6 +29,12 @@ _OPERATORS = {
     "or": operator.or_,
     "not": operator.invert,
     "implies": lambda a, b: ~a | b,
+    "each_eq": operator.eq,
+    "each_ne": operator.ne,
+    "each_lt": operator.lt,
+    "each_le": operator.le,
+    "each_and": operator.and_,
+    "each_or": operator.or_,
 }
 
 
@@ -120,6 +126,8 @@ def run(program: NumericalProgram, args, *, check: bool):
             value = jnp.asarray(step.literal, dtype=kind)
         elif op == "sum":
             value = jnp.sum(operands[0])
+        elif op in ("all", "any"):
+            value = getattr(jnp, op)(operands[0])
         elif op == "require":
             condition, value = operands
             valid = valid & condition

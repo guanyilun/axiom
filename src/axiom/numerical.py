@@ -20,11 +20,13 @@ from .core import (
     Constant,
     DirectSum,
     Entry,
+    Entrywise,
     Expr,
     Index,
     Length,
     Let,
     Linear,
+    Mask,
     Matrix,
     Operator,
     Pointwise,
@@ -142,7 +144,7 @@ def lower(
     def shape(sort):
         if sort in (REAL, BOOL):
             return ()
-        if isinstance(sort, Vector):
+        if isinstance(sort, Vector | Mask):
             return (n if sort.length == "n" else sort.length,)
         if isinstance(sort, Matrix):
             return (sort.rows, sort.cols)
@@ -216,7 +218,11 @@ def lower(
                 return append("require", [emit(c, scope) for c in node.children])
             case Pointwise():
                 return append(node.name, [emit(a, scope) for a in node.args])
-            case Unary(op="neg" | "not" | "sum") | Binary():
+            case Entrywise():
+                # "eq" of a Binary is one truth value for whole arrays.
+                args = [emit(c, scope) for c in node.children]
+                return append(f"each_{node.op}", args)
+            case Unary(op="neg" | "not" | "sum" | "all" | "any") | Binary():
                 return append(node.op, [emit(c, scope) for c in node.children])
         raise TypeError(f"unsupported numerical expression: {type(node).__name__}")
 

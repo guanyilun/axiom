@@ -10,9 +10,11 @@ from ..core import (
     REAL,
     Binary,
     Constant,
+    Entrywise,
     Expr,
     Length,
     Let,
+    Mask,
     Pointwise,
     Power,
     Require,
@@ -71,7 +73,7 @@ def evaluate(
             raise TypeError("expected scalar or tuple of exact rationals")
 
     def visit(node, scope):
-        if node.sort not in (REAL, BOOL, vector):
+        if node.sort not in (REAL, BOOL, vector, Mask("n")):
             raise TypeError("unsupported exact sort")
         match node:
             case Constant():
@@ -102,6 +104,11 @@ def evaluate(
                 return tuple(-x for x in visit(node.arg, scope))
             case Unary(op="neg"):
                 return -visit(node.arg, scope)
+            case Unary(op="all" | "any"):
+                test = all if node.op == "all" else any
+                return test(visit(node.arg, scope))
+            case Unary(op="not") if node.sort == Mask("n"):
+                return tuple(not x for x in visit(node.arg, scope))
             case Unary(op="not"):
                 return not visit(node.arg, scope)
             case Pointwise():
@@ -110,12 +117,12 @@ def evaluate(
                     return ops.get(node.name).evaluate(*args)
                 except ops.OutsideDomain as exc:
                     raise DomainError(str(exc)) from exc
-            case Binary():
+            case Binary() | Entrywise():
                 a, b = visit(node.left, scope), visit(node.right, scope)
-                if node.op == "div" and b == 0:
+                if node.op == "div" and (0 in b if isinstance(b, tuple) else b == 0):
                     raise DomainError("division by zero")
                 op = _BINARY[node.op]
-                if node.sort == vector:
+                if node.sort in (vector, Mask("n")):
                     left = a if isinstance(a, tuple) else (a,) * len(b)
                     right = b if isinstance(b, tuple) else (b,) * len(a)
                     return tuple(op(x, y) for x, y in zip(left, right, strict=True))
