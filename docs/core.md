@@ -3,7 +3,7 @@
 This is an internal construction API and the only representation of
 mathematics in Axiom. Linear operators, contract predicates, captured
 programs and source-parsed `@ax.spec` and `@ax.implements` functions are all
-`axiom.core` expressions. The [scalar transfer example](../LIBRARY.md#replay-a-scalar-proof)
+`axiom.core` expressions. The [scalar transfer example](captured-programs.md#replay-a-scalar-proof)
 uses this API to check the implementation, reference and predicate together
 in Lean. Calling a transform alone establishes no theorem.
 

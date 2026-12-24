@@ -1,0 +1,357 @@
+# Write programs Axiom can read
+
+This page is about functions with `@ax.spec` and `@ax.implements`. Axiom reads
+their source; it does not run them to prove a claim.
+
+- [Functions Axiom knows](functions.md) lists what you can call.
+- [Prove loops](loops.md) covers `fori_loop`, `scan` and `while_loop`.
+- [When a check does not pass](troubleshooting.md) explains the messages.
+
+## The rules
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def chi_square(r: ax.Vector["n"], sigma: ax.Real):
+    return anp.sum((r / sigma) ** 2)
+
+
+def positive(r, sigma):
+    return sigma > 0
+
+
+@ax.implements(chi_square, requires=positive)
+def scaled(r, sigma):
+    total = r @ r
+    return total / sigma**2
+
+
+print(ax.verify(scaled).status)  # PROVED
+```
+
+- **Annotate the inputs of the specification.** The implementation takes the same
+  inputs in the same order.
+
+  | Annotation | Input |
+  |---|---|
+  | `ax.Real` | One real number |
+  | `ax.Vector["n"]`, `ax.Matrix["m", "n"]` | Any size, including 0. Equal names mean equal sizes. |
+  | `ax.Vector[3]`, `ax.Matrix[2, 3]` | A fixed size |
+  | `ax.SymmetricMatrix[3]` | A fixed size, equal to its transpose |
+
+- **Write a body as assignments and one final `return`.** Python's `if`, `for`,
+  `while`, `+=` and changes in place are not read. Use `anp.where`, `lax.cond`, the
+  `lax` loops and `x.at[i].set(v)`.
+- **Call functions from Axiom,** such as `anp.sqrt`, not `np.sqrt`. Your own
+  functions need `@ax.spec` or `@ax.implements`.
+- **Put conditions on the inputs in `requires=`.** It takes a function of the first
+  inputs, or of all of them, that returns comparisons. A guard must be defined
+  everywhere, so it cannot divide by an input.
+- **Keep the functions in a file.** Axiom cannot read the source of a function typed
+  in a Python prompt.
+- **Remember that a decimal is exact.** `0.1` means the number Python stores, which
+  is not one tenth. Write `1 / 10` for one tenth.
+
+To check a function that breaks these rules, trace it instead. See
+[captured programs](captured-programs.md).
+
+## Use elementwise functions
+
+`axiom.numpy` has real functions that work in every layer: specifications,
+captured programs, Lean proofs, exact evaluation, JAX kernels and numerical
+audits. A function such as `sqrt` that is not defined everywhere adds its condition
+as a goal, as division adds a nonzero denominator.
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def shifted(x: ax.Real, y: ax.Real):
+    return x + y * y
+
+
+def nonnegative(x, y):
+    return x >= 0
+
+
+@ax.implements(shifted, requires=nonnegative)
+def via_sqrt(x, y):
+    return anp.sqrt(x) * anp.sqrt(x) + y * y
+```
+
+`ax.verify(via_sqrt)` proves `0 ≤ x` from the precondition and then the
+identity. Without `requires`, the definedness goal fails. Under `ax.jit`,
+`kernel.checked(...)` reports a false flag for arguments outside the domain.
+
+[Functions Axiom knows](functions.md) lists them all with their conditions. On
+arrays they apply to each entry, and a scalar combines with every entry.
+
+As in NumPy, `where(c, a, b)` evaluates both branches, so both must be defined: a
+condition `c` does not excuse `sqrt(x)` in the branch it does not select. Use
+[`lax.cond`](#evaluate-one-branch) when only the selected branch is defined.
+
+Each function is one module in `src/axiom/ops/` that gives its Lean name, its
+condition, its exact value and its NumPy and JAX names. To add one, start from a
+similar module and from `tests/test_ops.py`, which holds its reference values and
+Lean claims. [The core](core.md) and [the architecture](architecture.md) explain
+the layers.
+
+## Use reductions
+
+`anp.mean`, `anp.var`, `anp.std` and `anp.dot` are defined from Axiom's
+primitives: `mean(x)` is `sum(x) / size(x)`, `var(x)` is the mean squared
+deviation (NumPy's default, dividing by the length), `std(x)` is
+`sqrt(var(x))` and `dot(x, y)` is `sum(x * y)`. `anp.size(x)` and, in source,
+`len(x)` give a vector's length as a real. On ordinary arrays these functions
+run NumPy's functions of the same name.
+
+Dividing by the length adds the goal `len(x) ≠ 0`, so claims about a mean
+need a nonempty vector:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def nonempty(x, c):
+    return anp.size(x) > 0
+
+
+@ax.spec
+def scaled(x: ax.Vector["n"], c: ax.Real):
+    return c**2 * anp.var(x)
+
+
+@ax.implements(scaled, requires=nonempty)
+def scaled_first(x, c):
+    return anp.var(c * x)
+
+
+print(ax.verify(scaled_first).status)  # PROVED
+```
+
+Without `requires`, the same claim is not proved: for the empty vector both
+sides are undefined. Axiom proves by itself that `std` is defined for a
+nonempty vector, since a variance is never negative.
+
+With the decorators, adding a constant to every entry, as in
+`var(x + c) = var(x)` or `mean(x + c) = mean(x) + c`, currently gives
+`UNKNOWN`. [Trace the function](captured-programs.md#shift-every-entry-of-a-vector)
+to prove such a claim.
+
+`anp.prod`, `anp.max`, `anp.min` (also `amax` and `amin`), `anp.cumsum` and
+`anp.cumprod` combine entries in the same way. These, `sum`, `size`, `mean`,
+`ptp`, `count_nonzero` and `special.logsumexp` take a literal `axis`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def some_columns(A, c):
+    return anp.size(A, axis=1) > 0
+
+
+@ax.spec
+def row_peaks(A: ax.Matrix["m", "n"], c: ax.Real):
+    return anp.max(A, axis=1) + c
+
+
+@ax.implements(row_peaks, requires=some_columns)
+def shifted_peaks(A, c):
+    return anp.max(A + c, axis=1)
+
+
+print(ax.verify(shifted_peaks).status)  # PROVED
+```
+
+The largest or smallest of no entries is undefined, so `max`, `min` and `ptp`
+need a guard such as the one above. A product or running sum of no entries is
+defined. On a matrix, `cumsum` and `cumprod` need an `axis`, unless its sizes are
+fixed. `nn.softmax`, `nn.log_softmax` and `nn.standardize` take one vector.
+`anp.isclose` and `anp.allclose` are conditions, for `anp.where` or a guard, with
+NumPy's tolerances.
+
+## Put conditions on every entry
+
+On vectors of length `n`, comparisons give one truth value per entry. Combine
+them with `&`, `|`, `~` or `anp.logical_and`, `logical_or`, `logical_not` and
+`logical_xor`, select with `anp.where`, and reduce them with `anp.all` and
+`anp.any`. A guard is one truth value, so it uses `all` or `any`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def positive(x, y):
+    return anp.all(x > 0) & anp.all(y > 0)
+
+
+@ax.spec
+def log_likelihood(x: ax.Vector["n"], y: ax.Vector["n"]):
+    return anp.sum(anp.log(x)) + anp.sum(anp.log(y))
+
+
+@ax.implements(log_likelihood, requires=positive)
+def of_products(x, y):
+    return anp.sum(anp.log(x * y))
+```
+
+`ax.verify(of_products)` proves this for every `n`. A function with a domain,
+such as `log`, `sqrt` or division by a vector, needs its condition at every
+entry, so without the guard the result is `UNKNOWN`. `where` still evaluates
+both branches: `anp.where(x > 0, anp.log(x), 0)` needs every entry of `x` to be
+positive.
+
+These programs take reals and arrays with named sizes, such as `Vector["n"]`:
+arrays of fixed size have no conditions per entry. A program with conditions per
+entry or with `lax.cond` cannot yet call other `@ax.spec` or `@ax.implements`
+functions, take `ensures=` or be used in an `ax.Theorem`.
+
+## Use matrices and several sizes
+
+A name stands for a size that can be any natural number, including 0. Equal
+names mean equal sizes, so products and sums check their shapes:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def misfit(A: ax.Matrix["m", "n"], x: ax.Vector["n"], y: ax.Vector["m"]):
+    return anp.sum((A @ x - y) ** 2)
+
+
+@ax.implements(misfit)
+def expanded(A, x, y):
+    return x @ (A.T @ (A @ x)) - 2 * (y @ (A @ x)) + y @ y
+
+
+print(ax.verify(expanded).status)  # PROVED
+```
+
+Matrices have `@`, `.T`, `.shape`, arithmetic and functions per entry, and
+conditions such as `anp.all(A > 0)`. A loop over `A.shape[0]` reads the row `A[i]`
+or, with a second loop, the entry `A[i, j]`; `lax.scan` over a matrix passes one
+row per step. An index of one size cannot read an axis of another, which would be
+out of range.
+
+- A matrix has two named sizes or two fixed ones, not one of each.
+- A slice such as `x[1:]` is not available, because its size has no name.
+- Shapes do not broadcast, except scalars.
+- Symmetric matrices and the linear algebra of operators, such as inverses, do not
+  mix with named sizes. Use operator contracts for those.
+
+## Read and replace entries
+
+Arrays take literal indices, and `x.at[index]` returns an updated copy as in
+JAX. The methods are `set`, `add`, `subtract`, `multiply` (or `mul`), `divide`,
+`min` and `max`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def some(x, c):
+    return anp.size(x) > 0
+
+
+@ax.spec
+def shifted_total(x: ax.Vector["n"], c: ax.Real):
+    return anp.sum(x) + c
+
+
+@ax.implements(shifted_total, requires=some)
+def shift_first(x, c):
+    return anp.sum(x.at[0].add(c))
+
+
+print(ax.verify(shift_first).status)  # PROVED
+```
+
+An index must be in range, so with named sizes it needs a guard such as the one
+above: `x[2]` needs more than two entries and `x[-1]` at least one. Without the
+guard the claim is `UNKNOWN`, because JAX reads the nearest entry instead or
+leaves out the update.
+
+- With named sizes an index is an integer or `:` for each axis, as in `A[0]`,
+  `A[:, -1]` and `A.at[0, 1].set(c)`. Inside a loop, reading also takes the loop's
+  index: `A[i, 0]`.
+- With fixed sizes an index is an integer, a slice or, on one axis, a list of
+  integers. An update takes each index once.
+- The new value is a real or has exactly the shape it replaces.
+- `anp.zeros_like(x)`, `anp.ones_like(x)` and `anp.full_like(x, c)` give an array
+  of the shape of `x` to start from.
+- Loops update an array at their own index. See
+  [Fill an array in a loop](loops.md#fill-an-array-in-a-loop).
+
+## Rearrange fixed-size arrays
+
+`anp.reshape`, `ravel`, `concatenate`, `stack`, `hstack`, `vstack`, `flip`,
+`roll`, `diff`, `outer` and slices such as `M[:, 1:]` work on arrays of fixed
+size in `@ax.spec` and `@ax.implements` programs, with NumPy's meaning:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def total(a: ax.Vector[2], M: ax.Matrix[2, 2]):
+    return a[0] + a[1] + anp.sum(M)
+
+
+@ax.implements(total)
+def joined(a, M):
+    return anp.sum(anp.concatenate((a, anp.ravel(M))))
+```
+
+These functions work the same way:
+
+- Repeat or fill in: `repeat`, `tile`, `pad` (zeros), `diag`, `tril`, `triu`.
+- Move or select: `diagonal`, `fliplr`, `flipud`, `rot90`, `swapaxes`,
+  `moveaxis`, `expand_dims`, `squeeze`.
+- Move, then combine: `ediff1d`, `trapezoid` (unit spacing), `trace`, `kron`,
+  `convolve` (mode `full`), `correlate` (mode `valid`).
+
+Sizes, axes, shifts and slice bounds are literals, and results have one or two
+dimensions. `diff` takes first differences along the last axis. Captured
+programs and arrays with named sizes do not have these functions.
+
+## Evaluate one branch
+
+`lax.cond(p, f, g, *operands)` runs only the function its condition selects, as
+in JAX. Each branch needs to be defined only where it is selected, so this
+program needs no guard:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+@ax.spec
+def log_or_zero(x: ax.Real):
+    return lax.cond(x > 0, lambda t: anp.log(t), lambda t: 0, x)
+
+
+@ax.implements(log_or_zero)
+def halved(x):
+    return lax.cond(x > 0, lambda t: anp.log(t * t) / 2, lambda t: 0, x)
+```
+
+The operands and the condition are always evaluated: passing `1 / x` as an
+operand requires `x ≠ 0` whichever branch runs. In source programs a branch is
+a lambda, a function defined inside the program or a function of Axiom such as
+`anp.log`; captured programs accept any
+Python function. Program helpers cannot be called inside a branch. Under
+`ax.jit` this is `jax.lax.cond`, so the validity flag and the gradient come
+from the selected branch alone.

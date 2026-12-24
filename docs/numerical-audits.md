@@ -126,7 +126,7 @@ hide a missing low-amplitude mode.
   dtype or a setup problem. Record it separately from mathematical failure.
 
 For optimization, keep the original implementation in the comparison.
-Use [`ax.optimize`](../LIBRARY.md#select-a-measured-implementation) for
+Use [`ax.optimize`](jax.md#select-a-measured-implementation) for
 supported candidates. A missing selected kernel means no candidate was
 selected. Report the workload and synchronized timing method. Validate
 the winner on held-out inputs. Further transformations such as

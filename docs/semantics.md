@@ -176,8 +176,8 @@ if `p` holds, and `g` is if `p` fails. The condition is one truth value and both
 branches return the same sort.
 
 `lax.fori_loop(0, x.shape[0], f, s)` is the state after `s = f(i, s)` for
-`i = 0, ..., n - 1`, and is `s` for `n = 0`. States are real numbers and `i` is
-an integer that acts as a real number in arithmetic. The loop is defined when
+`i = 0, ..., n - 1`, and is `s` for `n = 0`. States are real numbers or arrays with
+named sizes, and `i` is an integer that acts as a real number in arithmetic. The loop is defined when
 `s` is and when every step is defined at the state it starts from, even if the
 next step ignores its result. `lax.scan(f, s, x)` is the same loop over the
 entries of `x`. Its outputs form a vector and are evaluated even if the program
@@ -213,7 +213,7 @@ implementation guard, imply every obligation. Definedness of both the
 reference and implementation sides is checked on their applicable domains.
 
 A guard is a source-backed predicate over a prefix of the implementation
-inputs. It must return comparisons, possibly joined by `and`, and must be total: lowering the guard
+inputs. It must return one condition, as described in section 3, and must be total: lowering the guard
 must create no partiality obligation. If it does, compilation is unsupported.
 The guard's arguments are positional; it cannot consume more inputs than the
 implementation has. For an implementation theorem the meaning is
@@ -222,10 +222,9 @@ For a theorem domain `D`, transfer requires the additional implication
 `D(x) -> G(x)`. A stronger domain that implies the guard is admissible; the
 unrestricted domain works only for a universally valid guard.
 
-Guards are not allowed to use a comparison as a Python branch or to return a
-boolean combination. They may use the same supported straight-line exact
-arithmetic and direct calls as other predicates, provided totality and the
-single-comparison rules hold.
+Guards are not allowed to use a comparison as a Python branch. They may use the
+same supported straight-line exact arithmetic and direct calls as other
+predicates, provided they are total. Section 3 says how conditions combine.
 
 ## 5. Verification meaning and statuses
 
@@ -283,7 +282,7 @@ an implementation or coverage failure.
 ## 6. Public compatibility and status names
 
 The public import surface remains those names documented in `LIBRARY.md`,
-including: `Random`, `theorem`, `expect`, `assume`; `spec`, `Theorem`,
+including: `theorem`; `spec`, `Theorem`,
 `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`; `verify`,
 `Session`, `Report`, `PipelineReport`; `Int`, `contract`, `verified`,
 `Component`, `equal`, `invertible`; `Space`, `LinearOperator`, `trace`,
@@ -379,6 +378,8 @@ independent of the spelling of generated Lean.
 ### 8.1 Shape and symmetry fixture
 
 ```python
+import axiom as ax
+
 @ax.spec
 def quadratic(b: ax.Vector[2], D: ax.SymmetricMatrix[2]):
     return b.T @ D @ b

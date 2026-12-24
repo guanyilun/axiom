@@ -117,7 +117,7 @@ caller. A sufficient condition can be stronger than necessary.
 | No justified tolerance or no target device | Report observed errors or available-device results. Leave target acceptance undecided. |
 
 An agent can propose conjectures or intermediate facts. Use the
-[structured proposal API](../LIBRARY.md#check-model-generated-conjectures)
+[structured proposal API](discovery.md#check-model-generated-conjectures)
 for model output. Preserve the original statement independently. Never
 accept an agent's success message, a passing grid, or a changed goal as
 the proof of the original claim.
