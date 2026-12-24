@@ -121,7 +121,7 @@ class JaxTests(unittest.TestCase):
     def test_gate(self):
         with (
             patch(
-                "axiom.compilation.check_tasks",
+                "axiom.tools.compilation.check_tasks",
                 return_value=ax.Report("UNKNOWN", "", ""),
             ),
             self.assertRaisesRegex(ValueError, "UNKNOWN"),
@@ -186,7 +186,8 @@ class JaxTests(unittest.TestCase):
         import numpy as np
 
         with patch(
-            "axiom.compilation.check_tasks", return_value=ax.Report("PROVED", "", "")
+            "axiom.tools.compilation.check_tasks",
+            return_value=ax.Report("PROVED", "", ""),
         ):
             f = ax.jit(dot, dtype="float32", verify=True)
             report = f.audit([(np.array([1.0 + 2**-30]),)], rtol=0)

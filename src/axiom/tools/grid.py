@@ -6,9 +6,9 @@ from itertools import islice, product
 
 import sympy as sp
 
-from .contracts import Int
-from .core import Operator
-from .exact import _dimension, _matrix
+from ..contracts import Int
+from ..core import Operator
+from ..exact import _dimension, _matrix
 
 
 def _is_var(x):

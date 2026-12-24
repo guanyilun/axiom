@@ -4,11 +4,11 @@ from dataclasses import replace
 from importlib.resources import files
 
 from .backends.lean import definitions
+from .claims import Theorem
 from .core import BOOL, REAL, Constant, Require, Var, obligations
 from .frontends.python import lower, lower_calls
 from .lean import Report, run_lean
 from .real_proofs import IMPORTS
-from .theorem import Theorem
 
 
 def _unit(name, body):

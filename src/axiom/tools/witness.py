@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from .contracts import Contract, Int
-from .core import DirectSum, Operator, walk
-from .lean import Report, _declaration, run_lean
+from ..contracts import Contract, Int
+from ..core import DirectSum, Operator, walk
+from ..lean import Report, _declaration, run_lean
 
 
 def _matrix(a):

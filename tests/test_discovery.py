@@ -15,7 +15,7 @@ goal = decrement.property(lambda x, r: r >= 0)
 
 class Screening(unittest.TestCase):
     def test_empty_support(self):
-        with patch("axiom.discovery.verify") as verify:
+        with patch("axiom.tools.discovery.verify") as verify:
             p = ax.capture(lambda x: x, x, requires=lambda x: (x < 0, x > 0))
             for result in ax.discover(p).values():
                 self.assertEqual(result.status, "UNKNOWN")
@@ -28,7 +28,8 @@ class Screening(unittest.TestCase):
 
     def test_no_trusting_samples_or_failed_proofs(self):
         with patch(
-            "axiom.discovery.verify", return_value=ax.Report("UNKNOWN", "", "failed")
+            "axiom.tools.discovery.verify",
+            return_value=ax.Report("UNKNOWN", "", "failed"),
         ) as verify:
             r = ax.discover(decrement, properties="nonnegative", fixed={"x": 2})
             self.assertEqual(r["nonnegative"].status, "UNKNOWN")
@@ -40,7 +41,7 @@ class Screening(unittest.TestCase):
 
     def test_domain_and_original_hypotheses(self):
         p = ax.capture(lambda x: x - 1, x, requires=lambda x: x > 0)
-        with patch("axiom.discovery.verify") as verify:
+        with patch("axiom.tools.discovery.verify") as verify:
             r = ax.discover(p, properties="idempotent:x")
             self.assertEqual(r["idempotent:x"].query.defined, (x - 1 > 0,))
             self.assertEqual(r["idempotent:x"].status, "UNKNOWN")
@@ -48,7 +49,7 @@ class Screening(unittest.TestCase):
 
     def test_reject_empty_or_circular_conditions(self):
         positive = ax.capture(lambda x: x, x).property(lambda x, r: r > 0)
-        with patch("axiom.discovery.verify") as verify:
+        with patch("axiom.tools.discovery.verify") as verify:
             r = ax.sufficient_conditions(positive)
             self.assertEqual(r.status, "UNKNOWN")
             verify.assert_not_called()

@@ -3,9 +3,9 @@
 from dataclasses import dataclass, replace
 from functools import cache
 
-from .contracts import Contract, Int, equal, invertible
-from .core import ONE, Entry, Operator, walk
-from .lean import Report, check_contract
+from ..contracts import Contract, Int, equal, invertible
+from ..core import ONE, Entry, Operator, walk
+from ..lean import Report, check_contract
 from .rewrites import Application, Rewrite, alternatives
 
 

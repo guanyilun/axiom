@@ -70,7 +70,9 @@ class Evidence(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("numpy"), "requires NumPy")
     def test_numerical_failure(self):
-        with patch("axiom.numerics.verify", return_value=ax.Report("PROVED", "", "")):
+        with patch(
+            "axiom.tools.numerics.verify", return_value=ax.Report("PROVED", "", "")
+        ):
             audit = ax.audit(rounded, [(3.0,), (1.0,), (6.0,)], rtol=0)
         record = ax.evidence(audit)
         self.assertNotIn("status", record)

@@ -4,21 +4,21 @@ from dataclasses import dataclass
 from functools import partial
 from types import MappingProxyType
 
-from .array_rewrites import ArrayPlan, plan_array
-from .core import Operator
-from .equivalence import (
+from ..core import Operator
+from ..equivalence import (
     _compile,
     _shapes,
     check_tasks,
     source_claim,
     verify_equivalence,
 )
-from .frontends.loops import loop_hints
-from .lean import Report, check_contract
-from .modular import Session
-from .operator_calls import trace_graph
-from .operator_source import compile_operators
-from .recording import component_calls as _calls
+from ..frontends.loops import loop_hints
+from ..lean import Report, check_contract
+from ..modular import Session
+from ..operator_calls import trace_graph
+from ..operator_source import compile_operators
+from ..recording import component_calls as _calls
+from .array_rewrites import ArrayPlan, plan_array
 from .transformations import Plan, plan
 
 
@@ -134,7 +134,7 @@ def jit(
     try:
         import jax
 
-        from .backends import jax_program as backend
+        from ..backends import jax_program as backend
     except ModuleNotFoundError as exc:
         if exc.name not in ("jax", "jaxlib"):
             raise

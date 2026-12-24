@@ -3,7 +3,7 @@
 import operator
 from dataclasses import replace
 
-from .contracts import (
+from ..contracts import (
     Int,
     Predicate,
     contract,
@@ -13,9 +13,9 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
-from .core import Operator, diagonal, kind_of, shape_of, solve, sort_of, walk, zero
-from .lean import Report, check_contract
-from .libraries import LeanLibrary, environment
+from ..core import Operator, diagonal, kind_of, shape_of, solve, sort_of, walk, zero
+from ..lean import Report, check_contract
+from ..libraries import LeanLibrary, environment
 
 # The protocol accepts data only. Argument indices refer to the captured graph.
 _OPERATIONS = {

@@ -24,7 +24,7 @@ class NumericalChecks(unittest.TestCase):
         from examples.numerical_audit import cases, residual_objective
 
         with patch(
-            "axiom.numerics.verify", return_value=Report("PROVED", "", "")
+            "axiom.tools.numerics.verify", return_value=Report("PROVED", "", "")
         ) as prove:
             report = ax.audit(fast_objective, cases())
             prove.assert_called_once_with(fast_objective)

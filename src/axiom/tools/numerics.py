@@ -5,10 +5,10 @@ import operator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
-from .equivalence import _compile, _guard_args, _lower, _shapes
-from .lean import Report
-from .ops import OutsideDomain
-from .verification import verify
+from ..equivalence import _compile, _guard_args, _lower, _shapes
+from ..lean import Report
+from ..ops import OutsideDomain
+from ..verification import verify
 
 _OPS = {
     ast.Add: operator.add,
@@ -234,7 +234,7 @@ def audit(fn, cases, *, rtol=1e-12, atol=0, backend=None, jit=None, dtype=None):
             kernel = fn
         else:
             kernel = compile_jax(fn, dtype=dtype)
-        from .backends.audit import compiled_audit
+        from .compiled_audit import compiled_audit
 
         return compiled_audit(kernel, cases, rtol, atol)
     if dtype is not None:

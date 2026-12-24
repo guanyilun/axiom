@@ -4,7 +4,7 @@ from importlib.metadata import version as _version
 
 from .array_ops import sum
 from .capture import Program, capture
-from .compilation import Kernel, jit
+from .claims import Theorem
 from .contracts import (
     Contract,
     ExternalLaw,
@@ -38,22 +38,28 @@ from .core import (
 )
 from .core import Operator as Expr
 from .core import sort_named as Sort
-from .discovery import Finding, conjectures, discover, refine, sufficient_conditions
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
-from .evidence import evidence, write_evidence
 from .exact import certify_injectivity, check_certificate, evaluate
 from .helpers import helper
 from .lean import Obligation, Report
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
-from .numerics import Audit, NumericalReport, audit, check_numerics
-from .optimization import Optimization, Trial, optimize
-from .proposals import Proof
-from .rewrites import register_rewrite
-from .theorem import Theorem
-from .transformations import plan
+from .tools.compilation import Kernel, jit
+from .tools.discovery import (
+    Finding,
+    conjectures,
+    discover,
+    refine,
+    sufficient_conditions,
+)
+from .tools.evidence import evidence, write_evidence
+from .tools.numerics import Audit, NumericalReport, audit, check_numerics
+from .tools.optimization import Optimization, Trial, optimize
+from .tools.proposals import Proof
+from .tools.rewrites import register_rewrite
+from .tools.transformations import plan
+from .tools.witness import find_counterexample
 from .verification import verify
-from .witness import find_counterexample
 
 __version__ = _version("axiom-prototype")
 

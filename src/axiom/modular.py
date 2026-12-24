@@ -251,8 +251,8 @@ class Session:
             self.close()
             self._context = context
 
+        from .claims import Theorem
         from .program import Program
-        from .theorem import Theorem
 
         if forall and isinstance(components, (Program, Theorem)):
             raise TypeError("forall requires an operator contract")

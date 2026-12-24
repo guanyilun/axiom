@@ -7,9 +7,9 @@ from fractions import Fraction
 from importlib.util import find_spec
 
 from axiom.core import REAL, Var
-from axiom.error_bounds import Inconclusive, analyze
 from axiom.frontends.tracing import capture
 from axiom.numerical import ScalarPolicy, lower
+from axiom.tools.error_bounds import Inconclusive, analyze
 from examples.fit_execution import execution_model
 from examples.weighted_fit import verify_budget, weighted_fit
 
