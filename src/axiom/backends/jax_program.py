@@ -304,22 +304,22 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
 
     _, jnp = _jax()
     program = programs[root, False]
-    symbolic = any(s.dims == ("n",) for s in shapes)
 
     def execute(*inputs):
         args = arrays(inputs, dtype)
-        length = None
+        lengths = {}
         for arg, shape in zip(args, shapes, strict=True):
             dims = shape.dims
-            if dims == ("n",) and arg.ndim == 1:
-                length = arg.shape[0] if length is None else length
-                dims = (length,)
+            if arg.ndim == len(dims):
+                dims = tuple(
+                    lengths.setdefault(d, k) if isinstance(d, str) else d
+                    for d, k in zip(dims, arg.shape, strict=True)
+                )
             if arg.shape != dims:
                 raise ValueError(f"input shape {arg.shape} does not match {dims}")
-        n = (length or 0) if symbolic else None
-        result = run(
-            lower(program, _policy(args), n=n, programs=programs), args, check=check
-        )
+        n = lengths.pop("n", None)
+        plan = lower(program, _policy(args), n=n, programs=programs, lengths=lengths)
+        result = run(plan, args, check=check)
         if check:
             valid, value = result
             return valid, jnp.asarray(value, dtype=args[0].dtype)

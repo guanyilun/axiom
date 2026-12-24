@@ -11,11 +11,12 @@ from axiom.backends.exact import evaluate
 from axiom.backends.lean import render
 from axiom.core import (
     BOOL,
-    INT,
     REAL,
     At,
+    Below,
     Binary,
     Constant,
+    Length,
     Loop,
     Product,
     Tuple,
@@ -251,10 +252,10 @@ FIXED_CLAIMS = (
 class Core(unittest.TestCase):
     def setUp(self):
         self.x, self.c = INPUTS[0], INPUTS[2]
-        self.i, self.s = Var("i", INT), Var("s", REAL)
+        self.i, self.s = Var("i", Below("n")), Var("s", REAL)
 
     def loop(self, step, output=None, **fields):
-        parts = {"stop": self.x, "init": (Constant(0),), **fields}
+        parts = {"stop": Length(self.x), "init": (Constant(0),), **fields}
         output = self.s if output is None else output
         return Loop(self.i, (self.s,), step=step, output=output, **parts)
 
@@ -272,11 +273,15 @@ class Core(unittest.TestCase):
             lambda: self.loop(step, init=(self.s,)),
             lambda: self.loop(step, stop=self.c),
             lambda: self.loop(step, stop=self.i),
-            lambda: self.loop(step, stop=Var("j", INT), each=True),
+            lambda: self.loop(step, stop=Var("j", Below("n")), each=True),
             lambda: self.loop(step, Binary("mul", At(self.x, self.i), self.s)),
             lambda: self.loop(Tuple((self.s, self.s))),
             lambda: At(self.x, self.c),
             lambda: At(Var("a", Vector(3)), self.i),
+            # An index below one size cannot read an axis of another.
+            lambda: At(Var("y", Vector("m")), self.i),
+            lambda: self.loop(step, stop=Length(Var("y", Vector("m")))),
+            lambda: self.loop(step, stop=Length(Var("a", Vector(3)))),
         ):
             with self.assertRaises(TypeError):
                 wrong()

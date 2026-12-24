@@ -13,11 +13,11 @@ from typing import Literal
 
 from .core import (
     BOOL,
-    INT,
     ONE,
     REAL,
     Apply,
     At,
+    Below,
     Binary,
     Cond,
     Constant,
@@ -42,6 +42,8 @@ from .core import (
     Unary,
     Var,
     Vector,
+    shape_of,
+    size_names,
 )
 from .helpers import Call
 from .program import Program
@@ -98,6 +100,8 @@ class NumericalProgram:
     output: int
     n: int | None = None
     sizes: tuple = ()
+    # Sizes with other names than n.
+    lengths: tuple[tuple[str, int], ...] = ()
 
     def validate(self, programs=None):
         """Check the instructions and signature against the frozen source."""
@@ -107,6 +111,7 @@ class NumericalProgram:
             n=self.n,
             sizes=dict(self.sizes),
             programs=programs,
+            lengths=dict(self.lengths),
         )
         if again != self:
             raise ValueError("numerical instructions differ from the source program")
@@ -134,20 +139,28 @@ def lower(
     n: int | None = None,
     sizes: dict | None = None,
     programs=None,
+    lengths: dict[str, int] | None = None,
 ) -> NumericalProgram:
     """Preserve strict evaluation. This conversion makes no error-bound claim.
 
-    ``n`` is the length of symbolic vectors, ``sizes`` maps named spaces of
+    ``n`` is the size named n of vectors and matrices, ``lengths`` gives sizes
+    with other names, ``sizes`` maps named spaces of
     operator inputs to dimensions, and ``programs`` resolves calls by
     ``(function, False)`` to their lowered source programs.
     """
     if not isinstance(policy, ScalarPolicy):
         raise TypeError("expected a scalar policy")
-    symbolic = any(_mentions_n(x.sort) for x in program.inputs)
-    if symbolic and (type(n) is not int or n < 0):
+    names = size_names(x.sort for x in program.inputs)
+    if "n" in names and (type(n) is not int or n < 0):
         raise ValueError("supply a nonnegative vector length n")
-    if not symbolic and n is not None:
+    if "n" not in names and n is not None:
         raise ValueError("programs without symbolic vectors have no length n")
+    lengths = dict(lengths or {})
+    if set(lengths) != set(names) - {"n"} or any(
+        type(v) is not int or v < 0 for v in lengths.values()
+    ):
+        raise ValueError(f"supply one nonnegative length for each of {names}")
+    actual = {**lengths, "n": n}
     sizes = dict(sizes or {})
     sizes.setdefault(ONE, 1)
 
@@ -159,12 +172,10 @@ def lower(
         return sizes[space]
 
     def shape(sort):
-        if sort in (REAL, INT, BOOL):
+        if sort in (REAL, BOOL) or isinstance(sort, Below):
             return ()
-        if isinstance(sort, Vector | Mask):
-            return (n if sort.length == "n" else sort.length,)
-        if isinstance(sort, Matrix):
-            return (sort.rows, sort.cols)
+        if isinstance(sort, Vector | Matrix | Mask):
+            return tuple(actual.get(d, d) for d in shape_of(sort))
         if isinstance(sort, Linear):
             return (size(sort.codomain), size(sort.domain))
         raise TypeError("unsupported numerical sort")
@@ -207,7 +218,8 @@ def lower(
         each = id(node.output) if node.each else None
         key = ("steps", id(node.step), each, stop, init, outer)
         if key not in memo:
-            literal = (steps(node, scope), n if node.stop.sort is not INT else None)
+            count = actual[node.stop.size] if isinstance(node.stop, Length) else None
+            literal = (steps(node, scope), count)
             memo[key] = (node, append("loop", (stop, *init), literal))
         result = memo[key][1]
         if node.each:
@@ -272,7 +284,7 @@ def lower(
             case Length():
                 # Evaluate the vector strictly, then use its known length.
                 emit(node.arg, scope)
-                length = n if node.arg.sort.length == "n" else node.arg.sort.length
+                length = actual.get(node.size, node.size)
                 return append("literal", (), policy.literal(length), Fraction(length))
             case Rearrange():
                 # Positions in the operands' entries laid end to end.
@@ -318,11 +330,8 @@ def lower(
         output,
         n,
         tuple(sorted(sizes.items(), key=lambda item: item[0].name)),
+        tuple(sorted(lengths.items())),
     )
-
-
-def _mentions_n(sort) -> bool:
-    return isinstance(sort, Vector) and sort.length == "n"
 
 
 def operator_program(symbols, output) -> Program:

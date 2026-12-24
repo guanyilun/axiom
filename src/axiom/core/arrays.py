@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from math import prod
 
 from .expressions import Expr
-from .types import REAL, Linear, Matrix, Product, Sort, Vector, shape_of
+from .types import REAL, Linear, Matrix, Product, Sort, Vector, named, shape_of
 
 _INDEX = "expected an in-bounds, nonnegative literal index"
 
@@ -30,9 +30,9 @@ class Index(Expr):
         for i in positions:
             if type(i) is not int or i < 0:
                 raise ValueError(_INDEX)
-            if isinstance(sort, Matrix) and i < sort.rows:
+            if isinstance(sort, Matrix) and not named(sort) and i < sort.rows:
                 sort = Vector(sort.cols)
-            elif isinstance(sort, Vector) and sort.length != "n" and i < sort.length:
+            elif isinstance(sort, Vector) and not named(sort) and i < sort.length:
                 sort = REAL
             else:
                 raise ValueError(_INDEX)
@@ -64,7 +64,7 @@ class Rearrange(Expr):
             if (
                 arg.sort is not REAL
                 and not isinstance(arg.sort, Vector | Matrix)
-                or "n" in shape
+                or any(isinstance(d, str) for d in shape)
             ):
                 raise TypeError(f"expected arrays of fixed size, not {arg.sort}")
             sizes.append(prod(shape))
@@ -79,9 +79,10 @@ class Rearrange(Expr):
 
 @dataclass(frozen=True)
 class Length(Expr):
-    """The number of entries of a vector, as a real: n for a vector of length n."""
+    """The size of an axis as a real: n for a vector of length n."""
 
     arg: Expr
+    axis: int = 0
     sort: Sort = field(init=False, default=REAL)
 
     @property
@@ -90,8 +91,19 @@ class Length(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.arg)
-        if not isinstance(self.arg.sort, Vector):
-            raise TypeError("length expects a vector")
+        if not isinstance(self.arg.sort, Vector | Matrix):
+            raise TypeError("length expects an array")
+        if type(self.axis) is not int or not 0 <= self.axis < len(self.shape):
+            raise TypeError("an array has no such axis")
+
+    @property
+    def shape(self):
+        return shape_of(self.arg.sort)
+
+    @property
+    def size(self) -> int | str:
+        """The size itself, which may be a name."""
+        return self.shape[self.axis]
 
 
 @dataclass(frozen=True)

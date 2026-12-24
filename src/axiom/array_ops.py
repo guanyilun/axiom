@@ -90,9 +90,13 @@ def symbolic(value) -> bool:
 
 
 def size(values):
-    """The number of entries of a vector, symbolic while recording."""
+    """The number of entries of an array, symbolic while recording."""
     if symbolic(values):
         return values._axiom_length()
+    if len(getattr(values, "shape", ())) == 2:
+        return values.shape[0] * values.shape[1]
+    if len(values) and isinstance(values[0], (list, tuple)):
+        return builtins_sum(map(len, values))
     return len(values)
 
 

@@ -7,9 +7,9 @@ from itertools import count
 from ..array_ops import symbolic
 from ..core import (
     BOOL,
-    INT,
     REAL,
     At,
+    Below,
     Binary,
     Cond,
     Constant,
@@ -17,13 +17,16 @@ from ..core import (
     Length,
     Let,
     Mask,
+    Matrix,
     Pointwise,
     Power,
+    Transpose,
     Tuple,
     Unary,
     Var,
-    Vector,
     condition,
+    named,
+    shape_of,
 )
 from ..program import Program, validate_inputs
 
@@ -49,7 +52,7 @@ class _Tape:
     def operand(self, value) -> Expr:
         """A value in arithmetic, where a loop index is a real number."""
         expr = self.expression(value)
-        return Unary("real", expr) if expr.sort is INT else expr
+        return Unary("real", expr) if isinstance(expr.sort, Below) else expr
 
     def expression(self, value) -> Expr:
         if self.closed or _active.get() is not self:
@@ -136,23 +139,36 @@ class _Proxy:
         raise TypeError("symbolic values cannot control Python branches")
 
     def __getitem__(self, index):
-        """The entry x[i] at a loop's index and, in an invariant, x[:i]."""
+        """The entry x[i] or row M[i] at a loop's index and, in an invariant, x[:i]."""
         tape = self._recorder
         vector = tape.operand(self)
-        if vector.sort != Vector("n"):
-            raise TypeError("only vectors of length n have entries at a loop index")
+        if not named(vector.sort):
+            raise TypeError("only arrays with named sizes have entries at a loop index")
+        if isinstance(index, tuple):
+            if len(index) != len(shape_of(vector.sort)):
+                raise TypeError("expected one loop index per axis")
+            value = self
+            for k in index:
+                value = value[k]
+            return value
         if isinstance(index, slice):
             from .loops import prefix
 
             return prefix(tape, self, index)
-        if not isinstance(index, _Proxy) or index._var.sort is not INT:
-            raise TypeError("a vector of length n is read at the index of a loop")
+        if not isinstance(index, _Proxy) or not isinstance(index._var.sort, Below):
+            raise TypeError("an array with named sizes is read at the index of a loop")
         return tape.record(At(vector, tape.expression(index)))
 
     @property
     def shape(self):
         """The lengths of the axes, as in NumPy: x.shape[0] is n."""
-        return (self._axiom_length(),) if self._var.sort == Vector("n") else ()
+        axes = range(len(shape_of(self._var.sort)))
+        return tuple(self._axiom_length(k) for k in axes)
+
+    @property
+    def T(self):
+        """The transpose, as in NumPy."""
+        return self._recorder.record(Transpose(self._recorder.operand(self)))
 
     def _binary(self, op, other, reverse=False):
         if hasattr(other, "_axiom_prefix"):
@@ -204,8 +220,12 @@ class _Proxy:
             return self
         return self._recorder.record(Unary(op, self._recorder.operand(self)))
 
-    def _axiom_length(self):
-        return self._recorder.record(Length(self._recorder.operand(self)))
+    def _axiom_length(self, axis=None):
+        """The size of an axis, or the number of entries."""
+        arg = self._recorder.operand(self)
+        if axis is None and isinstance(arg.sort, Matrix):
+            return self._axiom_length(0) * self._axiom_length(1)
+        return self._recorder.record(Length(arg, axis or 0))
 
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""
@@ -213,19 +233,26 @@ class _Proxy:
             if hasattr(arg, "_axiom_prefix"):
                 return arg._axiom_apply(name, args)
         operands = tuple(map(self._recorder.operand, args))
-        if any(a.sort not in (REAL, BOOL, Vector("n"), Mask("n")) for a in operands):
-            # Captured programs apply functions to scalars and vectors of length n.
-            raise TypeError(f"{name} expects scalars or vectors of length n")
+        if any(
+            a.sort not in (REAL, BOOL)
+            and not named(a.sort)
+            and not isinstance(a.sort, Mask)
+            for a in operands
+        ):
+            # Captured programs apply functions to scalars and to named sizes.
+            raise TypeError(f"{name} expects scalars or arrays with named sizes")
         return self._recorder.record(Pointwise(name, operands))
 
     def __matmul__(self, other):
         a, b = self._recorder.operand(self), self._recorder.operand(other)
-        if a.sort != Vector("n") or b.sort != a.sort:
+        if isinstance(a.sort, Matrix) or isinstance(b.sort, Matrix):
+            return self._recorder.record(Binary("matmul", a, b))
+        if not named(a.sort) or b.sort != a.sort:
             raise TypeError("dot product expects two vectors of the same length")
         return (self * other)._axiom_sum()
 
     def __pow__(self, exponent):
-        if self._var.sort == Vector("n") and type(exponent) is int and exponent == 2:
+        if named(self._var.sort) and type(exponent) is int and exponent == 2:
             return self * self
         base = self._recorder.operand(self)
         if base.sort is not REAL:
@@ -305,10 +332,8 @@ def capture(fn, inputs: tuple[Var, ...]) -> Program:
     ordinary Python helpers are inlined and carry no independent contract.
     """
     validate_inputs(inputs)
-    if any(x.sort not in (REAL, Vector("n")) for x in inputs):
-        raise TypeError(
-            "capture expects real scalars or vectors with shared symbolic length"
-        )
+    if any(x.sort is not REAL and not named(x.sort) for x in inputs):
+        raise TypeError("capture expects real scalars or arrays with named sizes")
     tape = _Tape()
     token = _active.set(tape)
     try:

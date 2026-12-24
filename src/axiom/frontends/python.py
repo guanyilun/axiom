@@ -12,10 +12,10 @@ from ..array_ops import size as vector_size
 from ..array_ops import sum as vector_sum
 from ..core import (
     BOOL,
-    INT,
     REAL,
     Apply,
     At,
+    Below,
     Binary,
     Cond,
     Constant,
@@ -25,6 +25,7 @@ from ..core import (
     Let,
     Loop,
     Mask,
+    Matrix,
     Pointwise,
     Power,
     Rearrange,
@@ -32,13 +33,13 @@ from ..core import (
     Tuple,
     Unary,
     Var,
-    Vector,
     condition,
+    named,
     shape_of,
 )
 from ..program import Program
 from ..shapes import SHAPINGS, Shaping, record, take
-from .loops import fori_loop, literal_steps, scan
+from .loops import fori_loop, literal_steps, loop_index, scan
 from .tracing import cond, constant_calls
 
 
@@ -155,12 +156,21 @@ class _Recorded:
         return self._wrap(self._build(Unary, {"op": op}, [node]))
 
     def _axiom_length(self):
-        return self._wrap(self._build(Length, {}, [self.pair]))
+        node = self.pair
+        if isinstance(node, Expr) and isinstance(node.sort, Matrix):
+            # The number of entries, as numpy.size.
+            return self._wrap(Binary("mul", Length(node), Length(node, 1)))
+        rows = self._wrap(self._build(Length, {}, [node]))
+        array = None if isinstance(node, Expr) else node[0]
+        if array is not None and len(shape_of(array.sort)) == 2:
+            flipped = self._build(Transpose, {}, [node])
+            return rows * self._wrap(self._build(Length, {}, [flipped]))
+        return rows
 
     def _axiom_shape(self):
         node = self.pair if isinstance(self.pair, Expr) else self.pair[0]
         shape = shape_of(node.sort)
-        if "n" in shape:
+        if any(isinstance(d, str) for d in shape):
             raise TypeError("expected an array of fixed size")
         return shape
 
@@ -421,9 +431,11 @@ def _read(fn, parameters, on_call) -> SourceTree:
     from ..backends.interpret import RELATIONS
 
     source, names, body = _parse(fn)
-    vector = Vector("n")
-    allowed = (REAL,) if on_call is not None else (REAL, vector)
-    if any(not isinstance(p, Var) or p.sort not in allowed for p in parameters):
+    if any(
+        not isinstance(p, Var)
+        or (p.sort is not REAL and (on_call is not None or not named(p.sort)))
+        for p in parameters
+    ):
         raise TypeError("unsupported parameter sort")
     if len(set(parameters)) != len(parameters):
         raise ValueError("parameters must have distinct identities")
@@ -511,7 +523,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
             raise TypeError(
                 f"expected one value at line {node.lineno}: {ast.unparse(node)}"
             )
-        return Unary("real", value) if value.sort is INT else value
+        return Unary("real", value) if isinstance(value.sort, Below) else value
 
     def leaves(value):
         if isinstance(value, tuple):
@@ -555,13 +567,17 @@ def _read(fn, parameters, on_call) -> SourceTree:
                         for other in reversed(rest):
                             chosen[0] = Let(Var("unused", other.sort), other, chosen[0])
                         return rebuilt(whole[k], iter(chosen))
-                    if isinstance(index, ast.Name):
-                        at = env.get(index.id)
-                        if isinstance(at, Var) and at.sort is INT:
-                            return At(scalar(whole, value), at)
-                    raise ValueError(
-                        f"unsupported index at line {node.lineno}: {ast.unparse(node)}"
-                    )
+                    indices = index.elts if isinstance(index, ast.Tuple) else [index]
+                    entry = scalar(whole, value)
+                    for k in indices:
+                        at = env.get(k.id) if isinstance(k, ast.Name) else None
+                        if not isinstance(at, Var) or not isinstance(at.sort, Below):
+                            raise ValueError(  # noqa: TRY004  Unsupported source.
+                                f"unsupported index at line {node.lineno}:"
+                                f" {ast.unparse(node)}"
+                            )
+                        entry = At(entry, at)
+                    return entry
         return read(node, path)
 
     def integer(node):
@@ -571,23 +587,25 @@ def _read(fn, parameters, on_call) -> SourceTree:
         return literals.get(value) if isinstance(value, Var) else value
 
     def length_of(node, path):
-        """The vector whose length this is, or None."""
+        """The length of an axis this expression stands for, or None."""
         match node:
             case ast.Name(id=name) if isinstance(env.get(name), Var):
-                value = lengths.get(env[name])
-                return value.arg if value is not None else None
+                return lengths.get(env[name])
             case ast.Subscript(
                 value=ast.Attribute(value=arg, attr="shape"),
-                slice=ast.Constant(value=0),
+                slice=ast.Constant(value=int(axis)),
             ):
-                return read(arg, path)
+                return Length(read(arg, path), axis)
             case ast.Call(func=func, args=[arg], keywords=[]) if (
                 target(func) is vector_size
                 or isinstance(func, ast.Name)
                 and func.id == "len"
                 and target(func) is None
             ):
-                return read(arg, path)
+                array = read(arg, path)
+                if target(func) is vector_size and isinstance(array.sort, Matrix):
+                    return None
+                return Length(array)
         return None
 
     def counted(node, path):
@@ -595,7 +613,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
         start = evaluate(init, path + (1,))
         if isinstance(upper, ast.Name) and isinstance(env.get(upper.id), Var):
             index = env[upper.id]
-            stop = index if index.sort is INT else length_of(upper, path + (0,))
+            inner = isinstance(index.sort, Below)
+            stop = index if inner else length_of(upper, path + (0,))
         else:
             stop = length_of(upper, path + (0,))
         if stop is None:
@@ -630,9 +649,11 @@ def _read(fn, parameters, on_call) -> SourceTree:
         start = evaluate(init, path + (1,))
         arrays = evaluate(xs, path + (0,))
         given = leaves(arrays)
-        if not given or any(not isinstance(a, Expr) or a.sort != vector for a in given):
-            raise TypeError("scan runs over vectors of length n")
-        temps = [Var("xs", vector) for _ in given]
+        if not given or any(
+            not isinstance(a, Expr) or not named(a.sort) for a in given
+        ):
+            raise TypeError("scan runs over arrays with named sizes")
+        temps = [Var("xs", a.sort) for a in given]
         around = list(zip(temps, given, strict=True))
 
         def step(index, state):
@@ -642,7 +663,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 raise ValueError(f"scan at line {node.lineno} returns (carry, output)")
             return bound, *result
 
-        results = loop(temps[0], start, step, body)
+        results = loop(Length(temps[0]), start, step, body)
         fresh = (closed(around, e) for e in leaves(results))
         return rebuilt(results, fresh)
 
@@ -651,7 +672,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
         init = tuple(scalar(e, node) for e in leaves(start))
         if any(e.sort is not REAL for e in init):
             raise TypeError("a loop carries a real scalar or a tuple of them")
-        index = Var("i", INT)
+        index = Var("i", loop_index(stop))
         states = tuple(Var(f"s{k}", REAL) for k in range(len(init)))
         bound, value, y = body(index, rebuilt(start, iter(states)))
         if _form(value) != _form(start):
@@ -708,10 +729,12 @@ def _read(fn, parameters, on_call) -> SourceTree:
             case ast.Name(id=name) if name in env:
                 return scalar(env[name], node)
             case ast.Subscript(value=ast.Attribute(attr="shape")) if on_call is None:
-                counted = length_of(node, path + (0,))
-                if counted is None:
-                    raise ValueError("a vector of length n has the one length shape[0]")
-                return Length(counted)
+                length = length_of(node, path + (0,))
+                if length is None:
+                    raise ValueError("expected a literal axis of shape")
+                return length
+            case ast.Attribute(value=arg, attr="T") if on_call is None:
+                return Transpose(read(arg, path + (0,)))
             case ast.Call() | ast.Subscript() if on_call is None and (
                 isinstance(node, ast.Subscript)
                 or target(node.func) in (fori_loop, scan)
@@ -741,7 +764,10 @@ def _read(fn, parameters, on_call) -> SourceTree:
             case ast.Call(func=func, args=[arg], keywords=[]) if (
                 on_call is None and target(func) is vector_size
             ):
-                return Length(read(arg, path + (0,)))
+                array = read(arg, path + (0,))
+                if isinstance(array.sort, Matrix):
+                    return Binary("mul", Length(array), Length(array, 1))
+                return Length(array)
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.composite(target(func)) is not None
             ):
@@ -788,17 +814,24 @@ def _read(fn, parameters, on_call) -> SourceTree:
             ):
                 function = ops.of(target(func))
                 values = tuple(read(a, path + (k,)) for k, a in enumerate(args))
-                if any(v.sort not in (REAL, BOOL, vector, Mask("n")) for v in values):
-                    # Captured programs apply functions to scalars and vectors of length n.
+                if any(
+                    v.sort not in (REAL, BOOL)
+                    and not named(v.sort)
+                    and not isinstance(v.sort, Mask)
+                    for v in values
+                ):
+                    # Captured programs apply functions to scalars and named sizes.
                     raise TypeError(
-                        f"{function.name} expects scalars or vectors of length n"
+                        f"{function.name} expects scalars or arrays with named sizes"
                     )
                 return Pointwise(function.name, values)
             case ast.BinOp(left=a, op=ast.MatMult(), right=b):
                 mark(node, path + (0,))
                 left = read(a, path + (0, 0))
                 right = read(b, path + (0, 1))
-                if left.sort != vector or right.sort != vector:
+                if isinstance(left.sort, Matrix) or isinstance(right.sort, Matrix):
+                    return Binary("matmul", left, right)
+                if not named(left.sort) or right.sort != left.sort:
                     raise TypeError("dot product expects two symbolic vectors")
                 return Unary("sum", Binary("mul", left, right))
             case ast.Constant(value=value) if type(value) in (int, float):
@@ -807,8 +840,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 return Unary("neg", read(child, path + (0,)))
             case ast.BinOp(left=a, op=ast.Pow(), right=ast.Constant(value=n)):
                 base = read(a, path + (0,))
-                if base.sort == vector and type(n) is int and n == 2:
-                    temp = Var("base", vector)
+                if named(base.sort) and type(n) is int and n == 2:
+                    temp = Var("base", base.sort)
                     mark(node, path + (1,))
                     mark(a, path + (1, 0))
                     mark(a, path + (1, 1))
@@ -1217,8 +1250,10 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 return build(Unary, {"op": "sum"}, args)
             if child is vector_size:
                 if operators or len(args) != 1:
-                    raise TypeError("size expects one vector")
-                return build(Length, {}, args)
+                    raise TypeError("size expects one array")
+                if dry:
+                    return None, None
+                return _Recorded(*args, build, binary, ARITHMETIC)._axiom_length().pair
             defined = ops.composite(child)
             if defined is not None:
                 if operators:

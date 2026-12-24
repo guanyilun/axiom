@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .arrays import Index, Length, Rearrange, Tuple
+from .arrays import Index, Length, Rearrange, Transpose, Tuple
 from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
@@ -20,7 +20,7 @@ from .expressions import (
 )
 from .loops import At, Loop
 from .traversal import fold
-from .types import BOOL, REAL, Mask, Matrix, Vector
+from .types import BOOL, REAL, Mask, Matrix, Vector, named
 
 
 def obligations(expr: Expr) -> tuple[Expr, ...]:
@@ -72,7 +72,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return children[0] + children[1]
     if isinstance(expr, Rearrange):
         return tuple(c for child in children for c in child)
-    if isinstance(expr, Power | Length):
+    if isinstance(expr, Power | Length | Transpose):
         return children[0]
     if isinstance(expr, Unary):
         if expr.op == "expect":
@@ -92,7 +92,7 @@ def _everywhere(predicate: Expr) -> Expr:
 
 
 def _lift(expr: Expr, arrays: dict) -> Expr:
-    """Put vectors in place of scalar variables, so conditions hold per entry."""
+    """Put arrays in place of scalar variables, so conditions hold per entry."""
 
     def step(node, children):
         if isinstance(node, Var):
@@ -109,7 +109,7 @@ def _entrywise(domain, expr: Pointwise) -> tuple[Expr, ...]:
     sort = expr.sort
     if sort is REAL:
         indices = (None,)
-    elif sort == Vector("n"):
+    elif named(sort):
         # State the condition on scalars, then at every entry at once.
         entries = tuple(
             Var(f"t{k}", BOOL if isinstance(a.sort, Mask) else REAL)

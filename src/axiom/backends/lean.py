@@ -7,9 +7,9 @@ from importlib.resources import files
 from .. import ops
 from ..core import (
     BOOL,
-    INT,
     REAL,
     At,
+    Below,
     Binary,
     Cond,
     Constant,
@@ -23,11 +23,15 @@ from ..core import (
     Power,
     Product,
     Require,
+    Transpose,
     Tuple,
     Unary,
     Var,
     Vector,
+    named,
     obligations,
+    shape_of,
+    size_names,
 )
 
 IMPORTS = "import Mathlib.Basic.Real.Basic\n"
@@ -46,8 +50,15 @@ _SYMBOLS = {
 }
 
 
-_VECTOR = Vector("n")
-_MASK = Mask("n")
+def size_text(size: int | str) -> str:
+    """A size as Lean text. Other names than n cannot clash with n_..."""
+    return size if size == "n" else f"n_{size}" if isinstance(size, str) else str(size)
+
+
+def _is_array(sort) -> bool:
+    return named(sort) or (
+        isinstance(sort, Mask) and all(isinstance(d, str) for d in shape_of(sort))
+    )
 
 
 def _sort(sort):
@@ -55,15 +66,33 @@ def _sort(sort):
         return "ℝ"
     if sort is BOOL:
         return "Prop"
-    if sort == _VECTOR:
-        return "Fin n → ℝ"
-    if sort == _MASK:
-        return "Fin n → Prop"
-    if sort is INT:
+    if _is_array(sort):
+        axes = " → ".join(f"Fin {size_text(d)}" for d in shape_of(sort))
+        return f"{axes} → {'Prop' if isinstance(sort, Mask) else 'ℝ'}"
+    if isinstance(sort, Below):
         return "ℕ"
     if isinstance(sort, Product) and all(s is REAL for s in sort.items):
         return " × ".join("ℝ" for _ in sort.items)
     raise TypeError("unsupported Lean sort")
+
+
+def _bound(sort) -> list[str]:
+    """A variable per axis of an array, with its range."""
+    axes = zip("ij", shape_of(sort), strict=False)
+    return [f"{i} : Fin {size_text(d)}" for i, d in axes]
+
+
+def _entries(sort, body: str) -> str:
+    """The array whose entry at i, or at i and j, is body."""
+    bound = _bound(sort)
+    if len(bound) == 1:
+        return f"(fun {bound[0]} => {body})"
+    return f"(fun {' '.join(f'({b})' for b in bound)} => {body})"
+
+
+def _over(symbol: str, sort, body: str) -> str:
+    """A sum or quantifier over every entry."""
+    return f"({' '.join(f'{symbol} {b},' for b in _bound(sort))} {body})"
 
 
 def state_terms(states: tuple[Var, ...], name: str) -> dict[Var, str]:
@@ -79,7 +108,7 @@ def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ..
     """A loop's bound, initial state, step function and state type."""
     k, s = f"k{depth}", f"s{depth}"
     inner = {**env, node.index: k, **state_terms(node.states, s)}
-    stop = env[node.stop] if node.stop.sort is INT else "n"
+    stop = env[node.stop] if isinstance(node.stop, Var) else size_text(node.stop.size)
     init = ", ".join(_term(e, env, depth) for e in node.init)
     kind = " × ".join("ℝ" for _ in node.states)
     step = _term(node.step, inner, depth + 1)
@@ -107,7 +136,7 @@ def _loop(node: Loop, env, depth) -> str:
         return after(stop)
     if node.sort is BOOL:
         return f"(∀ {k} : ℕ, {k} < {stop} → {after(k)})"
-    return f"(fun i : Fin n => (fun ({k} : ℕ) => {after(k)}) (i : ℕ))"
+    return _entries(node.sort, f"(fun ({k} : ℕ) => {after(k)}) (i : ℕ)")
 
 
 def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
@@ -117,9 +146,10 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         return _term(arg, env, depth)
 
     def entry(arg):
-        """The operand at index i; a scalar is the same at every entry."""
-        term = child(arg)
-        return f"(({term}) i)" if arg.sort in (_VECTOR, _MASK) else term
+        """The operand at the bound indices; a scalar is the same at every entry."""
+        if not _is_array(arg.sort):
+            return child(arg)
+        return f"(({child(arg)}) {'i j'[: 2 * len(shape_of(arg.sort)) - 1]})"
 
     match node:
         case Var():
@@ -153,44 +183,65 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({child(node.arg)} : ℝ)"
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
-        case Length() if node.arg.sort == _VECTOR:
-            return "(n : ℝ)"
         case Length():
-            return f"({node.arg.sort.length} : ℝ)"
+            return f"({size_text(node.size)} : ℝ)"
+        case Transpose():
+            return (
+                child(node.arg)
+                if isinstance(node.arg.sort, Vector)
+                else f"(AxiomMatrix.T {child(node.arg)})"
+            )
+        case Binary(op="matmul"):
+            return _product(node, child, entry)
         case Unary(op="sum"):
-            return f"(∑ i : Fin n, ({child(node.arg)}) i)"
-        case Unary(op="neg") if node.sort == _VECTOR:
-            return f"(fun i : Fin n => -(({child(node.arg)}) i))"
+            return _over("∑", node.arg.sort, entry(node.arg))
+        case Unary(op="neg") if named(node.sort):
+            return _entries(node.sort, f"-{entry(node.arg)}")
         case Unary(op="neg"):
             return f"(-{child(node.arg)})"
         case Unary(op="all"):
-            return f"(∀ i : Fin n, {entry(node.arg)})"
+            return _over("∀", node.arg.sort, entry(node.arg))
         case Unary(op="any"):
-            return f"(∃ i : Fin n, {entry(node.arg)})"
-        case Unary(op="not") if node.sort == _MASK:
-            return f"(fun i : Fin n => ¬ {entry(node.arg)})"
+            return _over("∃", node.arg.sort, entry(node.arg))
+        case Unary(op="not") if _is_array(node.sort):
+            return _entries(node.sort, f"¬ {entry(node.arg)}")
         case Unary(op="not"):
             return f"(¬ {child(node.arg)})"
         case Pointwise() if node.sort is REAL:
             return ops.get(node.name).lean_text(*map(child, node.args))
-        case Pointwise() if node.sort == _VECTOR:
+        case Pointwise() if named(node.sort):
             text = ops.get(node.name).lean_text(*map(entry, node.args))
-            return f"(fun i : Fin n => {text})"
-        case Entrywise():
-            return f"(fun i : Fin n => {entry(node.left)} {_SYMBOLS[node.op]} {entry(node.right)})"
-        case Binary() if node.sort == _VECTOR:
-            return f"(fun i : Fin n => {entry(node.left)} {_SYMBOLS[node.op]} {entry(node.right)})"
+            return _entries(node.sort, text)
+        case Entrywise() | Binary() if _is_array(node.sort):
+            body = f"{entry(node.left)} {_SYMBOLS[node.op]} {entry(node.right)}"
+            return _entries(node.sort, body)
         case Binary():
             return f"({child(node.left)} {_SYMBOLS[node.op]} {child(node.right)})"
         case _:
             raise TypeError(f"unsupported Lean expression: {type(node).__name__}")
 
 
+def _product(node, child, entry) -> str:
+    """A matrix product, or the sum that is a dot product."""
+    a, b = node.left, node.right
+    if isinstance(a.sort, Vector) and isinstance(b.sort, Vector):
+        return _over("∑", a.sort, f"({entry(a)} * {entry(b)})")
+    if isinstance(a.sort, Vector):
+        return f"(AxiomMatrix.mulVec (AxiomMatrix.T {child(b)}) {child(a)})"
+    name = "mulVec" if isinstance(b.sort, Vector) else "mul"
+    return f"(AxiomMatrix.{name} {child(a)} {child(b)})"
+
+
+def size_arguments(parameters) -> str:
+    """The sizes a definition over these parameters takes before them."""
+    names = size_names(p.sort for p in parameters)
+    return "".join(f" {size_text(d)}" for d in names)
+
+
 def binders(parameters):
     """Use the same length and argument order in definitions and theorems."""
-    symbolic = any(p.sort == _VECTOR for p in parameters)
-    params = "(n : ℕ)" if symbolic else ""
-    args = " n" if symbolic else ""
+    args = size_arguments(parameters)
+    params = " ".join(f"({d} : ℕ)" for d in args.split())
     for i, var in enumerate(parameters):
         params += f" (x{i} : {_sort(var.sort)})"
         args += f" x{i}"
@@ -199,7 +250,10 @@ def binders(parameters):
 
 def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Generate a pair of definitions for use inside a caller-owned Lean namespace."""
-    if any(not isinstance(p, Var) or p.sort not in (REAL, _VECTOR) for p in parameters):
+    if any(
+        not isinstance(p, Var) or (p.sort is not REAL and not named(p.sort))
+        for p in parameters
+    ):
         raise TypeError("expected real scalar or vector parameters")
     env = {p: f"x{i}" for i, p in enumerate(parameters)}
     if len(env) != len(parameters):
@@ -258,7 +312,7 @@ def branch_proofs(text: str) -> str:
 def entrywise_proofs(text: str) -> str:
     """Equality alternatives that use conditions per entry, such as
     ∀ i, 0 < x i: compare vectors at entry i, and sums term by term."""
-    if "Fin n" not in text:
+    if "Fin " not in text:
         return ""
     lemmas = ops.lemmas_for(text)
     grind = _grind(lemmas)
@@ -268,7 +322,7 @@ def entrywise_proofs(text: str) -> str:
     )
     return (
         " | ((try dsimp only at *); first"
-        f" | (funext i; {entry})"
+        f" | (funext i; {entry}) | (funext i j; {entry})"
         " | ((try simp only [← Finset.sum_add_distrib, ← Finset.sum_sub_distrib]);"
         f" apply Finset.sum_congr rfl; intro i _; {entry})"
         # all and any as conditions of where.
@@ -290,14 +344,100 @@ def domain_tactic(lemmas=()) -> str:
         # A sum of positive terms over Fin n is positive when 0 < n holds.
         " | (apply Finset.sum_pos (fun i _ => by positivity);"
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
-        " (by exact_mod_cast (by assumption : (0 : ℝ) < (n : ℝ)))))"
+        " ((Nat.cast_pos (α := ℝ)).mp (by assumption))))"
         " | (simp_all <;> grind) | grind"
-        " | ((try dsimp only at *); intro i;"
+        " | ((try dsimp only at *); intros;"
         f" first | positivity | {_grind(lemmas)} | nlinarith))"
     )
 
 
 DOMAIN = domain_tactic()
+
+# Products distribute over sums, scalars move out, and factors associate to the
+# right, so equal matrix polynomials get equal terms.
+_MATRIX_FORMS = ", ".join(
+    f"AxiomMatrix.{name}"
+    for name in [
+        "T_T",
+        "T_add",
+        "T_sub",
+        "T_neg",
+        "T_smul",
+        "T_smul_right",
+        "T_mul",
+        "mul_mul",
+        "mul_mulVec",
+        "mul_add",
+        "mul_sub",
+        "add_mul",
+        "sub_mul",
+        "mul_neg",
+        "neg_mul",
+        "mul_smul",
+        "mul_smul_right",
+        "smul_mul",
+        "smul_mul_right",
+        "mulVec_add",
+        "mulVec_sub",
+        "add_mulVec",
+        "sub_mulVec",
+        "mulVec_neg",
+        "neg_mulVec",
+        "mulVec_smul",
+        "mulVec_smul_right",
+        "smul_mulVec",
+        "smul_mulVec_right",
+    ]
+)
+_MATRIX_SUMS = (
+    "AxiomMatrix.mul, AxiomMatrix.mulVec, AxiomMatrix.T, Finset.sum_mul,"
+    " Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_sub_distrib,"
+    " Finset.sum_neg_distrib"
+)
+
+
+def matrix_proofs(text: str) -> str:
+    """Equality alternatives for matrices of any size: normal forms of products,
+    then the sums they stand for, exchanging the order of summation."""
+    if "AxiomMatrix." not in text and " j" not in text:
+        return ""
+    entries = "first | (funext i j) | (funext i) | skip"
+    match = (
+        "first | rfl | ring1 | exact Finset.sum_comm"
+        " | (apply Finset.sum_congr rfl; intro _ _; ring1)"
+        " | (refine Finset.sum_congr rfl fun _ _ => Finset.sum_congr rfl fun _ _ => ?_;"
+        " ring1)"
+        " | (rw [Finset.sum_comm];"
+        " refine Finset.sum_congr rfl fun _ _ => Finset.sum_congr rfl fun _ _ => ?_;"
+        " ring1)"
+    )
+    # ring_nf may order the factors of equal summands differently in two sums.
+    ordered = (
+        f"((try ring_nf) <;> (try simp only [{_SUM_FACTS}]) <;>"
+        " (try simp only [mul_comm, mul_left_comm, mul_assoc]) <;> ring1)"
+    )
+    proofs = ""
+    if "AxiomMatrix." in text:
+        across = (
+            "AxiomMatrix.dot_mulVec, _root_.mul_add, _root_.mul_sub, _root_.add_mul,"
+            " _root_.sub_mul, Finset.sum_add_distrib, Finset.sum_sub_distrib"
+        )
+        without = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
+        for forms in (
+            _MATRIX_FORMS,
+            f"{_MATRIX_FORMS}, {without}",
+            f"{_MATRIX_FORMS}, {across}",
+        ):
+            proofs += (
+                f" | ((try dsimp only at *); (simp only [{forms}]) <;> ({entries}) <;>"
+                f" (try simp only [AxiomMatrix.T_apply]) <;> ({match} | {SUM_ALGEBRA}"
+                f" | {ordered}))"
+            )
+    proofs += (
+        f" | ((try dsimp only at *); ({entries});"
+        f" (try simp only [{_MATRIX_SUMS}]) <;> ({match}))"
+    )
+    return proofs
 
 
 def function_proofs(text: str) -> str:
@@ -335,8 +475,8 @@ TACTIC_IMPORTS = {
 }
 
 
-# Modules of proofs/loops.lean.
-LOOP_IMPORTS = (
+# Modules of proofs/loops.lean and proofs/matrices.lean.
+LIBRARY_IMPORTS = (
     "Mathlib.Algebra.BigOperators.Fin",
     "Mathlib.Tactic.Ring",
 )
@@ -344,7 +484,7 @@ LOOP_IMPORTS = (
 
 def imports_for(parameters):
     imports = IMPORTS
-    if any(isinstance(p, Var) and p.sort == _VECTOR for p in parameters):
+    if any(isinstance(p, Var) and named(p.sort) for p in parameters):
         imports += "import Mathlib.Data.Fintype.Basic\n"
         imports += "import Mathlib.Data.Fintype.Card\n"
         imports += "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n"
@@ -367,9 +507,14 @@ def with_function_imports(source: str) -> str:
         f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
     )
     library = ops.libraries_for(source) if "namespace AxiomFn" not in source else ""
+    wanted = []
     if "AxiomLoop." in source and "namespace AxiomLoop" not in source:
-        library += files("axiom").joinpath("proofs/loops.lean").read_text("utf-8")
-        for module in LOOP_IMPORTS:
+        wanted.append("loops")
+    if "AxiomMatrix." in source and "namespace AxiomMatrix" not in source:
+        wanted.append("matrices")
+    for name in wanted:
+        library += files("axiom").joinpath(f"proofs/{name}.lean").read_text("utf-8")
+        for module in LIBRARY_IMPORTS:
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"
     if not extra and not library:

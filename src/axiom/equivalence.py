@@ -6,8 +6,7 @@ from dataclasses import dataclass, replace
 
 from .backends.interpret import Context, conditions, evaluate
 from .backends.lean import with_function_imports
-from .core import REAL, Operator, Var
-from .core import Vector as VectorSort
+from .core import REAL, Operator, Var, array_of
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
 from .helpers import helper
@@ -23,10 +22,12 @@ class _Shape:
     symmetric: bool = False
 
     def __post_init__(self):
-        if self.dims == ("n",):
+        if self.dims and all(isinstance(n, str) for n in self.dims):
+            if self.symmetric or not all(n.isidentifier() for n in self.dims):
+                raise ValueError("a named size is an identifier of a plain array")
             return
         if any(type(n) is not int or n <= 0 for n in self.dims):
-            raise ValueError("dimensions must be positive integers")
+            raise ValueError("dimensions must be all positive integers or all names")
 
 
 Real = _Shape(())
@@ -163,6 +164,8 @@ def _inputs(shapes):
             return Series.variable(fresh())
         if not shape.dims:
             return fresh()
+        if any(isinstance(d, str) for d in shape.dims):
+            raise ValueError("matrices and several named sizes need a program")
         if len(shape.dims) == 1:
             return tuple(fresh() for _ in range(shape.dims[0]))
         m, n = shape.dims
@@ -439,7 +442,7 @@ class SourceClaim:
 
 
 def source_claim(fn, ref, inputs=()) -> SourceClaim:
-    """The claim of an implementation of reals and vectors of length n, as programs.
+    """The claim of an implementation of reals and arrays with named sizes, as programs.
 
     Conditions per entry, such as the domain of log(x), and branches exist only
     in programs. Programs do not state claims about fixed sizes, postconditions
@@ -448,11 +451,11 @@ def source_claim(fn, ref, inputs=()) -> SourceClaim:
     if isinstance(fn, Theorem) or getattr(fn, "__axiom_ensures__", None) is not None:
         raise ValueError("programs have no postconditions")
     labels, shapes = _shapes(ref, inputs)
-    sorts = {(): REAL, ("n",): VectorSort("n")}
-    if any(s.dims not in sorts for s in shapes):
-        raise ValueError("programs take reals and vectors of length n")
+    if any(isinstance(d, int) for s in shapes for d in s.dims):
+        raise ValueError("programs take reals and arrays with named sizes")
     variables = tuple(
-        Var(k, sorts[s.dims]) for k, s in zip(labels, shapes, strict=True)
+        Var(k, array_of(s.dims) if s.dims else REAL)
+        for k, s in zip(labels, shapes, strict=True)
     )
     guard = getattr(fn, "__axiom_requires__", None)
     if guard is not None:

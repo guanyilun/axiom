@@ -43,6 +43,7 @@ CALLS = (
     "anp.diff(M)",
     "anp.outer(a, b)",
     "anp.outer(M, a)",
+    "anp.stack((anp.size(M), anp.size(a), anp.mean(M), anp.mean(M @ N.T)))",
     "a[1:]",
     "a[::-1]",
     "a[-2:]",

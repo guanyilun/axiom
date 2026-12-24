@@ -1,7 +1,7 @@
 """Loops of ``jax.lax`` in captured programs, and prefixes for their invariants."""
 
 from ..array_ops import symbolic
-from ..core import BOOL, INT, REAL, Length, Loop, Unary, Var, Vector
+from ..core import BOOL, REAL, Below, Length, Loop, Unary, Var, named
 from .tracing import _active, _Proxy, _Tape, capturing
 
 # A loop with a literal count is written out, one step after the other.
@@ -50,11 +50,10 @@ def fori_loop(lower, upper, body_fun, init_val):
         raise ValueError("a loop over a vector's length starts at 0")
     outer = upper._recorder
     stop = outer.expression(upper)
-    if stop.sort is not INT:
-        length = outer.lookup(stop)
-        if not isinstance(length, Length):
-            raise TypeError("a loop runs to a vector's length, such as x.shape[0]")
-        stop = length.arg
+    if not isinstance(stop.sort, Below):
+        stop = outer.lookup(stop)
+        if not isinstance(stop, Length):
+            raise TypeError("a loop runs to an array's length, such as x.shape[0]")
     final, _ = _loop(outer, stop, lambda i, value: (body_fun(i, value), None), init_val)
     return final
 
@@ -62,8 +61,8 @@ def fori_loop(lower, upper, body_fun, init_val):
 def scan(f, init, xs, length=None):
     """The final carry and the outputs of ``carry, y = f(carry, x)`` over xs.
 
-    As ``jax.lax.scan``. In a captured program xs is a vector of length n or a
-    tuple of them, the carry is a real scalar or a tuple of them, and y is
+    As ``jax.lax.scan``. In a captured program xs is a vector, a matrix, whose
+    rows are the steps' x, or a tuple of them. Their sizes are names. The carry is a real scalar or a tuple of them, and y is
     None, a real scalar or a tuple of them.
     """
     arrays = _leaves(xs)
@@ -90,15 +89,24 @@ def scan(f, init, xs, length=None):
         return carry, None if all(y is None for y in outputs) else tuple(outputs)
     if length is not None:
         raise TypeError("scan takes its length from its vectors")
-    if not all(symbolic(a) and a._var.sort == Vector("n") for a in arrays):
-        raise TypeError("scan runs over vectors of length n")
+    if not all(symbolic(a) and named(a._var.sort) for a in arrays):
+        raise TypeError("scan runs over arrays with named sizes")
     outer = arrays[0]._recorder
     entries = tuple(xs) if isinstance(xs, (tuple, list)) else None
 
     def body(i, carry):
         return f(carry, xs[i] if entries is None else tuple(a[i] for a in entries))
 
-    return _loop(outer, outer.expression(arrays[0]), body, init)
+    return _loop(outer, Length(outer.expression(arrays[0])), body, init)
+
+
+def loop_index(stop) -> Below:
+    """The sort of the index of a loop to this length or enclosing index."""
+    if isinstance(stop, Var):
+        return stop.sort
+    if not isinstance(stop.size, str):
+        raise TypeError("a loop here runs over an axis with a named size")
+    return Below(stop.size)
 
 
 def _loop(outer: _Tape, stop, body, init):
@@ -108,7 +116,7 @@ def _loop(outer: _Tape, stop, body, init):
     if not starts or any(e.sort is not REAL for e in starts):
         raise TypeError("a loop carries a real scalar or a tuple of them")
     tape = _Tape(outer)
-    index = Var("i", INT)
+    index = Var("i", loop_index(stop))
     states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
     held = tuple(_Proxy(tape, s) for s in states)
     token = _active.set(tape)
@@ -219,7 +227,7 @@ def prefix(tape, vector, index: slice) -> _Prefix:
         index.start is not None
         or index.step is not None
         or not isinstance(stop, _Proxy)
-        or stop._var.sort is not INT
+        or not isinstance(stop._var.sort, Below)
     ):
         raise TypeError("an invariant takes the first i entries as x[:i]")
     return _Prefix(tape, stop, lambda i: vector[i])
@@ -231,7 +239,7 @@ def invariant(fn, loop: Loop, inputs: tuple[Var, ...]) -> tuple:
     Returns the index, the states and the condition. The index is n after the
     last step.
     """
-    index = Var("i", INT)
+    index = Var("i", loop.index.sort)
     states = tuple(Var(s.name, s.sort) for s in loop.states)
     tape = _Tape()
     tape.invariant = True

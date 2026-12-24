@@ -1,4 +1,4 @@
-"""Strict exact evaluation of real scalar and vector expressions and predicates."""
+"""Strict exact evaluation of real scalar and array expressions and predicates."""
 
 import operator
 from collections.abc import Mapping
@@ -7,9 +7,9 @@ from fractions import Fraction
 from .. import ops
 from ..core import (
     BOOL,
-    INT,
     REAL,
     At,
+    Below,
     Binary,
     Cond,
     Constant,
@@ -19,14 +19,17 @@ from ..core import (
     Let,
     Loop,
     Mask,
+    Matrix,
     Pointwise,
     Power,
     Product,
     Require,
+    Transpose,
     Tuple,
     Unary,
     Var,
-    Vector,
+    named,
+    shape_of,
 )
 from ..helpers import Call
 
@@ -58,29 +61,65 @@ def _rational(value):
     return Fraction(value)
 
 
+def _map(op, *args):
+    """Apply an operation at each entry of nested tuples and to scalars."""
+    if not any(isinstance(a, tuple) for a in args):
+        return op(*args)
+    size = next(len(a) for a in args if isinstance(a, tuple))
+    if any(isinstance(a, tuple) and len(a) != size for a in args):
+        raise ValueError("array sizes differ")
+    return tuple(
+        _map(op, *(a[k] if isinstance(a, tuple) else a for a in args))
+        for k in range(size)
+    )
+
+
+def _flat(value):
+    if isinstance(value, tuple):
+        return [entry for item in value for entry in _flat(item)]
+    return [value]
+
+
 def evaluate(
-    expr: Expr, values: Mapping[Var, Rational | tuple[Rational, ...]]
-) -> Fraction | tuple[Fraction, ...] | bool:
-    """Use exact inputs and enforce a shared length for all vector bindings."""
-    vector = Vector("n")
+    expr: Expr, values: Mapping[Var, Rational | tuple]
+) -> Fraction | tuple | bool:
+    """Use exact inputs, a matrix as a tuple of rows, and enforce one value for
+    each named size."""
     env = {}
-    n = None
+    sizes = {}
+
+    def bind(size, found):
+        if sizes.setdefault(size, found) != found:
+            raise ValueError("vector lengths differ")
+
+    def size_of(size):
+        if type(size) is int:
+            return size
+        if size not in sizes:
+            raise ValueError(f"no input determines the size {size}")
+        return sizes[size]
+
     for var, value in values.items():
         if not isinstance(var, Var):
             raise TypeError("expected input variables")
         if var.sort is REAL:
             env[var] = _rational(value)
-        elif var.sort == vector and isinstance(value, tuple):
-            if n is not None and n != len(value):
-                raise ValueError("vector lengths differ")
-            n = len(value)
-            env[var] = tuple(map(_rational, value))
+        elif named(var.sort) and isinstance(value, tuple):
+            rows, *cols = shape_of(var.sort)
+            bind(rows, len(value))
+            if any(isinstance(row, tuple) != bool(cols) for row in value):
+                raise TypeError("expected scalar or tuple of exact rationals")
+            for row in value if cols else ():
+                bind(cols[0], len(row))
+            env[var] = _map(_rational, value)
         else:
             raise TypeError("expected scalar or tuple of exact rationals")
 
     def visit(node, scope):
-        if node.sort not in (REAL, INT, BOOL, vector, Mask("n")) and not isinstance(
-            node.sort, Product
+        if (
+            node.sort not in (REAL, BOOL)
+            and not named(node.sort)
+            and not isinstance(node.sort, Product | Below | Mask)
         ):
             raise TypeError("unsupported exact sort")
         match node:
@@ -103,12 +142,14 @@ def evaluate(
                     raise DomainError("unsatisfied requirement")
                 return visit(node.value, scope)
             case Power():
-                base = visit(node.base, scope)
-                if isinstance(base, tuple):
-                    return tuple(b**node.exponent for b in base)
-                return base**node.exponent
+                return _map(lambda b: b**node.exponent, visit(node.base, scope))
             case Length():
-                return Fraction(len(visit(node.arg, scope)))
+                visit(node.arg, scope)
+                return Fraction(size_of(node.size))
+            case Transpose():
+                return transpose(visit(node.arg, scope), node.arg.sort)
+            case Binary(op="matmul"):
+                return product(node, scope)
             case At():
                 return visit(node.arg, scope)[visit(node.index, scope)]
             case Tuple():
@@ -118,18 +159,14 @@ def evaluate(
             case Unary(op="real"):
                 return Fraction(visit(node.arg, scope))
             case Unary(op="sum"):
-                return sum(visit(node.arg, scope), Fraction(0))
-            case Unary(op="neg") if node.sort == vector:
-                return tuple(-x for x in visit(node.arg, scope))
+                return sum(_flat(visit(node.arg, scope)), Fraction(0))
             case Unary(op="neg"):
-                return -visit(node.arg, scope)
+                return _map(operator.neg, visit(node.arg, scope))
             case Unary(op="all" | "any"):
                 test = all if node.op == "all" else any
-                return test(visit(node.arg, scope))
-            case Unary(op="not") if node.sort == Mask("n"):
-                return tuple(not x for x in visit(node.arg, scope))
+                return test(_flat(visit(node.arg, scope)))
             case Unary(op="not"):
-                return not visit(node.arg, scope)
+                return _map(operator.not_, visit(node.arg, scope))
             case Pointwise():
                 args = [visit(a, scope) for a in node.args]
                 try:
@@ -138,22 +175,38 @@ def evaluate(
                     raise DomainError(str(exc)) from exc
             case Binary() | Entrywise():
                 a, b = visit(node.left, scope), visit(node.right, scope)
-                if node.op == "div" and (0 in b if isinstance(b, tuple) else b == 0):
+                if node.op == "div" and 0 in _flat(b):
                     raise DomainError("division by zero")
                 op = _BINARY[node.op]
-                if node.sort in (vector, Mask("n")):
-                    left = a if isinstance(a, tuple) else (a,) * len(b)
-                    right = b if isinstance(b, tuple) else (b,) * len(a)
-                    return tuple(op(x, y) for x, y in zip(left, right, strict=True))
-                return op(a, b)
+                return op(a, b) if node.sort is BOOL else _map(op, a, b)
             case _:
                 raise TypeError(f"unsupported exact expression: {type(node).__name__}")
 
+    def transpose(value, sort):
+        if not isinstance(sort, Matrix):
+            return value
+        return tuple(tuple(row[j] for row in value) for j in range(size_of(sort.cols)))
+
+    def product(node, scope):
+        a, b = visit(node.left, scope), visit(node.right, scope)
+
+        def dot(x, y):
+            return sum((p * q for p, q in zip(x, y, strict=True)), Fraction(0))
+
+        if isinstance(node.right.sort, Matrix):
+            columns = transpose(b, node.right.sort)
+            if isinstance(node.left.sort, Matrix):
+                return tuple(tuple(dot(row, c) for c in columns) for row in a)
+            return tuple(dot(a, c) for c in columns)
+        if isinstance(node.left.sort, Matrix):
+            return tuple(dot(row, b) for row in a)
+        return dot(a, b)
+
     def loop(node, scope):
-        stop = visit(node.stop, scope)
+        stop = int(visit(node.stop, scope))
         states = tuple(visit(e, scope) for e in node.init)
         found = []
-        for k in range(len(stop) if isinstance(stop, tuple) else stop):
+        for k in range(stop):
             inner = {**scope, node.index: k}
             inner.update(zip(node.states, states, strict=True))
             if node.each:
