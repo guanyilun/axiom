@@ -3,7 +3,7 @@
 Start with the [first numerical check](README.md#try-it-in-python) or
 pick a question below. Run the commands from the repository root with
 your Python environment active. Most examples require [Lean](LIBRARY.md#lean-setup).
-Examples that compile or time kernels also require [JAX](LIBRARY.md#jax-execution).
+Examples that compile or time kernels also require [JAX](docs/jax.md#jax-execution).
 
 | Question | Walkthrough |
 |---|---|
@@ -16,7 +16,8 @@ Examples that compile or time kernels also require [JAX](LIBRARY.md#jax-executio
 | Can I reuse a proof after editing a helper? | [Incremental verification](#reuse-a-caller-proof-after-a-solver-edit) |
 | How can I optimize a computation? | [Rewrite rules](#teach-axiom-an-equality), [JAX compilation](#compile-verified-programs-with-jax) and [measured selection](#select-a-verified-jax-implementation) |
 
-See the [Python library guide](LIBRARY.md) for the public API and installation options.
+See the [guide](LIBRARY.md) for installation and the public API, and the
+[documentation index](docs/index.md) for everything else.
 
 ## Investigate a new algorithm
 
@@ -28,7 +29,7 @@ map made entirely of the second template.
 For templates `[1, 1, 1]` and `[-1, 0, 1]`, search finds mask `[1, 1, 0]`.
 Lean checks that the proposed universal property fails. Exact arithmetic
 gives the sequential residual `[0, 1/2, 1]`. A joint fit leaves zero.
-[Property discovery](LIBRARY.md#discover-properties-and-sufficient-conditions)
+[Property discovery](docs/discovery.md#discover-properties-and-sufficient-conditions)
 finds sufficient conditions for the sequential claim. Both fits must be
 defined for the proposed proof, and the search adds `u.T @ W @ v = 0`.
 Lean proves the resulting theorem. The full mask `[1, 1, 1]` satisfies
@@ -38,18 +39,18 @@ A separate Lean proof shows that joint fitting removes any input of the form
 
 Run `python -m examples.refinement` for a second question. Does fitting
 the second template preserve orthogonality to the first? Axiom finds a
-weighted inner product of 1/2 on the same mask and [refines the conjecture](LIBRARY.md#build-expressions-and-refine-a-conjecture)
+weighted inner product of 1/2 on the same mask and [refines the conjecture](docs/discovery.md#build-expressions-and-refine-a-conjecture)
 until Lean proves a conditional version.
 
-See [program capture and property queries](LIBRARY.md#capture-a-program)
+See [program capture and property queries](docs/operators.md#capture-a-program)
 for the API, search bounds and assumptions. The
-[conjecture example](LIBRARY.md#check-model-generated-conjectures) shows
+[conjecture example](docs/discovery.md#check-model-generated-conjectures) shows
 how to check model proposals alongside reusable property templates.
 
 ## Reason about an external transform
 
 Run `python -m examples.transform_contracts` to check a filter and
-reconstruction pipeline. With [external operator contracts](LIBRARY.md#external-operator-contracts),
+reconstruction pipeline. With [external operator contracts](docs/operators.md#external-operator-contracts),
 Lean checks the composition under a stated analysis–synthesis round-trip
 law on the filtered coefficients. The pipeline reports `CONDITIONAL` and
 lists the exact assumption in `report.external_laws`.
@@ -72,7 +73,7 @@ lemma, proves orthogonality for every real input when `V @ V.T = I`.
 This result covers the mathematical model. It leaves the NumPy implementation,
 complex inputs and numerical error for separate checks.
 
-Follow the [build and replay instructions](LIBRARY.md#use-an-external-lean-library)
+Follow the [build and replay instructions](docs/lean-libraries.md)
 to run both examples.
 
 ## Teach Axiom an equality
@@ -81,19 +82,19 @@ The [rewrite example](examples/rewrite.py) declares a theorem in Python,
 checks it in Lean and uses it to turn two applications of a shared linear map
 into one. The theorem is stated for rectangular matrices and applied to vectors
 in a different program. Run `python -m examples.rewrite` with JAX and Lean
-installed. See [local rewrite rules](LIBRARY.md#local-rewrite-rules) for
+installed. See [local rewrite rules](docs/rewrites.md#local-rewrite-rules) for
 search, side conditions and proof inspection.
 
 For arrays, [the weighted residual example](examples/array_rewrite.py)
 registers a sum-to-dot-product identity and applies it inside a larger
 objective. Run `python -m examples.array_rewrite` to check both proofs and
-audit the compiled result. See [array rules](LIBRARY.md#array-rewrite-rules).
+audit the compiled result. See [array rules](docs/rewrites.md#array-rewrite-rules).
 
 ## Help Lean close an open goal
 
 Run `python -m examples.proof_proposal` to see how an intermediate
 invertibility fact lets Lean prove matrix cancellation. The
-[proof proposal API](LIBRARY.md#propose-intermediate-facts) accepts a typed
+[proof proposal API](docs/discovery.md#propose-intermediate-facts) accepts a typed
 predicate or a JSON object referring to terms in the original contract.
 Each accepted fact is proved again inside the final theorem.
 
@@ -102,7 +103,7 @@ Each accepted fact is proved again inside the final theorem.
 Run `python -m examples.optimize` to compare two formulas for a squared
 difference. `ax.optimize` checks each rewrite with Lean, audits the compiled
 kernel on the supplied cases, and times only candidates that pass.
-The [selection guide](LIBRARY.md#select-a-measured-implementation) explains
+The [selection guide](docs/jax.md#select-a-measured-implementation) explains
 the search bound, timing method and numerical tolerances.
 
 ## Compile verified programs with JAX
@@ -139,8 +140,7 @@ print(jax.vmap(dot)(jnp.stack([x, 2*x])))  # [14, 56]
 The array frontend captures the straight-line program and its direct helper
 calls once. Lean translation, exact reference evaluation and JAX lowering use
 the same expression graph and preserve assignment order. Construct a new kernel after editing the source.
-`axiom.numpy` currently exposes `sum`. Use ordinary Python operators for the
-other supported array expressions.
+[Functions Axiom knows](docs/functions.md) lists what a kernel can call.
 
 For the [operator mapmaker](examples/mapmaker.py), provide the symbolic inputs
 when building the kernel. Vectors are column matrices of shape `(n, 1)`.
@@ -288,7 +288,7 @@ nonzero denominators, equality with the reference and the inequality using
 \(Q(t)-Q(r)=A(t-r)^2\). The guard is a premise. The caller remains
 responsible for establishing it on concrete data.
 
-- `ax.Vector["n"]` introduces one shared length quantified over the natural numbers. Other names, as in `ax.Matrix["m", "n"]`, introduce further sizes ([library guide](LIBRARY.md#use-matrices-and-several-sizes)). Use pointwise addition, subtraction, multiplication, literal powers from 0 through 16, inner products and `ax.sum`. Results can be scalar or vector-valued. Lean checks vector equality at every index. Symbolic expansion is bounded.
+- `ax.Vector["n"]` introduces one shared length quantified over the natural numbers. Other names, as in `ax.Matrix["m", "n"]`, introduce further sizes ([library guide](docs/programs.md#use-matrices-and-several-sizes)). Use pointwise addition, subtraction, multiplication, literal powers from 0 through 16, inner products and `ax.sum`. Results can be scalar or vector-valued. Lean checks vector equality at every index. Symbolic expansion is bounded.
 - `@ax.implements(ref, requires=guard, ensures=post)` accepts named functions returning one scalar comparison each. The guard takes the inputs and must be total. The postcondition takes the inputs, the result and optionally extra universally quantified real scalars. Scalar division creates a nonzero obligation even if both formulas use the same denominator.
 - Use direct positional calls. Specs may call specs. Implementations may also call decorated implementations. Each caller must establish the helper's precondition at every call. A failed dependency leaves the caller `UNKNOWN`. Inspect `steps` for the child proof or counterexample.
 - A session reconstructs obligations on every pass and reuses successful checks in memory. Lean checks separate theorems. Python handles source translation, helper substitution and dependency tracking, all of which remain trusted. Ordinary calls skip contract checks. Numerical agreement and floating-point error bounds require separate evidence.
@@ -547,7 +547,7 @@ Here `ensures=ax.equal` compares the original argument to the final result. The 
 
 Normal calls such as `pipeline(5)` run Python. Verification traces each reachable decorated function once per pass, records each call separately and checks its preconditions even for discarded results. A shared helper has one proof step. Undecorated helpers are traced inline. Use `ax.verify(pipeline)` for a single pass or reuse a session to cache proofs after edits. A bare `@ax.verified` on the entry point takes its specification from `session.verify(pipeline, requires=..., ensures=...)`. Nested functions need their own postconditions.
 
-The integer path shown here covers pure, acyclic, straight-line functions with one integer result. For matrix and vector helpers, see [operator contracts](LIBRARY.md#operator-contracts). Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
+The integer path shown here covers pure, acyclic, straight-line functions with one integer result. For matrix and vector helpers, see [operator contracts](docs/operators.md#operator-contracts). Fixed positional parameters, keyword calls and integer defaults are supported. Avoid branching on symbolic values, including Python equality tests. A proof applies to the trace, not to arbitrary Python execution. The Python tracer and the linkage of independently checked Lean theorems remain trusted.
 
 ## Verify an explicit pipeline incrementally
 

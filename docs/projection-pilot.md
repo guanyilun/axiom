@@ -147,6 +147,7 @@ This optional block requires the target package and its dependencies.
 Run it in an environment in which the intended checkout is importable.
 Record the printed path and its Git revision.
 
+<!-- not run: needs sotodlib -->
 ```python
 import inspect
 from examples.project_out import compare_numpy

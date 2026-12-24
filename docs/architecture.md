@@ -59,7 +59,7 @@ programs combine. For example, `zeros_like` is a composite, not a node.
 | `capture(fn, inputs) -> Program` | Execute trusted code with symbolic inputs. Record operations in evaluation order. |
 | `from_source(fn, inputs) -> Program` | Parse the supported subset without calling the function. |
 | `Program(inputs, body)` | Ordered, distinct typed variables and a closed body relative to those inputs. The result sort and domain follow from the body. |
-| `ax.verify(program, against=reference, requires=guard)` | [Check scalar or vector program equality and definedness](../LIBRARY.md#check-a-captured-program-against-a-source-reference) under a total guard. |
+| `ax.verify(program, against=reference, requires=guard)` | [Check scalar or vector program equality and definedness](captured-programs.md#check-a-captured-program-against-a-source-reference) under a total guard. |
 | `transform(program, rule, guard=...) -> ExactStep` | Propose a scalar or vector rewrite with a source, target and total guard. |
 | `backends.rewrites.check(first, *rest) -> Report` | Ask Lean to check every rewrite and compose the results. |
 | `numerical.lower(program, policy, n=None) -> NumericalProgram` | Select a dtype and lower to ordered scalar or vector instructions. |
@@ -99,12 +99,12 @@ Fraction(2, 3)
 
 For an inspectable function, `axiom.frontends.python.from_source(fn, inputs)`
 returns the same program container without executing the function. Pass a tuple
-of distinct real `Var` objects in parameter order. The tracer supports one
-scalar or comparison result, arithmetic, unary negation, natural powers,
-and integer, float and Fraction constants. The tape index is the position
+of distinct `Var` objects in parameter order: reals, or arrays with named sizes.
+[Functions Axiom knows](functions.md) and [loops](loops.md) list what both
+frontends record. The tape index is the position
 of each strict binding from outermost to innermost. No call context or
 source certificate is emitted yet. Ordinary helpers execute inline and no decorator
-contracts are checked during capture. Passing a frozen `Program` to `ax.verify` checks exact scalar or vector semantics. Decorated functions keep their source-based verification paths.
+contracts are checked during capture. Passing a frozen `Program` to `ax.verify` checks its exact semantics. Decorated functions keep their source-based verification paths.
 
 ## Capture is an explicit trust decision
 
@@ -118,7 +118,7 @@ capture and include captured constants and input sorts in its identity.
 Reject symbolic branching, conversion to concrete scalars and unsupported
 primitives. Python side effects and introspection can escape operator overloading.
 Purity is a caller assumption. The tracer cannot certify arbitrary Python.
-[Explicit program helpers](../LIBRARY.md#compose-captured-programs) preserve
+[Explicit program helpers](captured-programs.md#compose-captured-programs) preserve
 their frozen contract and ordered operands in a strict `Call` binding. The
 [Lean emitter](../src/axiom/backends/calls.py) visits dependencies before their
 callers. It emits one theorem per distinct helper contract in the generated
@@ -128,7 +128,7 @@ implementation domain in its own domain. The caller uses the helper equality
 to rewrite results to the specification. The complete file is the session
 cache key within the current proof environment.
 
-With [persistent reuse](../LIBRARY.md#reuse-helper-proofs-across-sessions)
+With [persistent reuse](captured-programs.md#reuse-helper-proofs-across-sessions)
 enabled, the [module builder](../src/axiom/backends/artifacts.py) compiles
 each helper in dependency order. Module names depend on the generated body,
 direct imports, Lean version and proof context. Each import carries its own
@@ -254,7 +254,7 @@ subset. An estimator or discretization requires an explicit refinement step.
 
 The [JAX backend](../src/axiom/backends/jax_program.py) is the only one. `ax.jit`
 lowers once per traced input shape and dtype. `build` compiles a lowered
-program for its fixed shapes. See the [runnable example](../LIBRARY.md#execute-a-scalar-program-with-jax).
+program for its fixed shapes. See the [runnable example](jax.md#execute-a-scalar-program-with-jax).
 Use `jit=False` to compose JAX transforms before staging. No user function
 runs during lowering or compilation.
 
@@ -311,9 +311,8 @@ JAX_PLATFORMS=cpu uv run --locked --extra jax python -m examples.weighted_fit --
 ```
 
 The example captures the existing Python implementation and its separate
-positive-curvature guard, then binds the guard with `Require`. Native capture
-accepts `Vector("n")` inputs with one shared length, pointwise arithmetic,
-scalar broadcasting, squaring, `ax.sum` and dot products. The exact interpreter
+positive-curvature guard, then binds the guard with `Require`. The vectors share
+one length `n`. The exact interpreter
 takes tuples of integers or fractions. The JAX backend takes a concrete
 length via `lower(program, ScalarPolicy(), n=2)` and checks every input shape.
 A dot product lowers to a pointwise product and a reduction. Numerical validity

@@ -25,7 +25,7 @@ jobs:
           python -c 'import axiom as ax; assert all(hasattr(ax, name) for name in ax.__all__)'
   lean:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

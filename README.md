@@ -86,15 +86,58 @@ real numbers in exact arithmetic. The earlier **`FAILED`** tells you that
 rounding changed the answer on a particular input. For this calculation,
 subtract first.
 
+## What can Axiom check?
+
+Axiom also proves claims about arrays of every length and about loops. This loop
+updates a mean one entry at a time:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+def nonempty(x):
+    return anp.size(x) > 0
+
+
+@ax.spec
+def mean(x: ax.Vector["n"]):
+    return anp.mean(x)
+
+
+@ax.implements(mean, requires=nonempty)
+def running_mean(x):
+    def body(i, m):
+        return m + (x[i] - m) / (i + 1)
+
+    return lax.fori_loop(0, x.shape[0], body, 0.0)
+
+
+print(ax.verify(running_mean).status)  # PROVED
+```
+
+Without `requires=nonempty` the answer is `UNKNOWN`, because the mean of an empty
+array does not exist.
+
+| Axiom can | Axiom cannot |
+|---|---|
+| Prove that two formulas agree for all real inputs and all array sizes | Prove that rounding errors are small. It measures them on your inputs. |
+| Read arithmetic, about 100 [functions of NumPy, JAX and SciPy](docs/functions.md), array updates and the loops of `jax.lax` | Read any Python: no `if`, `for`, classes or calls to other libraries |
+| Prove claims about [matrices, inverses and solves](docs/operators.md) of any dimension | Compute eigenvalues, Fourier transforms or random numbers |
+| Compile the proved program [with JAX](docs/jax.md) | Prove that JAX or your hardware runs it correctly |
+
+A proof covers the program as Axiom read it. That reading is trusted, not proved.
+
 ## Where to go next
 
-- **Checking your own code?** Start with the [Python guide](LIBRARY.md#compare-an-implementation-with-its-specification).
+- **Checking your own code?** Follow the [guide](LIBRARY.md), then see [what Axiom can read](docs/programs.md).
+- **Stuck on `UNKNOWN` or `UNSUPPORTED`?** See [when a check does not pass](docs/troubleshooting.md).
 - **Inventing a new algorithm?** See how Axiom [finds a counterexample](EXAMPLES.md#investigate-a-new-algorithm) when two steps interfere with each other.
-- **Working with scientific data?** Explore [least squares](EXAMPLES.md#verify-a-generalized-least-squares-mapmaker) or [faster calculations with JAX](EXAMPLES.md#compile-verified-programs-with-jax).
-- **Already using Lean?** [Bring your own theorems](LIBRARY.md#use-an-external-lean-library).
+- **Working with scientific data?** Explore [least squares](EXAMPLES.md#verify-a-generalized-least-squares-mapmaker) or [plan a pilot](docs/index.md#test-axiom-on-a-research-project).
+- **Already using Lean?** [Bring your own theorems](docs/lean-libraries.md).
 
-Axiom is a **research prototype**. It supports a [subset of Python](LIBRARY.md#capture-a-program).
-Use it alongside your existing tests and review the assumptions behind each
-proof. See the [examples guide](EXAMPLES.md), [API reference](LIBRARY.md#public-api)
-and [roadmap](MEMORY.md) for more. Verified claims can
-[export their proof evidence](LIBRARY.md#inspect-and-export-verification-evidence).
+Everything else is in the [documentation index](docs/index.md).
+
+Axiom is a **research prototype**. Use it alongside your existing tests and review
+the assumptions behind each proof.
