@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from fractions import Fraction
 from itertools import count
 
+from .. import indexing
 from ..array_ops import symbolic
 from ..core import (
     BOOL,
@@ -14,12 +15,14 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Get,
     Length,
     Let,
     Mask,
     Matrix,
     Pointwise,
     Power,
+    Put,
     Transpose,
     Tuple,
     Unary,
@@ -140,24 +143,42 @@ class _Proxy:
         raise TypeError("symbolic values cannot control Python branches")
 
     def __getitem__(self, index):
-        """The entry x[i] or row M[i] at a loop's index and, in an invariant, x[:i]."""
+        """Entries, rows and columns at literal indices or a loop's index and,
+        in an invariant, x[:i]."""
         tape = self._recorder
         vector = tape.operand(self)
         if not named(vector.sort):
-            raise TypeError("only arrays with named sizes have entries at a loop index")
-        if isinstance(index, tuple):
-            if len(index) != len(shape_of(vector.sort)):
-                raise TypeError("expected one loop index per axis")
-            value = self
-            for k in index:
-                value = value[k]
-            return value
-        if isinstance(index, slice):
+            raise TypeError("only arrays with named sizes have entries")
+        if isinstance(index, slice) and not indexing.whole(index):
             from .loops import prefix
 
             return prefix(tape, self, index)
+        return indexing.read(self, index if isinstance(index, tuple) else (index,))
+
+    @property
+    def at(self):
+        """Updated copies, as in JAX: x.at[0].set(v)."""
+        return indexing.At(self)
+
+    def _axiom_axes(self):
+        return len(shape_of(self._var.sort))
+
+    def _axiom_update(self, index, name, value):
+        return indexing.update(self, index, name, value)
+
+    def _axiom_put(self, index, value):
+        tape = self._recorder
+        return tape.record(Put(tape.operand(self), index, tape.operand(value)))
+
+    def _axiom_get(self, index):
+        tape = self._recorder
+        vector = tape.operand(self)
+        if type(index) is int:
+            return tape.record(Get(vector, index))
         if not isinstance(index, _Proxy) or not isinstance(index._var.sort, Below):
-            raise TypeError("an array with named sizes is read at the index of a loop")
+            raise TypeError(
+                "an array with named sizes is read at a literal index or a loop's index"
+            )
         return tape.record(At(vector, tape.expression(index)))
 
     @property

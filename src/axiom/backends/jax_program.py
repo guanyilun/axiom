@@ -199,6 +199,17 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = jnp.asarray(operands[0], dtype=dtype)
             elif op == "sum":
                 value = jnp.sum(operands[0])
+            elif op in ("get", "put"):
+                array, *new = operands
+                k = step.literal
+                if not -array.shape[0] <= k < array.shape[0]:
+                    if not check:
+                        raise ValueError(f"index {k} is out of range")
+                    # JAX reads another entry or refuses; the flag reports it.
+                    valid = jnp.asarray(False)
+                    value = array if new else jnp.zeros(array.shape[1:], dtype=dtype)
+                else:
+                    value = array.at[k].set(new[0]) if new else array[k]
             elif op == "reduce":
                 (array,) = operands
                 kind, axis, running = step.literal

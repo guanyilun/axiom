@@ -140,18 +140,57 @@ def _outer(a, b):
     return tuple((v,) * len(right) for v in left), (right,) * len(left)
 
 
-def take(x, index: tuple):
-    """x[index] for integers and slices."""
-    if not index:
-        return x
-    first, *rest = index
+def _chosen(size: int, index) -> list[int]:
+    """The positions an integer, slice or tuple of integers names on an axis."""
+    if isinstance(index, slice):
+        return list(range(size)[index])
+    positions = index if isinstance(index, tuple | list) else (index,)
+    if any(type(k) is not int or not -size <= k < size for k in positions):
+        raise ValueError("expected an in-bounds literal index")
+    return [k % size for k in positions]
+
+
+def _checked(x, index: tuple):
     if not isinstance(x, tuple | list):
         raise TypeError("too many indices")
-    if isinstance(first, slice):
-        return tuple(take(row, tuple(rest)) for row in x[first])
-    if type(first) is not int or not 0 <= first < len(x):
-        raise ValueError("expected an in-bounds, nonnegative literal index")
-    return take(x[first], tuple(rest))
+    if sum(isinstance(k, tuple | list) for k in index) > 1:
+        # NumPy pairs them up, which is easily mistaken for a block.
+        raise ValueError("expected a list of indices for one axis only")
+
+
+def take(x, index: tuple):
+    """x[index] for integers, slices and one list of integers."""
+    if not index:
+        return x
+    _checked(x, index)
+    first, *rest = index
+    rows = tuple(take(x[k], tuple(rest)) for k in _chosen(len(x), first))
+    return rows[0] if type(first) is int else rows
+
+
+def put(x, index: tuple, new):
+    """x with the entries at an index replaced: by one entry, or an array of
+    the shape of x[index]."""
+    shape = dims(take(x, index))
+    if dims(new) not in ((), shape):
+        raise ValueError(f"cannot put shape {dims(new)} in place of {shape}")
+    if not dims(new):
+        new = nested((new,) * prod(shape), shape)
+    return _put(x, index, new)
+
+
+def _put(x, index, new):
+    if not index:
+        return new
+    first, *rest = index
+    positions = _chosen(len(x), first)
+    if len(set(positions)) != len(positions):
+        raise ValueError("an update takes each index once")
+    rows = list(x)
+    for k, position in enumerate(positions):
+        part = new if type(first) is int else new[k]
+        rows[position] = _put(x[position], tuple(rest), part)
+    return tuple(rows)
 
 
 @dataclass(frozen=True)

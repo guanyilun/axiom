@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .arrays import Index, Length, Rearrange, Reduce, Transpose, Tuple
+from .arrays import Get, Index, Length, Put, Rearrange, Reduce, Transpose, Tuple
 from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
@@ -86,6 +86,14 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return children[0] + children[1]
     if isinstance(expr, Rearrange):
         return tuple(c for child in children for c in child)
+    if isinstance(expr, Get | Put):
+        k, size = expr.index, Length(expr.arg)
+        inside = (
+            Binary("le", Constant(-k), size)
+            if k < 0
+            else Binary("lt", Constant(k), size)
+        )
+        return tuple(c for child in children for c in child) + (inside,)
     if isinstance(expr, Reduce):
         if expr.op in ("sum", "prod"):
             return children[0]

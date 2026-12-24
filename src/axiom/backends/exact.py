@@ -17,6 +17,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Get,
     Length,
     Let,
     Loop,
@@ -25,6 +26,7 @@ from ..core import (
     Pointwise,
     Power,
     Product,
+    Put,
     Reduce,
     Require,
     Transpose,
@@ -177,6 +179,15 @@ def evaluate(
                 return Fraction(visit(node.arg, scope))
             case Unary(op="sum"):
                 return sum(_flat(visit(node.arg, scope)), Fraction(0))
+            case Get():
+                value = visit(node.arg, scope)
+                return value[inside(node.index, value)]
+            case Put():
+                value, new = visit(node.arg, scope), visit(node.value, scope)
+                k = inside(node.index, value)
+                if isinstance(value[k], tuple) and not isinstance(new, tuple):
+                    new = (new,) * len(value[k])
+                return (*value[:k], new, *value[k + 1 :])
             case Reduce():
                 return reduced(node, visit(node.arg, scope))
             case Unary(op="neg"):
@@ -200,6 +211,11 @@ def evaluate(
                 return op(a, b) if node.sort is BOOL else _map(op, a, b)
             case _:
                 raise TypeError(f"unsupported exact expression: {type(node).__name__}")
+
+    def inside(k, value):
+        if not -len(value) <= k < len(value):
+            raise DomainError(f"index {k} is out of range for size {len(value)}")
+        return k % len(value)
 
     def reduced(node, value):
         combine = {"sum": operator.add, "prod": operator.mul, "max": max, "min": min}
