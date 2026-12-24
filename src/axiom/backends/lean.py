@@ -8,6 +8,7 @@ from ..core import (
     BOOL,
     REAL,
     Binary,
+    Cond,
     Constant,
     Entrywise,
     Expr,
@@ -85,6 +86,9 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Require():
             # The condition belongs to the independently emitted domain.
             return child(node.value)
+        case Cond():
+            condition, then, orelse = map(child, node.children)
+            return f"(if {condition} then {then} else {orelse})"
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
         case Length() if node.arg.sort == _VECTOR:
@@ -175,6 +179,18 @@ SUM_ALGEBRA = (
 def _grind(lemmas) -> str:
     # A fact grind cannot index fails the whole call, so also try without them.
     return f"grind [{', '.join(lemmas)}] | grind" if lemmas else "grind"
+
+
+def branch_proofs(text: str) -> str:
+    """Equality alternatives that compare the branches of if separately, using
+    the condition that selects each one."""
+    if "if " not in text:
+        return ""
+    lemmas = ops.lemmas_for(text)
+    return (
+        " | ((try dsimp only at *); split_ifs <;> first | rfl | ring1 | linarith"
+        f" | (simp_all [{', '.join(lemmas)}] <;> done) | {_grind(lemmas)})"
+    )
 
 
 def entrywise_proofs(text: str) -> str:

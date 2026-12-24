@@ -13,6 +13,7 @@ from .elementwise import Function, function
 from .elementwise import register as register_function
 from .expressions import (
     Binary,
+    Cond,
     Constant,
     Entrywise,
     Expr,
@@ -68,6 +69,7 @@ __all__ = [
     "REAL",
     "Apply",
     "Binary",
+    "Cond",
     "Constant",
     "DirectSum",
     "Entry",

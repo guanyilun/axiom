@@ -432,33 +432,28 @@ class SourceClaim:
         return replace(report, scope="source_equivalence")
 
 
-def source_claim(fn, ref, inputs=()) -> SourceClaim | None:
-    """The claim of an implementation of vectors of length n, as programs.
+def source_claim(fn, ref, inputs=()) -> SourceClaim:
+    """The claim of an implementation of reals and vectors of length n, as programs.
 
-    Conditions per entry, such as x > 0 or the domain of log(x), exist only in
-    programs. This is None for claims programs do not state: fixed sizes,
-    postconditions, and calls of other specifications or implementations.
+    Conditions per entry, such as the domain of log(x), and branches exist only
+    in programs. Programs do not state claims about fixed sizes, postconditions
+    or calls of other specifications and implementations; those raise.
     """
     if isinstance(fn, Theorem) or getattr(fn, "__axiom_ensures__", None) is not None:
-        return None
-    try:
-        labels, shapes = _shapes(ref, inputs)
-        sorts = {(): REAL, ("n",): VectorSort("n")}
-        if ("n",) not in {s.dims for s in shapes}:
-            return None
-        variables = tuple(
-            Var(k, sorts[s.dims]) for k, s in zip(labels, shapes, strict=True)
-        )
-        guard = getattr(fn, "__axiom_requires__", None)
-        if guard is not None:
-            condition = from_source(guard, _guard_args(guard, variables))
-            guard = Program(variables, condition.body)
-        claim = SourceClaim(
-            from_source(fn, variables), from_source(ref, variables), guard
-        )
-        helper(claim.implementation, against=claim.reference, requires=guard)
-    except (KeyError, ValueError, TypeError, OSError, SyntaxError, OverflowError):
-        return None
+        raise ValueError("programs have no postconditions")
+    labels, shapes = _shapes(ref, inputs)
+    sorts = {(): REAL, ("n",): VectorSort("n")}
+    if any(s.dims not in sorts for s in shapes):
+        raise ValueError("programs take reals and vectors of length n")
+    variables = tuple(
+        Var(k, sorts[s.dims]) for k, s in zip(labels, shapes, strict=True)
+    )
+    guard = getattr(fn, "__axiom_requires__", None)
+    if guard is not None:
+        condition = from_source(guard, _guard_args(guard, variables))
+        guard = Program(variables, condition.body)
+    claim = SourceClaim(from_source(fn, variables), from_source(ref, variables), guard)
+    helper(claim.implementation, against=claim.reference, requires=guard)
     return claim
 
 
@@ -485,10 +480,12 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     try:
         _compile(fn, ref, inputs, tasks, set())
     except (ValueError, TypeError, OSError, SyntaxError, OverflowError) as e:
-        claim = source_claim(fn, ref, inputs)
-        if claim is not None:
-            return claim.verify(cache)
-        return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
+        try:
+            claim = source_claim(fn, ref, inputs)
+        except (ValueError, TypeError, OSError, SyntaxError, OverflowError) as other:
+            reason = f"{e}\nAs a captured program: {other}"
+            return Report("UNSUPPORTED", "", reason, scope="source_equivalence")
+        return claim.verify(cache)
     return check_tasks(fn, tasks, cache)
 
 

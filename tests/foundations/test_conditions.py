@@ -1,22 +1,17 @@
 """Conditions at each entry of vectors of every length n.
 
-CLAIMS states programs over vectors x, y and reals c, d. Each layer checks them:
-both frontends agree on exact points, and Lean proves the true claims for every
-n and leaves the false or undefined ones unproved.
+Lean proves the true claims for every n and leaves the false or undefined ones
+unproved; see claims.py for the checks in the other layers.
 """
 
-import linecache
 import os
 import unittest
-from fractions import Fraction
-from importlib.util import find_spec
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom.backends.exact import DomainError, evaluate
+from axiom.backends.exact import evaluate
 from axiom.core import (
     BOOL,
-    REAL,
     Binary,
     Constant,
     Entrywise,
@@ -32,13 +27,8 @@ from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
 
-F = Fraction
-INPUTS = (
-    Var("x", Vector("n")),
-    Var("y", Vector("n")),
-    Var("c", REAL),
-    Var("d", REAL),
-)
+from .claims import INPUTS, Claims, function, pair, program
+
 POSITIVE = "anp.all(x > 0)"
 BOTH = "anp.all(x > 0) & anp.all(y > 0)"
 
@@ -132,57 +122,6 @@ CLAIMS = (
     ("mixed_missing", "x / c", "x * y / (y * c)", "anp.all(y > 0)", False),
 )
 
-POINTS = (
-    ((F(1), F(4)), (F(2), F(1)), F(1), F(3)),
-    ((F(-1), F(4)), (F(2), F(-3)), F(0), F(3)),
-    ((F(0),), (F(0),), F(-1), F(2)),
-    ((), (), F(1), F(2)),
-)
-
-
-def _function(name, body):
-    source = f"def {name}(x, y, c, d):\n    return {body}\n"
-    return _load(name, source)[name]
-
-
-def _load(name, source):
-    path = f"<axiom-conditions-{name}>"
-    linecache.cache[path] = (len(source), None, source.splitlines(True), path)
-    scope = {"ax": ax, "anp": anp}
-    exec(compile(source, path, "exec"), scope)  # noqa: S102  Trusted test text.
-    return scope
-
-
-def _pair(name, reference, implementation, guard):
-    """The claim as @ax.spec and @ax.implements source."""
-    requires = "" if guard is None else ", requires=guard"
-    return _load(
-        name,
-        f"""
-def guard(x, y, c, d):
-    return {guard}
-
-@ax.spec
-def reference(x: ax.Vector["n"], y: ax.Vector["n"], c: ax.Real, d: ax.Real):
-    return {reference}
-
-@ax.implements(reference{requires})
-def implementation(x, y, c, d):
-    return {implementation}
-""",
-    )["implementation"]
-
-
-def _value(program, point):
-    try:
-        return evaluate(program.body, dict(zip(INPUTS, point, strict=True)))
-    except DomainError:
-        return "undefined"
-
-
-def _program(name, text):
-    return None if text is None else capture(_function(name, text), INPUTS)
-
 
 class Core(unittest.TestCase):
     def setUp(self):
@@ -237,33 +176,14 @@ class Core(unittest.TestCase):
 
 
 class Layers(unittest.TestCase):
-    def test_frontends_agree(self):
-        for name, reference, implementation, guard, proved in CLAIMS:
-            texts = [t for t in (reference, implementation, guard) if t is not None]
-            programs = []
-            for text in texts:
-                f = _function(name, text)
-                traced, read = capture(f, INPUTS), from_source(f, INPUTS)
-                for point in POINTS:
-                    self.assertEqual(_value(traced, point), _value(read, point), name)
-                programs.append(traced)
-            if not proved:
-                continue
-            # A claim marked true holds at every point its guard admits.
-            for point in POINTS:
-                if guard is None or _value(programs[2], point):
-                    value = _value(programs[1], point)
-                    self.assertNotEqual(value, "undefined", (name, point))
-                    self.assertEqual(value, _value(programs[0], point), (name, point))
-
     def test_empty_vector(self):
         x = INPUTS[0]
         for text, expected in (("anp.all(x > 0)", True), ("anp.any(x > 0)", False)):
-            program = capture(_function("empty", text), INPUTS)
-            self.assertIs(evaluate(program.body, {x: ()}), expected)
+            traced = capture(function("empty", text), INPUTS)
+            self.assertIs(evaluate(traced.body, {x: ()}), expected)
 
     def test_python_and_needs_scalars(self):
-        f = _function("vector_and", "x > 0 and y > 0")
+        f = function("vector_and", "x > 0 and y > 0")
         with self.assertRaises(TypeError):
             from_source(f, INPUTS)
 
@@ -272,53 +192,18 @@ class Layers(unittest.TestCase):
         self.assertFalse(anp.any(()))
 
 
-@unittest.skipUnless(find_spec("jax") and find_spec("numpy"), "requires JAX")
-class Execution(unittest.TestCase):
-    def test_kernels_match_exact_values(self):
-        import numpy as np
-
-        for name, reference, implementation, guard, _ in CLAIMS:
-            kernel = ax.jit(_pair(name, reference, implementation, guard))
-            program = _program(name, implementation)
-            for point in POINTS:
-                x, y, c, d = point
-                args = (
-                    np.array([float(v) for v in x]),
-                    np.array([float(v) for v in y]),
-                    np.float64(c),
-                    np.float64(d),
-                )
-                expected = _value(program, point)
-                valid, value = kernel.checked(*args)
-                self.assertEqual(bool(valid), expected != "undefined", (name, point))
-                if expected != "undefined":
-                    np.testing.assert_allclose(
-                        np.asarray(value), np.array(expected, float), atol=1e-6
-                    )
+class Conditions(Claims, unittest.TestCase):
+    CLAIMS = CLAIMS
 
 
 @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
 class Proofs(unittest.TestCase):
-    def test_claims(self):
-        chosen = os.getenv("AXIOM_CONDITIONS", "").split(",")
-        for name, reference, implementation, guard, proved in CLAIMS:
-            if chosen != [""] and name not in chosen:
-                continue
-            with self.subTest(name):
-                report = ax.verify(
-                    _program(name, implementation),
-                    against=_program(name, reference),
-                    requires=_program(name, guard),
-                )
-                expected = "PROVED" if proved else "UNKNOWN"
-                self.assertEqual(report.status, expected, report.diagnostics[-1500:])
-
     def test_meaning(self):
         # A statement written by hand, checked against the generated programs.
         report = ax.verify(
-            _program("meaning", "anp.where(x > c, anp.log(x), d) / y"),
-            against=_program("meaning_ref", "anp.where(x > c, anp.log(x), d) / y"),
-            requires=_program("meaning_guard", BOTH),
+            program("meaning", "anp.where(x > c, anp.log(x), d) / y"),
+            against=program("meaning_ref", "anp.where(x > c, anp.log(x), d) / y"),
+            requires=program("meaning_guard", BOTH),
         )
         self.assertEqual(report.status, "PROVED", report.diagnostics[-1500:])
         independent = run_lean(
@@ -342,7 +227,7 @@ theorem meaning (n : ℕ) (x y : Fin n → ℝ) (c d : ℝ) :
         for name, reference, implementation, guard, proved in CLAIMS:
             if name not in ("log_product", "log_product_unguarded", "quotient"):
                 continue
-            report = ax.verify(_pair(name, reference, implementation, guard))
+            report = ax.verify(pair(name, reference, implementation, guard))
             self.assertEqual(report.status, "PROVED" if proved else "UNKNOWN", name)
             self.assertEqual(report.scope, "source_equivalence")
 

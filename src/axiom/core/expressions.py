@@ -208,6 +208,36 @@ def condition(op: str, left: Expr, right: Expr) -> Expr:
 
 
 @dataclass(frozen=True)
+class Cond(Expr):
+    """The value of one branch. Only the selected branch is evaluated.
+
+    ``Pointwise("where", ...)`` evaluates both values instead, so both must be
+    defined there.
+    """
+
+    condition: Expr
+    then: Expr
+    orelse: Expr
+
+    def __post_init__(self):
+        self._inherit_space(*self.children)
+        if self.condition.sort is not BOOL:
+            raise TypeError("a branch is selected by one truth value")
+        if self.then.sort != self.orelse.sort:
+            raise TypeError(
+                f"branches have different sorts: {self.then.sort}, {self.orelse.sort}"
+            )
+
+    @property
+    def sort(self):
+        return self.then.sort
+
+    @property
+    def children(self):
+        return self.condition, self.then, self.orelse
+
+
+@dataclass(frozen=True)
 class Unary(Expr):
     op: Literal["sum", "expect", "integrable", "neg", "not", "all", "any"]
     arg: Expr
