@@ -41,6 +41,8 @@ alias("arccosh", "lax.acosh")
 alias("arctanh", "lax.atanh")
 alias("arccos", "lax.acos")
 alias("negative", "lax.neg")
+# lax.rem is the truncated remainder, with the sign of the dividend.
+alias("fmod", "lax.rem")
 
 # jax.nn.swish is silu; jax.nn.logsumexp is scipy.special.logsumexp.
 alias("nn.silu", "nn.swish")
