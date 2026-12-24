@@ -6,6 +6,7 @@ from importlib.util import find_spec
 
 from axiom.backends.jax_program import build
 from axiom.core import REAL, Binary, Constant, Quantifier, Var, Vector
+from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 from axiom.numerical import ScalarPolicy, lower
 from axiom.program import Program
@@ -56,6 +57,36 @@ class Kernels(unittest.TestCase):
         self.jnp = jnp
         self.x = Var("x", REAL)
         self.y = Var("y", REAL)
+
+    def test_unchecked_kernels_carry_no_validity_flag(self):
+        import jax
+
+        from axiom.backends.jax_program import run
+
+        from .claims import function
+
+        for body in (
+            "lax.fori_loop(0, len(x), lambda i, s: s + x[i], c)",
+            "ax.vmap(lambda v: v * v)(x)",
+            "lax.while_loop(lambda s: s < d, lambda s: s + 1, c)",
+            "lax.cond(c < d, lambda: c, lambda: d)",
+        ):
+            with self.subTest(body):
+                inputs = (Var("x", Vector("n")), Var("c", REAL), Var("d", REAL))
+                program = from_source(function("kernel", body, inputs), inputs)
+                plan = lower(program, ScalarPolicy(), n=3)
+                args = [jax.ShapeDtypeStruct(s, "float32") for s in plan.shapes]
+                texts = [
+                    str(
+                        jax.make_jaxpr(lambda *a, c=c, p=plan: run(p, a, check=c))(
+                            *args
+                        )
+                    )
+                    for c in (False, True)
+                ]
+                self.assertNotIn("True:bool", texts[0])
+                self.assertNotIn(" and ", texts[0])
+                self.assertIn("bool", texts[1])
 
     def kernels(self, p, policy=None):
         plan = lower(p, policy or ScalarPolicy())
