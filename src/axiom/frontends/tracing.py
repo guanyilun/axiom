@@ -7,7 +7,9 @@ from itertools import count
 from ..array_ops import symbolic
 from ..core import (
     BOOL,
+    INT,
     REAL,
+    At,
     Binary,
     Cond,
     Constant,
@@ -17,6 +19,7 @@ from ..core import (
     Mask,
     Pointwise,
     Power,
+    Tuple,
     Unary,
     Var,
     Vector,
@@ -32,11 +35,23 @@ class _Tape:
         # The tape around a branch, whose values the branch may use.
         self.parent = parent
         self.names = parent.names if parent else count()
+        # Whether this states a loop invariant, which is proved but never run.
+        self.invariant = parent.invariant if parent else False
 
     def sees(self, tape: "_Tape") -> bool:
         return tape is self or self.parent is not None and self.parent.sees(tape)
 
+    def lookup(self, var: Var) -> Expr | None:
+        """The value a recorded variable stands for."""
+        found = next((e for v, e in self.bindings if v is var), None)
+        return self.parent.lookup(var) if found is None and self.parent else found
+
     def operand(self, value) -> Expr:
+        """A value in arithmetic, where a loop index is a real number."""
+        expr = self.expression(value)
+        return Unary("real", expr) if expr.sort is INT else expr
+
+    def expression(self, value) -> Expr:
         if self.closed or _active.get() is not self:
             raise TypeError("symbolic value used outside its trace")
         if isinstance(value, _Proxy):
@@ -56,8 +71,19 @@ class _Tape:
 
     def close(self, result) -> Expr:
         """The strict program computing result from these bindings."""
-        body = self.operand(result)
+        if isinstance(result, tuple):
+            raise TypeError("expected one result")
+        body = self.program(result)
         self.closed = True
+        return body
+
+    def program(self, result) -> Expr:
+        """As close, for a tuple or one of several results of the same bindings."""
+        body = (
+            Tuple(tuple(map(self.operand, result)))
+            if isinstance(result, tuple)
+            else self.operand(result)
+        )
         # Strict lets keep discarded evaluations and share reused intermediates.
         for var, value in reversed(self.bindings):
             body = Let(var, value, body)
@@ -109,7 +135,28 @@ class _Proxy:
     def __bool__(self):
         raise TypeError("symbolic values cannot control Python branches")
 
+    def __getitem__(self, index):
+        """The entry x[i] at a loop's index and, in an invariant, x[:i]."""
+        tape = self._recorder
+        vector = tape.operand(self)
+        if vector.sort != Vector("n"):
+            raise TypeError("only vectors of length n have entries at a loop index")
+        if isinstance(index, slice):
+            from .loops import prefix
+
+            return prefix(tape, self, index)
+        if not isinstance(index, _Proxy) or index._var.sort is not INT:
+            raise TypeError("a vector of length n is read at the index of a loop")
+        return tape.record(At(vector, tape.expression(index)))
+
+    @property
+    def shape(self):
+        """The lengths of the axes, as in NumPy: x.shape[0] is n."""
+        return (self._axiom_length(),) if self._var.sort == Vector("n") else ()
+
     def _binary(self, op, other, reverse=False):
+        if hasattr(other, "_axiom_prefix"):
+            return NotImplemented
         a, b = self._recorder.operand(self), self._recorder.operand(other)
         if reverse:
             a, b = b, a
@@ -162,6 +209,9 @@ class _Proxy:
 
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""
+        for arg in args:
+            if hasattr(arg, "_axiom_prefix"):
+                return arg._axiom_apply(name, args)
         operands = tuple(map(self._recorder.operand, args))
         if any(a.sort not in (REAL, BOOL, Vector("n"), Mask("n")) for a in operands):
             # Captured programs apply functions to scalars and vectors of length n.

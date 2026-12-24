@@ -24,6 +24,7 @@ from .expressions import (
     Var,
     condition,
 )
+from .loops import At, Loop
 from .obligations import obligations
 from .operators import (
     Entry,
@@ -68,6 +69,7 @@ __all__ = [
     "ONE",
     "REAL",
     "Apply",
+    "At",
     "Binary",
     "Cond",
     "Constant",
@@ -82,6 +84,7 @@ __all__ = [
     "Let",
     "Linear",
     "LinearOperator",
+    "Loop",
     "Mask",
     "Matrix",
     "Operator",

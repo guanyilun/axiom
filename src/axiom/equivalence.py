@@ -425,10 +425,16 @@ class SourceClaim:
     reference: Program
     guard: Program | None
 
-    def verify(self, cache=None) -> Report:
+    def verify(self, cache=None, invariants=()) -> Report:
         from .backends.programs import verify_program
 
-        report = verify_program(self.implementation, self.reference, self.guard, cache)
+        report = verify_program(
+            self.implementation,
+            self.reference,
+            self.guard,
+            cache,
+            invariants=invariants,
+        )
         return replace(report, scope="source_equivalence")
 
 
@@ -457,9 +463,15 @@ def source_claim(fn, ref, inputs=()) -> SourceClaim:
     return claim
 
 
-def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
+def verify_equivalence(fn, inputs, ref, cache=None, *, forall=(), invariants=()):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
+    if invariants:
+        # A loop over n steps is a program. Loops of other claims are written out.
+        try:
+            return source_claim(fn, ref, inputs).verify(cache, invariants)
+        except (ValueError, TypeError, OSError, SyntaxError) as e:
+            return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
     if any(isinstance(x, Operator) for x in inputs):
         from .operator_source import compile_operators
 

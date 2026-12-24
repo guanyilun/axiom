@@ -16,6 +16,7 @@ from .expressions import (
     Unary,
     Var,
 )
+from .loops import At, Loop
 from .traversal import sort_of
 from .types import BOOL
 
@@ -99,6 +100,10 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return Let(expr.var, a, b)
         case Quantifier(), (a,):
             return replace(expr, body=a)
+        case At(), (a, b):
+            return At(a, b)
+        case Loop(), (stop, *init, step, output):
+            return replace(expr, stop=stop, init=tuple(init), step=step, output=output)
         case Index() | Length() | Transpose(), (a,):
             return replace(expr, arg=a)
         case Tuple(), _:
@@ -145,26 +150,40 @@ def _substitute(expr, mapping: dict):
             results[id(node)] = (node, rewrite(node))
         return results[id(node)][1]
 
+    def under(body, bound):
+        """Replace in the scope of these variables."""
+        inner = {k: v for k, v in mapping.items() if k not in bound}
+        result = _substitute(body, inner)
+        # Only replacements that occur in the body can be captured.
+        incoming = frozenset().union(
+            *(
+                free_vars(v)
+                for k, v in inner.items()
+                if isinstance(v, Expr)
+                and (not isinstance(k, Var) or k in free_vars(body))
+            )
+        )
+        if result is not body and incoming.intersection(bound):
+            raise ValueError("replacement would capture a free variable")
+        return result
+
     def rewrite(node):
         if isinstance(node, Var):
             return mapping.get(node, node)
         if isinstance(node, Let | Quantifier):
-            inner = {k: v for k, v in mapping.items() if k is not node.var}
-            body = _substitute(node.body, inner)
-            # Only replacements that occur in the body can be captured.
-            incoming = frozenset().union(
-                *(
-                    free_vars(v)
-                    for k, v in inner.items()
-                    if isinstance(v, Expr)
-                    and (not isinstance(k, Var) or k in free_vars(node.body))
-                )
-            )
-            if body is not node.body and node.var in incoming:
-                raise ValueError("replacement would capture a free variable")
+            body = under(node.body, (node.var,))
             if isinstance(node, Let):
                 return Let(node.var, visit(node.value), body)
             return replace(node, body=body)
+        if isinstance(node, Loop):
+            bound = (node.index, *node.states)
+            return replace(
+                node,
+                stop=visit(node.stop),
+                init=tuple(map(visit, node.init)),
+                step=under(node.step, bound),
+                output=under(node.output, bound),
+            )
         if "args" in getattr(node, "__dataclass_fields__", ()):
             args = tuple(map(visit, node.args))
             if all(a is b for a, b in zip(args, node.args, strict=True)):

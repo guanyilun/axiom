@@ -13,9 +13,11 @@ from typing import Literal
 
 from .core import (
     BOOL,
+    INT,
     ONE,
     REAL,
     Apply,
+    At,
     Binary,
     Cond,
     Constant,
@@ -27,6 +29,7 @@ from .core import (
     Length,
     Let,
     Linear,
+    Loop,
     Mask,
     Matrix,
     Operator,
@@ -35,6 +38,7 @@ from .core import (
     Rearrange,
     Require,
     Transpose,
+    Tuple,
     Unary,
     Var,
     Vector,
@@ -74,11 +78,13 @@ class Instruction:
 
 @dataclass(frozen=True)
 class Block:
-    """The instructions of one branch, run only when it is selected. Slots
-    continue from those before the branch."""
+    """The instructions of one branch, run only when it is selected, or of one
+    step of a loop. Slots continue from those before it. A step starts with
+    "argument" instructions for its index and states, and has one output per
+    state followed by its output per step."""
 
     instructions: tuple[Instruction, ...]
-    output: int
+    output: int | tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -153,7 +159,7 @@ def lower(
         return sizes[space]
 
     def shape(sort):
-        if sort in (REAL, BOOL):
+        if sort in (REAL, INT, BOOL):
             return ()
         if isinstance(sort, Vector | Mask):
             return (n if sort.length == "n" else sort.length,)
@@ -192,8 +198,51 @@ def lower(
         memo = outer
         return block
 
+    def loop(node, scope) -> int:
+        stop = emit(node.stop, scope)
+        init = tuple(emit(e, scope) for e in node.init)
+        # The loops that read one loop's states differ only in output.
+        inside = node.step.free_variables | node.output.free_variables
+        outer = frozenset((id(v), scope[v]) for v in inside if v in scope)
+        each = id(node.output) if node.each else None
+        key = ("steps", id(node.step), each, stop, init, outer)
+        if key not in memo:
+            literal = (steps(node, scope), n if node.stop.sort is not INT else None)
+            memo[key] = (node, append("loop", (stop, *init), literal))
+        result = memo[key][1]
+        if node.each:
+            values = append("item", (result,), len(init))
+            return append("all", (values,)) if node.sort is BOOL else values
+        inner = {s: append("item", (result,), k) for k, s in enumerate(node.states)}
+        return emit(node.output, {**scope, **inner})
+
+    def steps(node, scope) -> Block:
+        nonlocal memo
+        start, outer = len(code), memo
+        memo = dict(outer)
+        bound = (node.index, *node.states)
+        inner = {**scope, **{v: append("argument", (), k) for k, v in enumerate(bound)}}
+        body = node.step
+        while isinstance(body, Let):
+            inner[body.var] = emit(body.value, inner)
+            body = body.body
+        parts = body.items if isinstance(body, Tuple) else (body,)
+        if len(parts) != len(node.states):
+            raise TypeError("unsupported loop step")
+        results = tuple(emit(e, inner) for e in parts)
+        if node.each:
+            results += (emit(node.output, inner),)
+        block = Block(tuple(code[start:]), results)
+        del code[start:]
+        memo = outer
+        return block
+
     def instruction(node, scope):
         match node:
+            case Loop():
+                return loop(node, scope)
+            case At():
+                return append("at", [emit(c, scope) for c in node.children])
             case Var():
                 return scope[node]
             case Call():
@@ -256,7 +305,7 @@ def lower(
                 # "eq" of a Binary is one truth value for whole arrays.
                 args = [emit(c, scope) for c in node.children]
                 return append(f"each_{node.op}", args)
-            case Unary(op="neg" | "not" | "sum" | "all" | "any") | Binary():
+            case Unary(op="neg" | "not" | "sum" | "all" | "any" | "real") | Binary():
                 return append(node.op, [emit(c, scope) for c in node.children])
         raise TypeError(f"unsupported numerical expression: {type(node).__name__}")
 

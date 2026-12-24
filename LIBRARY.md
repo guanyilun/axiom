@@ -497,6 +497,67 @@ Programs with conditions per entry or branches may use inputs of sort `Real` and
 call other `@ax.spec` or `@ax.implements` functions, take `ensures=` or be used
 in an `ax.Theorem`, and arrays of fixed size have no conditions per entry.
 
+## Prove a loop
+
+`lax.fori_loop` and `lax.scan` follow JAX. This loop updates a mean one entry at
+a time, for vectors of every length:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+def nonempty(x):
+    return anp.size(x) > 0
+
+
+@ax.spec
+def mean(x: ax.Vector["n"]):
+    return anp.mean(x)
+
+
+@ax.implements(mean, requires=nonempty)
+def running_mean(x):
+    def body(i, m):
+        return m + (x[i] - m) / (i + 1)
+
+    return lax.fori_loop(0, x.shape[0], body, 0.0)
+
+
+report = ax.verify(running_mean)
+print(report.status)  # PROVED
+```
+
+The proof is by induction. A loop that adds a term or multiplies by a factor per
+step becomes a sum or a product. For other loops Axiom tries the reference on the
+entries read so far, here the mean of the first `i` entries. When that fails,
+state what holds before step `i` yourself. `x[:i]` is the first `i` entries:
+
+```python
+report = ax.verify(running_mean, invariant=lambda i, m, x: m * i == anp.sum(x[:i]))
+```
+
+The function takes the index, the state (a tuple if the loop carries several
+values) and the program's inputs. It can return several conditions as a tuple.
+With several loops, pass a tuple with one function or `None` per loop, in order.
+Lean proves the invariant as well, so a wrong one makes the result `UNKNOWN` and
+never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
+
+- A loop runs from 0 to a vector's length, or to the index of the loop around it.
+  Reading `x[i]` is then always in range. Other subscripts such as `x[i + 1]` are
+  rejected, because JAX replaces an index out of range by the nearest valid one.
+- A loop carries real scalars, not vectors. Each step must be defined, so `1 / x[i]`
+  needs a guard such as `anp.all(x != 0)`.
+- `scan` runs over a vector of length `n` or a tuple of them. Each output per
+  step is a vector.
+- A loop with literal bounds, such as `lax.fori_loop(0, 3, body, x)`, is written out.
+  This works for arrays of fixed size too, where `a[i + 1]` is allowed, up to 1000
+  steps.
+- In source programs a body is a lambda or a function defined inside the program.
+- A program that uses several of a loop's states or outputs runs the loop once for
+  the states and once for each output under `ax.jit`.
+
 ## Rearrange fixed-size arrays
 
 `anp.reshape`, `ravel`, `concatenate`, `stack`, `hstack`, `vstack`, `flip`,
@@ -546,7 +607,8 @@ def halved(x):
 
 The operands and the condition are always evaluated: passing `1 / x` as an
 operand requires `x ≠ 0` whichever branch runs. In source programs a branch is
-a lambda or a function of Axiom such as `anp.log`; captured programs accept any
+a lambda, a function defined inside the program or a function of Axiom such as
+`anp.log`; captured programs accept any
 Python function. Program helpers cannot be called inside a branch. Under
 `ax.jit` this is `jax.lax.cond`, so the validity flag and the gradient come
 from the selected branch alone.

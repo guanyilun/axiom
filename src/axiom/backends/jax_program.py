@@ -113,7 +113,33 @@ def run(program: NumericalProgram, args, *, check: bool):
         magnitude = jax.lax.bitcast_convert_type(jnp.abs(value), bits)
         return jnp.isfinite(value) & ((magnitude == 0) | (magnitude >= 1 << shift))
 
-    def execute(block, before):
+    def loop(step, operands, before):
+        """Validity, the final states and, if computed, a value per step."""
+        block, length = step.literal
+        stop, *init = operands
+
+        def advance(k, carry):
+            valid, states = carry
+            good, results = execute(block, before, (k, *states))
+            return (valid & good, results[: len(init)]), results[len(init) :]
+
+        start = (jnp.asarray(True), tuple(init))
+        if length is None:
+            # To the index of an enclosing loop, known only as it runs.
+            valid, states = jax.lax.fori_loop(
+                0, stop, lambda k, carry: advance(k, carry)[0], start
+            )
+            return valid, states
+        if length == 0:
+            # JAX would still trace a step, which reads an entry.
+            each = [jnp.zeros(0, dtype)] * (len(block.output) - len(init))
+            return jnp.asarray(True), (*init, *each)
+        (valid, states), each = jax.lax.scan(
+            lambda carry, k: advance(k, carry), start, jnp.arange(length)
+        )
+        return valid, (*states, *each)
+
+    def execute(block, before, arguments=()):
         """Run instructions after these slots, giving (valid, output)."""
         slots = list(before)
         valid = jnp.asarray(True)
@@ -132,6 +158,21 @@ def run(program: NumericalProgram, args, *, check: bool):
                     lambda before=tuple(slots), block=orelse: execute(block, before),
                 )
                 valid = valid & chosen
+            elif op == "loop":
+                good, value = loop(step, operands, tuple(slots))
+                valid = valid & good
+                # Its values were checked as they were computed.
+                slots.append(value)
+                continue
+            elif op == "argument":
+                slots.append(arguments[step.literal])
+                continue
+            elif op == "item":
+                value = operands[0][step.literal]
+            elif op == "at":
+                value = operands[0][operands[1]]
+            elif op == "real":
+                value = jnp.asarray(operands[0], dtype=dtype)
             elif op == "sum":
                 value = jnp.sum(operands[0])
             elif op in ("all", "any"):
@@ -200,6 +241,8 @@ def run(program: NumericalProgram, args, *, check: bool):
             if check and value.dtype != jnp.bool_:
                 valid = valid & jnp.all(normal_or_zero(value))
             slots.append(value)
+        if isinstance(block.output, tuple):
+            return valid, tuple(slots[k] for k in block.output)
         return valid, slots[block.output]
 
     valid, result = execute(program, args)

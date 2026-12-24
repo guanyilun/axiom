@@ -7,7 +7,9 @@ from fractions import Fraction
 from .. import ops
 from ..core import (
     BOOL,
+    INT,
     REAL,
+    At,
     Binary,
     Cond,
     Constant,
@@ -15,10 +17,13 @@ from ..core import (
     Expr,
     Length,
     Let,
+    Loop,
     Mask,
     Pointwise,
     Power,
+    Product,
     Require,
+    Tuple,
     Unary,
     Var,
     Vector,
@@ -74,7 +79,9 @@ def evaluate(
             raise TypeError("expected scalar or tuple of exact rationals")
 
     def visit(node, scope):
-        if node.sort not in (REAL, BOOL, vector, Mask("n")):
+        if node.sort not in (REAL, INT, BOOL, vector, Mask("n")) and not isinstance(
+            node.sort, Product
+        ):
             raise TypeError("unsupported exact sort")
         match node:
             case Constant():
@@ -102,6 +109,14 @@ def evaluate(
                 return base**node.exponent
             case Length():
                 return Fraction(len(visit(node.arg, scope)))
+            case At():
+                return visit(node.arg, scope)[visit(node.index, scope)]
+            case Tuple():
+                return tuple(visit(item, scope) for item in node.items)
+            case Loop():
+                return loop(node, scope)
+            case Unary(op="real"):
+                return Fraction(visit(node.arg, scope))
             case Unary(op="sum"):
                 return sum(visit(node.arg, scope), Fraction(0))
             case Unary(op="neg") if node.sort == vector:
@@ -133,5 +148,21 @@ def evaluate(
                 return op(a, b)
             case _:
                 raise TypeError(f"unsupported exact expression: {type(node).__name__}")
+
+    def loop(node, scope):
+        stop = visit(node.stop, scope)
+        states = tuple(visit(e, scope) for e in node.init)
+        found = []
+        for k in range(len(stop) if isinstance(stop, tuple) else stop):
+            inner = {**scope, node.index: k}
+            inner.update(zip(node.states, states, strict=True))
+            if node.each:
+                found.append(visit(node.output, inner))
+            result = visit(node.step, inner)
+            states = result if isinstance(result, tuple) else (result,)
+        if node.each:
+            return all(found) if node.sort is BOOL else tuple(found)
+        final = dict(zip(node.states, states, strict=True))
+        return visit(node.output, {**scope, **final})
 
     return visit(expr, env)

@@ -5,9 +5,10 @@ Every function registered in ``axiom.ops`` under ``lax.<name>``, and the
 with the control flow of ``jax.lax``.
 """
 
+from .frontends.loops import fori_loop, scan
 from .frontends.tracing import cond
 from .ops import exports as _exports
 
 globals().update(_exports("lax"))
 
-__all__ = ["cond", *sorted(_exports("lax"))]  # noqa: PLE0604  Names from the registry.
+__all__ = ["cond", "fori_loop", "scan", *sorted(_exports("lax"))]  # noqa: PLE0604  Names from the registry.
