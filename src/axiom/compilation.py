@@ -13,11 +13,12 @@ from .equivalence import (
     source_claim,
     verify_equivalence,
 )
-from .hints import loop_hints
+from .frontends.loops import loop_hints
 from .lean import Report, check_contract
-from .modular import Session, _calls
+from .modular import Session
 from .operator_calls import trace_graph
 from .operator_source import compile_operators
+from .recording import component_calls as _calls
 from .transformations import Plan, plan
 
 

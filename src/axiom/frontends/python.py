@@ -47,7 +47,9 @@ from ..indexing import UPDATES
 from ..indexing import At as _At
 from ..indexing import read as read_entry
 from ..indexing import update as update_entry
+from ..interpret import ARITHMETIC, RELATIONS, step, value_sort
 from ..program import Program
+from ..recording import constant_calls
 from ..reductions import REDUCTIONS, Reduction
 from ..shapes import SHAPINGS, Shaping, dims, flatten, nested, put, record, take
 from .loops import (
@@ -58,7 +60,7 @@ from .loops import (
     scan,
     while_loop,
 )
-from .tracing import cond, constant_calls
+from .tracing import cond
 
 
 class _Recorded:
@@ -122,8 +124,6 @@ class _Recorded:
     # Comparisons, for where(x < 0, ...) in a composite, as traced values have
     # them; a > b is b < a, as in the traced programs.
     def _compare(self, op, other, reverse=False):
-        from ..backends.interpret import RELATIONS
-
         children = [self.pair, self._lift(other)]
         if reverse:
             children.reverse()
@@ -588,8 +588,6 @@ def lower_calls(fn, parameters, on_call) -> Expr:
 
 
 def _read(fn, parameters, on_call) -> SourceTree:
-    from ..backends.interpret import RELATIONS
-
     source, names, body = _parse(fn)
     if any(
         not isinstance(p, Var)
@@ -1145,8 +1143,6 @@ class _Parts(tuple):
 
 
 def _walk(fn, params, body, predicate, operators, values, ctx):
-    from ..backends.interpret import ARITHMETIC, RELATIONS, step, value_sort
-
     dry = ctx is None
     if not dry and len(values) != len(params):
         raise TypeError("wrong number of arguments")

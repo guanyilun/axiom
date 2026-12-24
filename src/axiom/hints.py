@@ -8,7 +8,9 @@ from dataclasses import dataclass
 class LoopHints:
     """Hints in the order of the loops outside other loops, or None for a loop.
 
-    Lean proves them, so they add no assumption.
+    Each takes the loop and the program's inputs and returns expressions, so
+    a backend never runs the caller's function. Lean proves them, so they add
+    no assumption.
     """
 
     # What holds before each step, one per loop.
@@ -22,20 +24,3 @@ class LoopHints:
 
 
 NO_HINTS = LoopHints()
-
-
-def loop_hints(invariant=None, decreases=None) -> LoopHints:
-    """The hints of a call. A single loop needs no tuple."""
-
-    def each(given, what):
-        if given is None:
-            return ()
-        found = tuple(given) if isinstance(given, (tuple, list)) else (given,)
-        if not all(fn is None or callable(fn) for fn in found):
-            raise TypeError(what)
-        return found
-
-    return LoopHints(
-        each(invariant, "an invariant is a function of the index, state and inputs"),
-        each(decreases, "decreases is a function of the state and inputs"),
-    )

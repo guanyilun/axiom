@@ -340,8 +340,6 @@ def certificate(step, hints=NO_HINTS) -> str:
     loops = list(outermost(body, env))
     measures = _measures(loops, hints.decreases, inputs)
     if hints.invariants:
-        from ..frontends.loops import invariant as state
-
         if len(hints.invariants) != len(loops):
             raise ValueError(
                 f"the implementation has {len(loops)} loops outside other loops,"
@@ -349,9 +347,9 @@ def certificate(step, hints=NO_HINTS) -> str:
             )
         candidates = [
             [
-                (loop, scope, state(fn, loop, inputs))
-                for (loop, scope), fn in zip(loops, hints.invariants, strict=True)
-                if fn is not None
+                (loop, scope, state(loop, inputs))
+                for (loop, scope), state in zip(loops, hints.invariants, strict=True)
+                if state is not None
             ]
         ]
     else:
@@ -399,8 +397,6 @@ theorem programCorrect {params} (hg : G0.result{args}) :
 
 def _measures(loops, decreases, inputs) -> dict:
     """The quantities the caller states, by the states of their loops."""
-    from ..frontends.loops import measure
-
     if not decreases:
         return {}
     running = [loop for loop, _ in loops if isinstance(loop, While)]
@@ -410,9 +406,9 @@ def _measures(loops, decreases, inputs) -> dict:
             f" other loops, not {len(decreases)}"
         )
     return {
-        loop.states: measure(fn, loop, inputs)
-        for loop, fn in zip(running, decreases, strict=True)
-        if fn is not None
+        loop.states: measure(loop, inputs)
+        for loop, measure in zip(running, decreases, strict=True)
+        if measure is not None
     }
 
 

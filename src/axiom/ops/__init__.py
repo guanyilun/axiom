@@ -15,6 +15,7 @@ from types import ModuleType
 
 from ..array_ops import symbolic
 from ..core import REAL, Expr, register_function
+from ..recording import capturing, record_constant_call
 
 
 class OutsideDomain(ArithmeticError):
@@ -99,8 +100,6 @@ class Elementwise:
         for arg in args:
             if symbolic(arg):
                 return arg._axiom_apply(self.name, args)
-        from ..frontends.tracing import record_constant_call
-
         recorded = record_constant_call(self.name, args)
         if recorded is not None:
             return recorded
@@ -170,8 +169,6 @@ class Composite:
             args = (*args, *self.defaults[len(self.defaults) - missing :])
         if len(args) != self.arity:
             raise TypeError(f"{self.name} expects {self.arity} arguments")
-        from ..frontends.tracing import capturing
-
         # During a capture, constants follow the definition so the program
         # records terms such as log(2) instead of floats.
         if any(symbolic(a) for a in args) or capturing():

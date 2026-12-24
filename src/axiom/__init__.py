@@ -7,6 +7,7 @@ from .capture import Program, capture
 from .compilation import Kernel, jit
 from .contracts import (
     Contract,
+    ExternalLaw,
     Int,
     Predicate,
     contract,
@@ -15,6 +16,7 @@ from .contracts import (
     invertible,
     positive_definite,
     positive_entries,
+    theorem,
 )
 from .core import Expr as Term
 from .core import (
@@ -41,16 +43,16 @@ from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .evidence import evidence, write_evidence
 from .exact import certify_injectivity, check_certificate, evaluate
 from .helpers import helper
-from .lean import Obligation, Report, verify
+from .lean import Obligation, Report
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
 from .numerics import Audit, NumericalReport, audit, check_numerics
-from .operator_calls import ExternalLaw
 from .optimization import Optimization, Trial, optimize
 from .proposals import Proof
-from .rewrites import register_rewrite, theorem
+from .rewrites import register_rewrite
 from .theorem import Theorem
 from .transformations import plan
+from .verification import verify
 from .witness import find_counterexample
 
 __version__ = _version("axiom-prototype")

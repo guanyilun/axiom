@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Number
 
-from .. import array_ops, ops
-from ..core import (
+from . import array_ops, ops
+from .core import (
     BOOL,
     REAL,
     Apply,
@@ -32,8 +32,8 @@ from ..core import (
     Unary,
     Vector,
 )
-from ..series import Series, pointwise
-from ..shapes import flatten, nested
+from .series import Series, pointwise
+from .shapes import flatten, nested
 
 ARITHMETIC = {
     ast.Add: "add",

@@ -30,6 +30,28 @@ internal interfaces. The [v1 semantics](semantics.md) govern the public APIs.
                                                      JIT / device
 ```
 
+## Layers
+
+A module imports only its own layer and the layers below it. Frontends and
+backends stand side by side and do not import each other.
+
+| Layer | Holds | Must be right for a proof to mean what it says |
+|---|---|---|
+| Core | Expressions, types, binding, obligations | Yes |
+| Language | Programs, contracts, the functions of `axiom.numpy`, exact values | Yes |
+| Frontends | Reading and tracing Python into programs | Yes: Lean proves a claim about the program they build |
+| Backends | Lean statements and proofs, JAX, numerical lowering | The Lean statement, yes. The proof text is checked by Lean |
+| Verification | Splitting a claim into Lean checks and combining the reports | Yes |
+| Tools | Rewriting, discovery, optimization, audits, error bounds, `ax.jit` | No for proofs: Lean checks what they propose. An audit, an error bound or a compiled kernel is evidence of its own kind |
+
+The lists of modules are in [the test](../tests/test_architecture.py) that
+checks every import, including those inside functions. It also lists the few
+exceptions with their reasons, such as `Program.to_lean()`.
+
+A new node belongs in the core only if it cannot be built from existing nodes
+and is needed to say what a program means, what is claimed about it, or how
+programs combine. For example, `zeros_like` is a composite, not a node.
+
 ## What passes between modules
 
 | Interface | Responsibility |

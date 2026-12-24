@@ -5,11 +5,10 @@ from dataclasses import dataclass, replace
 from .contracts import Contract, contract, equal, predicates
 from .core import Entry, Operator, sort_of, substitute
 from .core.operators import _partial_operations
+from .recording import component_calls as _calls
 
 
 def _trace(fn, inputs, requires, ensures, forall=()):
-    from .modular import _calls
-
     partial = []
     active = set()
 

@@ -1,15 +1,15 @@
 """Modular verification of integer pipelines with shared read-only arguments."""
 
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import wraps
 from inspect import Parameter, signature
 
 from .contracts import Contract, Int, Predicate, contract, integer, walk
 from .core import Operator, substitute
-from .hints import loop_hints
+from .frontends.loops import loop_hints
 from .lean import Report, _proof_context, describe, run_lean, translate
 from .libraries import LeanTheorem, environment
+from .recording import component_calls as _calls
 
 
 @dataclass(frozen=True)
@@ -85,9 +85,6 @@ class _Call:
     callee: object
     args: tuple
     output: Int
-
-
-_calls = ContextVar("axiom_calls", default=None)
 
 
 def verified(fn=None, *, requires=None, ensures=None):

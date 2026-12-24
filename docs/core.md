@@ -156,7 +156,7 @@ Each interface takes one expression and its supplied ordered variables.
 These interfaces cover scalars and symbolic vectors. The source verifier
 behind `@ax.spec` and `@ax.implements` lowers a larger fragment with
 `frontends/python.py: lower_program`, which builds each node and evaluates it
-at once with the interpreter in `backends/interpret.py`. That interpreter
+at once with the interpreter in `interpret.py`. That interpreter
 produces Lean terms, exact values, JAX arrays or operator expressions, and
 evaluates the cached program again for calls and kernels. Each statement is a
 strict `Let`, and later uses share the statement's node. Before extending

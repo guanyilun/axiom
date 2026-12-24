@@ -1,9 +1,8 @@
 """Scoped equality rules, polymorphic in symbolic matrix dimensions."""
 
 from dataclasses import dataclass, replace
-from functools import partial
 
-from .contracts import Contract, contract
+from .contracts import Contract, Theorem
 from .core import (
     ONE,
     DirectSum,
@@ -19,32 +18,18 @@ from .lean import Report, check_contract
 
 
 @dataclass(frozen=True)
-class Theorem:
-    fn: object
-    requires: object
-
-    def statement(self, *inputs):
-        return contract(
-            lambda *xs: xs[0],
-            *inputs,
-            requires=self.requires,
-            ensures=lambda *xs: self.fn(*xs[:-1]),
-        )
-
-
-def theorem(fn=None, *, requires=None):
-    """Declare a predicate over symbolic inputs for verification or rewriting."""
-    if fn is None:
-        return partial(theorem, requires=requires)
-    return Theorem(fn, requires)
-
-
-@dataclass(frozen=True)
 class Rewrite:
     name: str
     statement: Contract
     directions: tuple
     proof: Report
+
+    @staticmethod
+    def steps(rules, obligation):
+        """The rewrites these rules allow in an unsolved obligation."""
+        if isinstance(obligation.expression, str):
+            return
+        yield from alternatives(obligation.expression, rules, obligation.assumptions)
 
 
 @dataclass(frozen=True)
