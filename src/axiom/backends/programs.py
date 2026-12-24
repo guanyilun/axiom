@@ -35,16 +35,7 @@ theorem programCorrect {params} (hg : G0.result{args}) :
     )
 
 
-def verify_program(
-    implementation: Program,
-    reference,
-    guard,
-    cache=None,
-    artifact_dir=None,
-    hints=NO_HINTS,
-) -> Report:
-    """Hints are for the loops of the implementation. Lean proves them, so they
-    add no assumption."""
+def _statement(implementation, reference, guard, hints):
     step = helper(implementation, against=reference, requires=guard).contract
     if hints and not loops.found(implementation.body):
         raise TypeError("the implementation has no loop for this hint")
@@ -55,6 +46,27 @@ def verify_program(
         return _standalone(part)
 
     source, dependencies = assemble(step, standalone)
+    return step, standalone, source, dependencies
+
+
+def claim_source(implementation: Program, reference, guard, hints=NO_HINTS) -> str:
+    """The Lean file that ``verify_program`` checks."""
+    return _statement(implementation, reference, guard, hints)[2]
+
+
+def verify_program(
+    implementation: Program,
+    reference,
+    guard,
+    cache=None,
+    artifact_dir=None,
+    hints=NO_HINTS,
+) -> Report:
+    """Hints are for the loops of the implementation. Lean proves them, so they
+    add no assumption."""
+    step, standalone, source, dependencies = _statement(
+        implementation, reference, guard, hints
+    )
     key = ("programCorrect", source)
     if cache is not None and key in cache:
         return replace(cache[key], reused=True)

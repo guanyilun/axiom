@@ -113,6 +113,14 @@ def run(program: NumericalProgram, args, *, check: bool):
         magnitude = jax.lax.bitcast_convert_type(jnp.abs(value), bits)
         return jnp.isfinite(value) & ((magnitude == 0) | (magnitude >= 1 << shift))
 
+    # Unchecked execution carries no flag: an empty tuple adds nothing to the
+    # compiled program, inside loops and branches too.
+    def flag(value):
+        return jnp.asarray(value) if check else ()
+
+    def both(valid, good):
+        return valid & good if check else ()
+
     def loop(step, operands, before):
         """Validity, the final states and, if computed, a value per step."""
         block, length = step.literal
@@ -121,9 +129,9 @@ def run(program: NumericalProgram, args, *, check: bool):
         def advance(k, carry):
             valid, states = carry
             good, results = execute(block, before, (k, *states))
-            return (valid & good, results[: len(init)]), results[len(init) :]
+            return (both(valid, good), results[: len(init)]), results[len(init) :]
 
-        start = (jnp.asarray(True), tuple(init))
+        start = (flag(True), tuple(init))
         if length is None:
             # To the index of an enclosing loop, known only as it runs.
             valid, states = jax.lax.fori_loop(
@@ -133,7 +141,7 @@ def run(program: NumericalProgram, args, *, check: bool):
         if length == 0:
             # JAX would still trace a step, which reads an entry.
             each = [jnp.zeros(0, dtype)] * (len(block.output) - len(init))
-            return jnp.asarray(True), (*init, *each)
+            return flag(True), (*init, *each)
         (valid, states), each = jax.lax.scan(
             lambda carry, k: advance(k, carry), start, jnp.arange(length)
         )
@@ -145,23 +153,23 @@ def run(program: NumericalProgram, args, *, check: bool):
 
         def test(valid, states):
             good, (running,) = execute(condition, before, states)
-            valid = valid & good
+            valid = both(valid, good)
             # With invalid values the condition might hold forever.
             return valid, states, running & valid if check else running
 
         def body(carry):
             valid, states, _ = carry
             good, states = execute(advance, before, states)
-            return test(valid & good, states)
+            return test(both(valid, good), states)
 
-        start = test(jnp.asarray(True), tuple(init))
+        start = test(flag(True), tuple(init))
         valid, states, _ = jax.lax.while_loop(lambda carry: carry[2], body, start)
         return valid, states
 
     def execute(block, before, arguments=()):
         """Run instructions after these slots, giving (valid, output)."""
         slots = list(before)
-        valid = jnp.asarray(True)
+        valid = flag(True)
         for step in block.instructions:
             operands = tuple(slots[i] for i in step.args)
             op = step.op
@@ -176,10 +184,10 @@ def run(program: NumericalProgram, args, *, check: bool):
                     lambda before=tuple(slots), block=then: execute(block, before),
                     lambda before=tuple(slots), block=orelse: execute(block, before),
                 )
-                valid = valid & chosen
+                valid = both(valid, chosen)
             elif op == "loop":
                 good, value = loop(step, operands, tuple(slots))
-                valid = valid & good
+                valid = both(valid, good)
                 # Its values were checked as they were computed.
                 slots.append(value)
                 continue
@@ -194,12 +202,13 @@ def run(program: NumericalProgram, args, *, check: bool):
                             body, before, (k,)
                         )
                     )(jnp.arange(shape[0]))
-                    valid = valid & jnp.all(good)
+                    if check:
+                        valid = valid & jnp.all(good)
                 slots.append(value)
                 continue
             elif op == "while":
                 good, value = repeated(step, operands, tuple(slots))
-                valid = valid & good
+                valid = both(valid, good)
                 slots.append(value)
                 continue
             elif op == "argument":
@@ -257,7 +266,7 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = getattr(jnp, op)(operands[0])
             elif op == "require":
                 condition, value = operands
-                valid = valid & condition
+                valid = both(valid, condition)
             elif op == "div":
                 a, b = operands
                 if check:

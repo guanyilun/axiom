@@ -39,16 +39,12 @@ def _claim(i, j, args):
     )
 
 
-def certificate(first: ExactStep, *rest: ExactStep) -> str:
-    """Use the first guard as the chain's domain. Check all later guards."""
-    steps = (first, *rest)
-    inputs = first.source.inputs
-    params, args = binders(inputs)
-    parts = [imports_for(inputs)]
-    vector_proof = ""
+def value_proofs(text: str, inputs) -> str:
+    """Alternatives after "first | rfl" that prove equal results. The text is
+    that of the programs over these inputs."""
+    proofs = ""
     if any(named(x.sort) for x in inputs):
-        parts.append("import Mathlib.Tactic.Ring\n")
-        vector_proof = (
+        proofs = (
             """
     | (funext i; ring1)
     | (apply Finset.sum_congr rfl; intro i _; ring1)
@@ -61,6 +57,25 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
             + SUM_ALGEBRA
             + ")"
         )
+    proofs += (
+        function_proofs(text)
+        + branch_proofs(text)
+        + entrywise_proofs(text)
+        + matrix_proofs(text)
+        + reduction_proofs(text)
+        + index_proofs(text)
+    )
+    return proofs + row_proofs(text, proofs)
+
+
+def certificate(first: ExactStep, *rest: ExactStep) -> str:
+    """Use the first guard as the chain's domain. Check all later guards."""
+    steps = (first, *rest)
+    inputs = first.source.inputs
+    params, args = binders(inputs)
+    parts = [imports_for(inputs)]
+    if any(named(x.sort) for x in inputs):
+        parts.append("import Mathlib.Tactic.Ring\n")
 
     def define(name, expr):
         parts.append(f"namespace {name}\n{definitions(expr, inputs)}end {name}\n")
@@ -78,16 +93,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         domain_proof = (
             f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas, text)})"
         )
-        value_proof = (
-            vector_proof
-            + function_proofs(text)
-            + branch_proofs(text)
-            + entrywise_proofs(text)
-            + matrix_proofs(text)
-            + reduction_proofs(text)
-            + index_proofs(text)
-        )
-        value_proof += row_proofs(text, value_proof)
+        value_proof = value_proofs(text, inputs)
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :
     {_claim(i, j, args)} := by
