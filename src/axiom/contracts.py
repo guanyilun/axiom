@@ -1,9 +1,10 @@
 """Contracts for pure, straight-line programs. No application-specific vocabulary."""
 
 from dataclasses import dataclass
+from functools import partial
 from itertools import product
 
-from .core import ONE, Entry, Int, Operator, Predicate, integer, walk
+from .core import ONE, Entry, Int, Operator, Predicate, integer, substitute, walk
 from .exact import evaluate
 
 
@@ -166,3 +167,38 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
                 for a in e.obligations():
                     obligations[invertible(a)] = None
     return Contract(variables, output, pre, tuple(obligations), post)
+
+
+@dataclass(frozen=True)
+class ExternalLaw:
+    name: str
+    requires: tuple
+    ensures: tuple
+
+    def specialize(self, mapping):
+        return ExternalLaw(
+            self.name,
+            tuple(substitute(p, mapping) for p in self.requires),
+            tuple(substitute(p, mapping) for p in self.ensures),
+        )
+
+
+@dataclass(frozen=True)
+class Theorem:
+    fn: object
+    requires: object
+
+    def statement(self, *inputs):
+        return contract(
+            lambda *xs: xs[0],
+            *inputs,
+            requires=self.requires,
+            ensures=lambda *xs: self.fn(*xs[:-1]),
+        )
+
+
+def theorem(fn=None, *, requires=None):
+    """Declare a predicate over symbolic inputs for verification or rewriting."""
+    if fn is None:
+        return partial(theorem, requires=requires)
+    return Theorem(fn, requires)

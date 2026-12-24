@@ -9,6 +9,8 @@ import sympy as sp
 from ..compilation import ArrayProgram
 from ..core import ONE
 from ..exact import evaluate
+from ..interpret import Context
+from ..interpret import evaluate as evaluate_program
 from ..numerics import (
     Audit,
     Execution,
@@ -17,8 +19,6 @@ from ..numerics import (
     _compare,
     _rational,
 )
-from .interpret import Context
-from .interpret import evaluate as evaluate_program
 from .jax_program import dimensions
 
 

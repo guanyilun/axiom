@@ -9,10 +9,9 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .contracts import Contract, Int, contract, walk
+from .contracts import Contract, ExternalLaw, Int, walk
 from .core import ONE, DirectSum, Entry, Operator
-from .libraries import LeanEnvironment, environment, lake_executable
-from .operator_calls import ExternalLaw
+from .libraries import LeanEnvironment, lake_executable
 
 
 def _lean_project() -> Path:
@@ -457,21 +456,14 @@ class Obligation:
 
     def applicable_theorems(self, rules):
         """List matching rules whose premises are available in this context."""
-        from .array_rewrites import ArrayRule, _instantiate
-        from .rewrites import Rewrite, alternatives
-
-        if isinstance(self.expression, str):
-            selected = tuple(r for r in rules if isinstance(r, ArrayRule))
-            matches = (
-                step
-                for term in self.terms
-                for step in alternatives(
-                    term, selected, self.facts, instantiate=_instantiate
-                )
-            )
-        else:
-            selected = tuple(r for r in rules if isinstance(r, Rewrite))
-            matches = alternatives(self.expression, selected, self.assumptions)
+        rules = tuple(rules)
+        kinds = dict.fromkeys(map(type, rules))
+        matches = (
+            step
+            for kind in kinds
+            if hasattr(kind, "steps")
+            for step in kind.steps(tuple(r for r in rules if type(r) is kind), self)
+        )
         return tuple(dict.fromkeys(step.name for step in matches))
 
 
@@ -612,104 +604,3 @@ def run_lean(source, theorem, *, folder=None, module=None, project=None, imports
                 axioms=tuple(line[len(prefix) : -1].split(", ")),
             )
     return report
-
-
-def verify(
-    fn,
-    *inputs,
-    ensures=None,
-    requires=None,
-    against=None,
-    forall=(),
-    libraries=(),
-    lemmas=(),
-    invariant=None,
-    decreases=None,
-):
-    """Check a mathematical reference or a predicate contract.
-
-    ``invariant`` helps prove loops over the entries of a vector: a function of
-    the index, the state and the inputs that states what holds before each step,
-    or a tuple with one such function, or None, per loop. For ``while_loop`` it
-    takes the state and the inputs. ``decreases`` shows that such a loop stops: a
-    function of the state and the inputs that is positive while the loop runs and
-    drops by 1 or more in every step. Lean proves both too.
-    """
-    from .program import Program as ScientificProgram
-    from .theorem import Theorem as Property
-
-    if isinstance(fn, (ScientificProgram, Property)):
-        from .modular import Session
-
-        if forall or libraries or lemmas:
-            raise TypeError("operator options are not supported for scientific claims")
-        with Session() as session:
-            return session.verify(
-                fn,
-                *inputs,
-                ensures=ensures,
-                requires=requires,
-                against=against,
-                invariant=invariant,
-                decreases=decreases,
-            )
-    from .capture import Program
-    from .rewrites import Theorem
-
-    if (libraries or lemmas) and (
-        against is not None or hasattr(fn, "__axiom_impl__") or hasattr(fn, "__axiom__")
-    ):
-        raise TypeError(
-            "use lemma hints on a direct contract or bind a primitive with proof="
-        )
-    hinted = invariant is not None or decreases is not None
-    if hinted and against is None and not hasattr(fn, "__axiom_impl__"):
-        raise TypeError("a hint for loops needs a program or @ax.implements")
-    env = environment(libraries, lemmas)
-    if isinstance(fn, Program):
-        if inputs or against is not None or ensures is None:
-            raise TypeError("use verify(program, ensures=...)")
-        return check_contract(
-            fn.property(ensures, requires=requires, forall=forall), env=env
-        )
-    if isinstance(fn, Contract):
-        if (
-            inputs
-            or against is not None
-            or ensures is not None
-            or requires is not None
-            or forall
-        ):
-            raise TypeError(
-                "a captured property already binds its inputs and conditions"
-            )
-        return check_contract(fn, env=env)
-
-    if isinstance(fn, Theorem):
-        if any(x is not None for x in (requires, ensures, against)) or forall:
-            raise TypeError("the theorem declares its own statement")
-        return check_contract(fn.statement(*inputs), env=env)
-    if against is not None or hasattr(fn, "__axiom_impl__"):
-        from .equivalence import verify_equivalence
-        from .hints import loop_hints
-
-        if requires is not None or ensures is not None:
-            raise TypeError("decorated equivalence takes its contract from @ax.spec")
-        return verify_equivalence(
-            fn,
-            inputs,
-            fn.__axiom_impl__ if against is None else against,
-            forall=forall,
-            hints=loop_hints(invariant, decreases),
-        )
-    if hasattr(fn, "__axiom__"):
-        from .modular import Session
-
-        with Session() as session:
-            return session.verify(
-                fn, *inputs, requires=requires, ensures=ensures, forall=forall
-            )
-    if ensures is None:
-        raise TypeError("supply a postcondition")
-    c = contract(fn, *inputs, ensures=ensures, requires=requires, forall=forall)
-    return check_contract(c, env=env)

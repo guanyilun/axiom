@@ -8,7 +8,7 @@ import axiom as ax
 from axiom import lax
 from axiom.backends.exact import evaluate
 from axiom.core import BOOL, REAL, Loop, Matrix, Var, Vector, walk
-from axiom.frontends.loops import invariant
+from axiom.frontends.loops import read_invariant
 from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 
@@ -272,10 +272,10 @@ class ArrayLoops(Claims, unittest.TestCase):
             lambda i, s, x: 0 < s[:i],
             lambda i, s, x: s == x,
         ):
-            _, _, claim = invariant(holds, loop, INPUTS[:1])
+            _, _, claim = read_invariant(holds, loop, INPUTS[:1])
             self.assertEqual(claim.sort, BOOL)
         with self.assertRaises(TypeError):
-            invariant(lambda i, s, x: s[:i] != x[:i], loop, INPUTS[:1])
+            read_invariant(lambda i, s, x: s[:i] != x[:i], loop, INPUTS[:1])
 
     @staticmethod
     def keep(i, s):

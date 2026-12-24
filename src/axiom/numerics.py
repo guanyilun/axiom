@@ -6,8 +6,9 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from .equivalence import _compile, _guard_args, _lower, _shapes
-from .lean import Report, verify
+from .lean import Report
 from .ops import OutsideDomain
+from .verification import verify
 
 _OPS = {
     ast.Add: operator.add,

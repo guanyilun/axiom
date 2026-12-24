@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .core import Constant, Expr, Let, Require, Var, fold, rebuild
 from .program import Program
+from .recording import active
 from .transforms.exact import UNRESTRICTED, ExactStep
 
 
@@ -12,9 +13,7 @@ class Helper:
     contract: ExactStep
 
     def __call__(self, *args):
-        from .frontends.tracing import _active
-
-        tape = _active.get()
+        tape = active.get()
         if tape is None:
             raise TypeError("program helpers can only be called during capture")
         if tape.parent is not None:

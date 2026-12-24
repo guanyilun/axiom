@@ -1,8 +1,13 @@
 """Loops of ``jax.lax`` in captured programs, and prefixes for their invariants."""
 
+from functools import partial
+
 from ..array_ops import symbolic
 from ..core import BOOL, REAL, Below, Length, Loop, Mask, Unary, Var, While, named
-from .tracing import _active, _Proxy, _Tape, capturing
+from ..hints import LoopHints
+from ..recording import active as _active
+from ..recording import capturing
+from .tracing import _Proxy, _Tape
 
 # A loop with a literal count is written out, one step after the other.
 MOST_STEPS = 1000
@@ -323,7 +328,7 @@ def prefix(tape, vector, index: slice) -> _Prefix:
     return _Prefix(tape, stop, lambda i: vector[i])
 
 
-def invariant(fn, loop: Loop | While, inputs: tuple[Var, ...]) -> tuple:
+def read_invariant(fn, loop: Loop | While, inputs: tuple[Var, ...]) -> tuple:
     """Run fn(i, state, *inputs), a condition claimed before every step.
 
     Returns the index, the states and the condition. The index is n after the
@@ -332,7 +337,7 @@ def invariant(fn, loop: Loop | While, inputs: tuple[Var, ...]) -> tuple:
     return _statement(fn, loop, inputs, BOOL)
 
 
-def measure(fn, loop: While, inputs: tuple[Var, ...]) -> tuple:
+def read_measure(fn, loop: While, inputs: tuple[Var, ...]) -> tuple:
     """Run fn(state, *inputs), a real number that bounds the remaining steps."""
     _, states, value = _statement(fn, loop, inputs, REAL)
     return states, value
@@ -373,3 +378,26 @@ def _statement(fn, loop, inputs, sort):
         tape.closed = True
         _active.reset(token)
     return index, states, body
+
+
+def loop_hints(invariant=None, decreases=None) -> LoopHints:
+    """The hints of a call. A single loop needs no tuple."""
+
+    def each(given, read, what):
+        if given is None:
+            return ()
+        found = tuple(given) if isinstance(given, (tuple, list)) else (given,)
+        if not all(fn is None or callable(fn) for fn in found):
+            raise TypeError(what)
+        return tuple(None if fn is None else partial(read, fn) for fn in found)
+
+    return LoopHints(
+        each(
+            invariant,
+            read_invariant,
+            "an invariant is a function of the index, state and inputs",
+        ),
+        each(
+            decreases, read_measure, "decreases is a function of the state and inputs"
+        ),
+    )

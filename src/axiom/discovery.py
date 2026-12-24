@@ -7,8 +7,9 @@ from .capture import Program
 from .contracts import Contract, Int, Predicate, equal
 from .core import ONE, Operator, sort_of, walk, zero
 from .grid import cases
-from .lean import Report, verify
+from .lean import Report
 from .proposals import _EXPRESSIONS, _PredicateContext
+from .verification import verify
 from .witness import find_counterexample
 
 

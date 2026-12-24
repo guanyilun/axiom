@@ -4,13 +4,13 @@ import ast
 import inspect
 from dataclasses import dataclass, replace
 
-from .backends.interpret import Context, conditions, evaluate
 from .backends.lean import with_function_imports
 from .core import REAL, Operator, Var, array_of
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
 from .helpers import helper
 from .hints import NO_HINTS
+from .interpret import Context, conditions, evaluate
 from .lean import Obligation, Report, describe, run_lean
 from .program import Program
 from .series import Series

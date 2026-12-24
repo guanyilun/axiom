@@ -3,24 +3,10 @@
 from dataclasses import dataclass, replace
 from inspect import signature
 
-from .contracts import Contract, contract, invertible, walk
+from .contracts import Contract, ExternalLaw, contract, invertible, walk
 from .core import Entry, LinearOperator, Operator, scalar, substitute
 from .core.operators import _partial_operations
 from .libraries import LeanTheorem
-
-
-@dataclass(frozen=True)
-class ExternalLaw:
-    name: str
-    requires: tuple
-    ensures: tuple
-
-    def specialize(self, mapping):
-        return ExternalLaw(
-            self.name,
-            tuple(substitute(p, mapping) for p in self.requires),
-            tuple(substitute(p, mapping) for p in self.ensures),
-        )
 
 
 @dataclass(frozen=True)

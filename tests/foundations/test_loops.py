@@ -27,7 +27,7 @@ from axiom.core import (
     substitute,
     walk,
 )
-from axiom.frontends.loops import invariant as read_invariant
+from axiom.frontends.loops import read_invariant
 from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean

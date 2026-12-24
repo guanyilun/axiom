@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .backends.interpret import head
 from .core import Apply, Constant, Expr, Var, Vector, fold, rebuild, walk
 from .equivalence import _compile, _shapes, check_tasks
+from .interpret import head
 from .lean import Report
 from .rewrites import alternatives, orientations
 from .transformations import search
@@ -18,6 +18,16 @@ class ArrayRule:
     proof: Report
     guard: Expr | None
     inputs: tuple[Var, ...]
+
+    @staticmethod
+    def steps(rules, obligation):
+        """The rewrites these rules allow in an unsolved obligation."""
+        if not isinstance(obligation.expression, str):
+            return
+        for term in obligation.terms:
+            yield from alternatives(
+                term, rules, obligation.facts, instantiate=_instantiate
+            )
 
 
 @dataclass(frozen=True)
