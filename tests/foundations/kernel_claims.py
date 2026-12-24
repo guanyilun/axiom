@@ -2,7 +2,8 @@
 
 The list was fixed before the first run. SCOPE says which ones use only what the
 check covers: arithmetic, functions of entries, reductions, matrix products,
-entries and rows at literal positions, and rows of a matrix with ``ax.vmap``.
+entries and rows at literal positions, and rows of a matrix with ``ax.vmap``,
+and loops.
 """
 # ruff: noqa: F821  "n" names a size.
 
@@ -270,7 +271,7 @@ def loop_sum(x):
     return lax.fori_loop(0, len(x), lambda i, s: s + x[i], 0.0)
 
 
-claim(loop_sum_spec, loop_sum, into=OUTSIDE)
+claim(loop_sum_spec, loop_sum)
 
 
 def rows_spec(A: ax.Matrix["m", "n"]):

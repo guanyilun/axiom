@@ -10,7 +10,7 @@ all of them are.
 
 import math
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from fractions import Fraction
 
 from ..core import (
@@ -30,6 +30,7 @@ from ..core import (
     Pointwise,
     Power,
     Put,
+    PutAt,
     Transpose,
     Tuple,
     Unary,
@@ -40,27 +41,17 @@ from ..core import (
     shape_of,
 )
 from ..program import Program
-from .jaxpr_integers import Integers, Unsupported, evaluate, integers, parameters
-
-
-@dataclass(frozen=True)
-class Value:
-    """An array of the jaxpr: an expression, and how it fills the array.
-
-    Entry k of ``axes`` is the axis of the expression that axis k of the array
-    follows, or None where all entries along axis k are equal. So broadcasting
-    and axes of size 1 need no expression of their own.
-    """
-
-    expr: Expr
-    axes: tuple[int | None, ...]
-    shape: tuple[int, ...]
-    dtype: str
-
-    @property
-    def followed(self) -> tuple[int, ...]:
-        return tuple(k for k, a in enumerate(self.axes) if a is not None)
-
+from . import jaxpr_loops
+from .jaxpr_values import (
+    Index,
+    Integers,
+    Unsupported,
+    Value,
+    evaluate,
+    follow,
+    integers,
+    parameters,
+)
 
 # Primitives that are one function of the core language, by name.
 _FUNCTIONS = {
@@ -170,6 +161,24 @@ def _is_jax(primitive) -> bool:
     return any(getattr(place, name, None) is primitive for place in (primitives, lax))
 
 
+def only(value) -> int | Index:
+    """The one integer in an array of size 1."""
+    if isinstance(value, Integers) and value.entries.size == 1:
+        return value.entries.item()
+    if isinstance(value, Index) and math.prod(value.shape) == 1:
+        return value
+    raise Unsupported("a position that depends on the inputs, or several")
+
+
+def checked(position: int | Index, size: int):
+    """Refuse a position that can be out of range: JAX moves it."""
+    if isinstance(position, Index):
+        if position.offset or position.steps > size:
+            raise Unsupported("a position next to a loop's index, or out of range")
+    elif not 0 <= position < size:
+        raise Unsupported("a position out of range")
+
+
 def _literal(position: int, size: int) -> int:
     """This position as a program would write it: the last one is -1."""
     return position if 2 * position <= size else position - size
@@ -198,7 +207,7 @@ class _Reader:
 
     def bind(self, value):
         """Evaluate once, here, whether or not the value is used."""
-        if isinstance(value, Integers) or isinstance(value.expr, Var | Constant):
+        if not isinstance(value, Value) or isinstance(value.expr, Var | Constant):
             return value
         var = Var(f"r{len(self.bindings)}", value.expr.sort)
         self.bindings.append((var, value.expr))
@@ -248,7 +257,7 @@ class _Reader:
                 f"{name} gives {value.dtype}{list(value.shape)}, not"
                 f" {aval.dtype}{list(aval.shape)}"
             )
-        if isinstance(value, Integers):
+        if not isinstance(value, Value):
             return
         followed = {value.axes[k]: value.shape[k] for k in value.followed}
         named = {k: self.sizes[d] for k, d in enumerate(shape_of(value.expr.sort))}
@@ -261,13 +270,17 @@ class _Reader:
             raise Unsupported(f"the primitive {name}, which is not JAX's own")
         if name in _CALLS:
             return self.call(eqn, args)
-        if all(isinstance(arg, Integers) for arg in args):
+        if name in ("scan", "while"):
+            return getattr(jaxpr_loops, f"read_{name}")(self, eqn, args)
+        if not any(isinstance(arg, Value) for arg in args):
             if name == "convert_element_type":
                 return [self.converted(eqn, *args)]
+            if any(isinstance(arg, Index) for arg in args):
+                return [follow(eqn, args)]
             return [evaluate(eqn, args)]
-        if name in ("gather", "scatter"):
+        if name in ("dynamic_slice", "gather", "scatter"):
             return [getattr(self, f"_{name}")(eqn, *args)]
-        if any(isinstance(arg, Integers) for arg in args):
+        if not all(isinstance(arg, Value) for arg in args):
             raise Unsupported(f"{name} of integers and other numbers")
         if name in _ENTRYWISE:
             parameters(eqn)
@@ -366,14 +379,17 @@ class _Reader:
                 for a in args
             )
         )
-        lengths = (
+        loop = Loop(index, (), self.length(size), (), Tuple(()), row, each=True)
+        return Value(loop, (0, 1), shape, dtype)
+
+    def length(self, size: str) -> Length:
+        """The length of an axis of this name. Only the inputs bring names."""
+        return next(
             Length(var, k)
             for var in self.inputs
             for k, name in enumerate(shape_of(var.sort))
             if name == size
         )
-        loop = Loop(index, (), next(lengths), (), Tuple(()), row, each=True)
-        return Value(loop, (0, 1), shape, dtype)
 
     def whole(self, value: Value) -> Expr:
         """An expression with all the axes of the array."""
@@ -485,11 +501,21 @@ class _Reader:
             raise Unsupported(f"conversion of {value.dtype} to {dtype}")
         return self.exactly(value, value.expr.value, dtype)
 
-    def converted(self, eqn, value: Integers) -> Value | Integers:
-        """The same for known integers."""
+    def converted(self, eqn, value) -> Value | Integers | Index:
+        """The same for known integers and a loop's index."""
         dtype, _ = parameters(eqn, "new_dtype", "weak_type")
         if str(dtype) == value.dtype:
             return value
+        if value.dtype != "bool" and str(dtype) in ("int32", "int64"):
+            # Every known integer and every index fits int32.
+            return replace(value, dtype=str(dtype))
+        if isinstance(value, Index):
+            # All integers up to this size are numbers of the kernel's type.
+            exact = 2 ** (24 if self.dtype == "float32" else 53)
+            if str(dtype) != self.dtype or value.steps > exact or value.offset:
+                raise Unsupported(f"a loop's index as {dtype}")
+            axes = (None,) * len(value.shape)
+            return Value(Unary("real", value.var), axes, value.shape, self.dtype)
         if value.dtype == "bool" or value.shape:
             raise Unsupported(f"conversion of {value.dtype} to {dtype}")
         number = Fraction(value.entries.item())
@@ -520,11 +546,10 @@ class _Reader:
             axes[place] = axis
         return replace(value, axes=tuple(axes), shape=tuple(shape))
 
-    def pick(self, value: Value, axis: int, position: int) -> Value:
+    def pick(self, value: Value, axis: int, position: int | Index) -> Value:
         """The same array with only this position of an axis, which stays, of size 1."""
         size, followed = value.shape[axis], value.axes[axis]
-        if not 0 <= position < size:
-            raise Unsupported("a position out of range")
+        checked(position, size)
         shape = tuple(1 if k == axis else s for k, s in enumerate(value.shape))
         if followed is None:
             return replace(value, shape=shape)
@@ -532,9 +557,27 @@ class _Reader:
         axes = tuple(
             None if a is None or k == axis else 0 for k, a in enumerate(value.axes)
         )
-        return replace(
-            value, expr=Get(expr, _literal(position, size)), axes=axes, shape=shape
+        entry = (
+            At(expr, position.var)
+            if isinstance(position, Index)
+            else Get(expr, _literal(position, size))
         )
+        return replace(value, expr=entry, axes=axes, shape=shape)
+
+    def window(self, value: Value, starts, sizes) -> Value:
+        """From these starts, one position or all of each axis."""
+        for k, (start, size) in enumerate(zip(starts, sizes, strict=True)):
+            if size == 1:
+                value = self.pick(value, k, start)
+            elif size != value.shape[k] or start != 0:
+                raise Unsupported("a part of an axis")
+        return value
+
+    def _dynamic_slice(self, eqn, value, *starts):
+        (sizes,) = parameters(eqn, "slice_sizes")
+        if not isinstance(value, Value):
+            raise Unsupported("dynamic_slice of integers")
+        return self.window(value, [only(start) for start in starts], sizes)
 
     def _squeeze(self, eqn, value):
         (removed,) = parameters(eqn, "dimensions")
@@ -573,7 +616,7 @@ class _Reader:
         One position is sorted and not repeated, so JAX may be promised both. It is
         in range, so what JAX does with others does not matter.
         """
-        if not isinstance(places, Integers) or places.shape != (1,):
+        if isinstance(places, Value) or places.shape != (1,):
             raise Unsupported("scatter to other than one known position")
         numbers, _, _, _, constants, function = parameters(
             eqn,
@@ -595,27 +638,31 @@ class _Reader:
             or function is not None
         ):
             raise Unsupported("scatter of other than one entry or row")
-        for part in (value, new):
-            if isinstance(part, Integers):
-                raise Unsupported("scatter of integers")
+        if not isinstance(value, Value) or not isinstance(new, Value):
+            raise Unsupported("scatter of integers")
         self.reals("scatter", [value, new])
-        position, size = places.entries.item(), value.shape[0]
-        if new.shape != value.shape[1:] or not 0 <= position < size:
-            raise Unsupported("scatter out of range")
+        position, size = only(places), value.shape[0]
+        checked(position, size)
+        if new.shape != value.shape[1:]:
+            raise Unsupported("scatter of part of a row")
         # A real fills the row.
         entry = new.expr if new.expr.sort is REAL else self.whole(new)
-        expr = Put(self.whole(value), _literal(position, size), entry)
+        expr = (
+            PutAt(self.whole(value), position.var, entry)
+            if isinstance(position, Index)
+            else Put(self.whole(value), _literal(position, size), entry)
+        )
         return Value(expr, tuple(range(len(value.shape))), value.shape, value.dtype)
 
     def _gather(self, eqn, value, starts):
-        """All rows in their order, as ``vmap`` takes them: the same array.
+        """One window, or all rows in their order, as ``vmap`` takes them.
 
-        Window b starts at ``starts[b]`` and has one position of one axis, which is
-        b, and all of every other axis. Then the windows are in range.
+        In the second case window b has one position of one axis, which is b, and all
+        of every other axis, so the result is the same array.
         """
         import numpy as np
 
-        if isinstance(value, Integers) or not isinstance(starts, Integers):
+        if not isinstance(value, Value) or isinstance(starts, Value):
             raise Unsupported("gather other than numbers at known positions")
         numbers, sizes, _, is_sorted, unique = parameters(
             eqn,
@@ -625,20 +672,27 @@ class _Reader:
             "indices_are_sorted",
             "unique_indices",
         )
-        if is_sorted or unique:
-            raise Unsupported("gather with a promise about its positions")
         rank, started = len(value.shape), tuple(numbers.start_index_map)
         places = tuple(numbers.offset_dims)
         if (
             tuple(numbers.collapsed_slice_dims)
             or tuple(numbers.operand_batching_dims)
             or tuple(numbers.start_indices_batching_dims)
-            or len(starts.shape) != 2
-            or starts.shape[1] != len(started)
+            or not starts.shape
+            or starts.shape[-1] != len(started)
             or len(set(started)) != len(started)
             or len(places) != rank
         ):
             raise Unsupported("gather of other than rows")
+        if starts.shape == (1,):
+            # One window is sorted and unique, so JAX may be promised both.
+            position = only(starts)
+            first = [position if k in started else 0 for k in range(rank)]
+            return self.window(value, first, sizes)
+        if len(starts.shape) != 2 or not isinstance(starts, Integers):
+            raise Unsupported("gather at other than one or all positions")
+        if is_sorted or unique:
+            raise Unsupported("gather with a promise about its positions")
         count = starts.shape[0]
         rows = []
         for k, size in enumerate(value.shape):

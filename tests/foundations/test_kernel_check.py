@@ -10,14 +10,15 @@ import os
 import random
 import unittest
 from collections import Counter
+from fractions import Fraction
 from importlib.util import find_spec
 from unittest.mock import patch
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import numerical
+from axiom import lax, numerical
 from axiom.backends.exact import DomainError, evaluate
-from axiom.core import shape_of
+from axiom.core import REAL, Var, Vector, shape_of
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
 from axiom.tools import kernel_check
@@ -161,6 +162,75 @@ def names(x, r0, m0):
     return anp.sum(x)
 
 
+@ax.spec
+def scaled_spec(x: ax.Vector["n"], c: ax.Real):
+    return c * x
+
+
+@ax.implements(scaled_spec)
+def scaled(x, c):
+    return lax.fori_loop(
+        0, x.shape[0], lambda i, s: s.at[i].set(c * x[i]), anp.zeros_like(x)
+    )
+
+
+@ax.spec
+def same_matrix_spec(A: ax.Matrix["m", "n"]):
+    return A
+
+
+@ax.implements(same_matrix_spec)
+def same_matrix(A):
+    return A
+
+
+@ax.spec
+def ten_spec(c: ax.Real):
+    return 10
+
+
+@ax.implements(ten_spec)
+def ten(c):
+    return lax.while_loop(lambda s: s < 10, lambda s: s + 1, 0)
+
+
+@ax.implements(row_sums_spec)
+def sum_of_rows(A):
+    def total(row):
+        return lax.fori_loop(0, row.shape[0], lambda i, s: s + row[i], 0)
+
+    return ax.vmap(total)(A)
+
+
+def positive(x, c):
+    return anp.all(x > 0)
+
+
+@ax.implements(scaled_spec, requires=positive)
+def unused_outputs(x, c):
+    return c * x + lax.scan(lambda s, a: (s, 1 / a), 0, x)[0]
+
+
+def steps(count, body, init):
+    """A loop as Axiom compiles it: JAX's own fori_loop also counts in a state."""
+    import jax
+    import jax.numpy as jnp
+
+    return jax.lax.scan(lambda s, k: (body(k, s), None), init, jnp.arange(count))[0]
+
+
+def repeat(condition, body, *init):
+    """A loop as Axiom compiles it, which carries its condition."""
+    import jax
+
+    def advance(states):
+        after = body(*states[:-1])
+        return *after, condition(*after)
+
+    start = *init, condition(*init)
+    return jax.lax.while_loop(lambda states: states[-1], advance, start)[:-1]
+
+
 def check(claim, kernel=None, **options):
     """Check this JAX function in place of the one Axiom compiles."""
     if kernel is None:
@@ -225,6 +295,116 @@ class Reader(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertGreater(checked["compared"], 300)
         self.assertGreater(checked["undefined"], 10)
+
+    def test_other_loops_are_refused(self):
+        import jax.numpy as jnp
+        from jax import lax
+
+        def flagged(start, next_, step=lambda s, on: s + 1):
+            def body(states):
+                s, on = states
+                after = step(s, on)
+                return after, next_(s, after)
+
+            return lambda c: lax.while_loop(lambda q: q[1], body, (c, start(c)))[0]
+
+        def below(s, *_):
+            return s < 10
+
+        cases = {
+            "starts with another": flagged(
+                lambda s: s < 5, lambda s, after: after < 10
+            ),
+            "not one of its states": flagged(below, below),
+            "step uses": flagged(
+                below,
+                lambda s, after: after < 10,
+                lambda s, on: jnp.where(on, s + 1, 0),
+            ),
+            "not its last state": lambda c: lax.while_loop(
+                lambda s: s < 10, lambda s: s + 1, c
+            ),
+        }
+        for reason, kernel in cases.items():
+            with self.subTest(reason):
+                found = check(ten, kernel)
+                self.assertEqual(found.status, "UNSUPPORTED")
+                self.assertIn(reason, found.reason)
+
+        def over(positions, **options):
+            return lambda x: lax.scan(
+                lambda s, k: (s + x[k], None), 0.0, positions, **options
+            )[0]
+
+        three = jnp.arange(3)
+        for kernel in (over(three - 1 + 1, reverse=True), over(three[::-1])):
+            found = check(add_up, kernel, sizes={"n": 3})
+            self.assertEqual(found.status, "UNSUPPORTED")
+
+    def test_a_loop_of_one_step(self):
+        import jax.numpy as jnp
+        from jax import lax
+
+        # The index is always 0, but the entries of the sum differ.
+        def kernel(A):
+            def body(_, k):
+                index = lax.broadcast_in_dim(k, (2,), ())
+                positions = lax.iota(jnp.int32, 2)
+                different = positions + index if swapped else index + positions
+                return None, different.astype(A.dtype)
+
+            return A + lax.scan(body, None, lax.iota(jnp.int32, 1))[1]
+
+        for swapped in (False, True):
+            found = check(same_matrix, kernel, sizes={"m": 1, "n": 2})
+            self.assertEqual(found.status, "UNSUPPORTED")
+            self.assertIn("depends on a loop's index", found.reason)
+
+    def test_loops_are_defined_where_their_operations_are(self):
+        """Also where nothing uses a value, and without steps that do not run."""
+        import jax
+        import jax.numpy as jnp
+
+        from axiom.tools import jaxpr_reader
+
+        def up(s):
+            return (s + 1,)
+
+        def emitted(x, c):
+            each = jax.lax.scan(lambda s, i: (s + x[i], 1 / x[i]), c, jnp.arange(2))
+            return each[0]
+
+        x, c = Var("x", Vector("n")), Var("c", REAL)
+        # A kernel, and the values of c or x[1] where it is undefined.
+        cases = {
+            "the start": (lambda x, c: repeat(lambda s: s < 0, up, 0 / c), {0}),
+            "the first condition": (
+                lambda x, c: repeat(lambda s: 1 / s < 0, up, c),
+                {0, -1, -2},
+            ),
+            "the next condition": (
+                lambda x, c: repeat(lambda s: 1 / (s - 2) < 0, up, c),
+                {-2, -1, 0, 1, 2},
+            ),
+            "a step": (
+                lambda x, c: repeat(lambda s: s < 1, lambda s: (s + 1 + 0 / s,), c),
+                {-2, -1, 0},
+            ),
+            "an output": (emitted, {0}),
+        }
+        shapes = [jax.ShapeDtypeStruct(shape, "float32") for shape in ((2,), ())]
+        for name, (kernel, undefined) in cases.items():
+
+            def unused(x, c, kernel=kernel):
+                return (kernel(x, c), c)[1]
+
+            program = jaxpr_reader.read(
+                jax.make_jaxpr(unused)(*shapes), (x, c), {"n": 2}, "float32"
+            )
+            for value in range(-2, 4):
+                point = {x: (Fraction(1), Fraction(value)), c: Fraction(value)}
+                with self.subTest(name, value=value):
+                    self.assertEqual(defined(program, point), value not in undefined)
 
     def test_another_primitive_of_the_same_name(self):
         from jax.extend.core import Primitive
@@ -326,6 +506,45 @@ class Reader(unittest.TestCase):
             lambda A, x, u, c: A - jnp.max(A, axis=1, keepdims=True),
             lambda A, x, u, c: jnp.broadcast_to(u, A.T.shape),
             lambda A, x, u, c: jnp.broadcast_to(x[:, None], A.T.shape),
+            lambda A, x, u, c: steps(x.shape[0], lambda i, s: s + x[i], c),
+            lambda A, x, u, c: steps(x.shape[0], lambda i, s: s + i * x[i], c),
+            lambda A, x, u, c: steps(
+                x.shape[0], lambda i, s: s.at[i].set(s[0] + c * x[i]), x
+            ),
+            lambda A, x, u, c: steps(
+                x.shape[0], lambda i, s: s.T.at[i].set(u * x[i]).T, A
+            ),
+            lambda A, x, u, c: steps(x.shape[0], lambda i, s: s + A[:, i], u),
+            lambda A, x, u, c: steps(u.shape[0], lambda i, s: (s[1], s[0]), (x, 2 * x))[
+                0
+            ],
+            lambda A, x, u, c: steps(
+                u.shape[0], lambda i, s: (s[1], s[0] + u[i]), (c, 1.0)
+            )[1],
+            lambda A, x, u, c: steps(
+                u.shape[0],
+                lambda i, s: steps(x.shape[0], lambda j, t: t + A[i, j] * s, s) / 2,
+                c,
+            ),
+            lambda A, x, u, c: jax.lax.scan(
+                lambda s, k: (s + x[k], 2 * s), c, jnp.arange(x.shape[0])
+            )[1],
+            lambda A, x, u, c: jax.lax.scan(
+                lambda s, k: (None, A[k] * u[k]), None, jnp.arange(u.shape[0])
+            )[1],
+            lambda A, x, u, c: repeat(lambda s: s * s < 9, lambda s: (s + 2,), c)[0],
+            lambda A, x, u, c: repeat(
+                lambda s, t: s + 2 * t < 20, lambda s, t: (t + 1, s + 2), c, c + 1
+            )[0],
+            lambda A, x, u, c: repeat(
+                lambda s, t: s < t, lambda s, t: (t, s), c, c + 1
+            )[0],
+            lambda A, x, u, c: repeat(
+                lambda s, t: s < 2, lambda s, t: (s + 1,) * 2, c, c + 1
+            )[0],
+            lambda A, x, u, c: repeat(
+                lambda s, t: s < t, lambda s, t: (s + 1, t), c, c + 2
+            )[0],
         )
         generator, checked = Generator(random.Random(1)), 0
         for m, n in ((2, 3), (3, 3), (1, 3), (3, 1), (1, 1)):
@@ -411,7 +630,7 @@ class Reader(unittest.TestCase):
 
         top = 2**31 - 1
         cases = {
-            "scatter out of range": lambda x: jnp.sum(x.at[3].set(0.0)),
+            "a position out of range": lambda x: jnp.sum(x.at[3].set(0.0)),
             "scatter-add": lambda x: jnp.sum(x.at[0].add(1.0)),
             "argmax": lambda x: x[jnp.argmax(x)],
             "a part of an axis": lambda x: jnp.sum(x[1:]),
@@ -491,6 +710,7 @@ class Proofs(unittest.TestCase):
             "softmax": ("n",),
             "first_twice": ("n", "m"),
             "rows": ("n", "m"),
+            "loop_sum": ("n",),
         }
         for name, names in cases.items():
             with self.subTest(name):
@@ -502,6 +722,17 @@ class Proofs(unittest.TestCase):
             for claim in (last, last_set, row_sums, scaled_rows):
                 with self.subTest(claim.__name__, n=n):
                     self.assertEqual(self.status(claim, sizes={"n": n}), ("PROVED", ""))
+
+    def test_loops(self):
+        for claim, sizes in (
+            (scaled, {"n": 1}),
+            (scaled, {"n": 2000}),
+            (ten, {}),
+            (sum_of_rows, {"n": 3}),
+            (unused_outputs, {"n": 3}),
+        ):
+            with self.subTest(claim.__name__, sizes=sizes):
+                self.assertEqual(self.status(claim, sizes=sizes), ("PROVED", ""))
 
     def test_rounded_constant(self):
         import jax
@@ -617,6 +848,85 @@ class WrongPositions(_Wrong):
         for name, (claim, sizes, kernel) in cases.items():
             with self.subTest(name):
                 self.assertEqual(check(claim, kernel, sizes=sizes).status, "PROVED")
+
+
+@unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")
+class WrongLoops(_Wrong):
+    def test_steps(self):
+        import jax.numpy as jnp
+
+        loop_sum = kernel_claims.SCOPE["loop_sum"]
+        cases = {
+            "another start": lambda x: steps(3, lambda i, s: s + x[i], 1.0),
+            "one entry always": lambda x: steps(3, lambda i, s: s + x[0], 0.0),
+            "the state dropped": lambda x: steps(3, lambda i, s: x[i], 0.0),
+            "an undefined step": lambda x: steps(
+                3, lambda i, s: (1 / x[i], s + x[i])[1], 0.0
+            ),
+            "undefined and unused": lambda x: (
+                steps(3, lambda i, s: s / x[i], 0.0),
+                steps(3, lambda i, s: s + x[i], 0.0),
+            )[1],
+        }
+        for name, kernel in cases.items():
+            with self.subTest(name):
+                self.refused(loop_sum, kernel, sizes={"n": 3})
+        with self.subTest("entries not scaled"):
+            self.refused(
+                scaled,
+                lambda x, c: steps(3, lambda i, s: s.at[i].set(c), jnp.zeros_like(x)),
+                sizes={"n": 3},
+            )
+
+    def test_conditions(self):
+        import jax.numpy as jnp
+        from jax import lax
+
+        def up(s):
+            return (s + 1,)
+
+        def down(states):
+            after = states[0] - 1
+            return after, after < 2
+
+        cases = {
+            "one step more": (ten, lambda c: repeat(lambda s: s <= 10, up, 0 * c)[0]),
+            "steps of 4": (
+                ten,
+                lambda c: repeat(lambda s: s < 10, lambda s: (s + 4,), 0 * c)[0],
+            ),
+            "never stops": (
+                identity,
+                lambda x: (repeat(lambda s: s < 10, lambda s: (s - 1,), 0 * x), x)[1],
+            ),
+            "never stops, and only its condition is used": (
+                identity,
+                lambda x: jnp.where(
+                    lax.while_loop(
+                        lambda q: q[1],
+                        down,
+                        (0 * x, 0 * x < 2),
+                    )[1],
+                    x + 1,
+                    x,
+                ),
+            ),
+            "an undefined condition": (
+                identity,
+                lambda x: (repeat(lambda s: 1 / (s - 9) < 1, up, 0 * x), x)[1],
+            ),
+            "an undefined step": (
+                identity,
+                lambda x: (
+                    repeat(lambda s: s < 10, lambda s: (s + 1 + 0 / s,), 0 * x),
+                    x,
+                )[1],
+            ),
+        }
+
+        for name, (claim, kernel) in cases.items():
+            with self.subTest(name):
+                self.refused(claim, kernel)
 
 
 @unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")

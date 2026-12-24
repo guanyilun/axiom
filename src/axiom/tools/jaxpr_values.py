@@ -1,16 +1,38 @@
-"""Evaluate the integers of a jaxpr that do not depend on the kernel's inputs.
+"""The values of a jaxpr as the reader sees them, and the arithmetic of positions.
 
 At fixed sizes the positions a kernel reads are numbers, so they are computed here
-instead of being described by an expression. The rules cover what JAX emits for
-literal positions and for ``vmap``. An integer must fit int32, also if JAX has
+instead of being described by an expression. The index of a loop is the only other
+integer. The rules cover what JAX emits for literal positions, for ``vmap`` and for
+entries at a loop's index. An integer must fit int32, also if JAX has
 64 bits for it, so none of the arithmetic below can wrap around.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from ..core import Expr, Var
 
 
 class Unsupported(ValueError):
     """The jaxpr contains something the reader has no rule for."""
+
+
+@dataclass(frozen=True)
+class Value:
+    """An array of the jaxpr: an expression, and how it fills the array.
+
+    Entry k of ``axes`` is the axis of the expression that axis k of the array
+    follows, or None where all entries along axis k are equal. So broadcasting
+    and axes of size 1 need no expression of their own.
+    """
+
+    expr: Expr
+    axes: tuple[int | None, ...]
+    shape: tuple[int, ...]
+    dtype: str
+
+    @property
+    def followed(self) -> tuple[int, ...]:
+        return tuple(k for k, a in enumerate(self.axes) if a is not None)
 
 
 @dataclass(frozen=True, eq=False)
@@ -24,6 +46,18 @@ class Integers:
     @property
     def shape(self) -> tuple[int, ...]:
         return self.entries.shape
+
+
+@dataclass(frozen=True)
+class Index:
+    """An array whose every entry is a loop's index plus an offset."""
+
+    var: Var
+    # The index is one of 0, ..., steps - 1.
+    steps: int
+    shape: tuple[int, ...]
+    dtype: str
+    offset: int = 0
 
 
 def parameters(eqn, *known) -> tuple:
@@ -86,3 +120,48 @@ def evaluate(eqn, args) -> Integers:
                 return Integers(entries[0] < entries[1], "bool")
             return integers(entries[0] + entries[1], kinds[0])
     raise Unsupported(f"{name} of {' and '.join(kinds)}")
+
+
+def _range(value) -> tuple[int, int]:
+    """The smallest and the largest entry there can be."""
+    if isinstance(value, Index):
+        return value.offset, value.offset + value.steps - 1
+    return int(value.entries.min()), int(value.entries.max())
+
+
+def follow(eqn, args) -> Index | Integers:
+    """The result of a primitive on a loop's index and known integers.
+
+    Conditions must be the same in every step, and entries equal within one.
+    """
+    import numpy as np
+
+    name = eqn.primitive.name
+    kinds = [arg.dtype for arg in args]
+    if name == "broadcast_in_dim":
+        shape, _ = parameters(eqn, "shape", "broadcast_dimensions")
+        return replace(args[0], shape=tuple(shape))
+    if name not in ("lt", "add", "select_n"):
+        raise Unsupported(f"{name} of a loop's index")
+    parameters(eqn)
+    if name == "select_n":
+        which, *cases = args
+        if isinstance(which, Integers) and which.dtype == "bool" and len(cases) == 2:
+            low, high = _range(which)
+            if low == high and kinds[1] == kinds[2]:
+                return cases[low]
+    elif kinds[0] == kinds[1]:
+        (low, high), (other_low, other_high) = map(_range, args)
+        if name == "lt" and (high < other_low or low >= other_high):
+            shape = args[0].shape or args[1].shape
+            return Integers(np.full(shape, high < other_low), "bool")
+        if name == "add":
+            index, by = args if isinstance(args[0], Index) else args[::-1]
+            # The entries of an index are equal, so what is added must be too. That
+            # the index has only one value says nothing about the other entries.
+            if isinstance(by, Integers) and _range(by)[0] == _range(by)[1]:
+                offset = index.offset + _range(by)[0]
+                if -(2**31) <= offset and offset + index.steps <= 2**31:
+                    shape = index.shape or by.shape
+                    return replace(index, offset=offset, shape=shape)
+    raise Unsupported(f"{name} that depends on a loop's index")
