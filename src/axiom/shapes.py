@@ -168,7 +168,7 @@ def _shape_of(x) -> tuple[int, ...]:
 
 @dataclass(frozen=True)
 class Shaping:
-    """A function that moves entries, then may combine two results entrywise."""
+    """A function that moves entries, then may combine the resulting arrays."""
 
     name: str
     define: Callable
@@ -204,16 +204,22 @@ class Shaping:
             return record(lambda *xs: self.apply(xs, literals), arrays, self.combine)
         if any(isinstance(a, tuple | list) for a in arrays):
             result = self.apply(arrays, literals)
-            return result if self.combine is None else _combine(self.combine, *result)
+            return result if self.combine is None else _combined(self.combine, result)
         import numpy as np
 
         return getattr(np, self.name)(*args, **keywords)
 
 
-def _combine(op, a, b):
-    if isinstance(a, tuple):
-        return tuple(_combine(op, x, y) for x, y in zip(a, b, strict=True))
-    return op(a, b)
+def _combined(combine, parts):
+    """Arithmetic on arrays of exact numbers, as nested tuples."""
+    import numpy as np
+
+    result = combine(*(np.array(p, dtype=object) for p in parts))
+
+    def frozen(x):
+        return tuple(map(frozen, x)) if isinstance(x, list) else x
+
+    return frozen(result.tolist()) if hasattr(result, "tolist") else result
 
 
 def record(define, arrays, combine=None):
@@ -226,12 +232,22 @@ def record(define, arrays, combine=None):
         positions.append(nested(entries, shape))
     result = define(*positions)
     parts = [
-        owner._axiom_rearrange(
-            arrays, tuple((p.operand, p.entry) for p in flatten(part)), dims(part)
-        )
+        _moved(owner, arrays, part)
         for part in ((result,) if combine is None else result)
     ]
     return parts[0] if combine is None else combine(*parts)
+
+
+def _moved(owner, arrays, part):
+    """One array of entries of the operands and literal numbers, such as 0."""
+    numbers = tuple(
+        dict.fromkeys(p for p in flatten(part) if not isinstance(p, Position))
+    )
+    place = {v: Position(len(arrays) + k, 0) for k, v in enumerate(numbers)}
+    entries = [p if isinstance(p, Position) else place[p] for p in flatten(part)]
+    return owner._axiom_rearrange(
+        (*arrays, *numbers), tuple((p.operand, p.entry) for p in entries), dims(part)
+    )
 
 
 reshape = Shaping("reshape", _reshape, "one", ("shape",))
@@ -244,6 +260,14 @@ flip = Shaping("flip", _flip, "one", ("axis",))
 roll = Shaping("roll", _roll, "one", ("shift", "axis"))
 diff = Shaping("diff", _diff, "one", (), operator.sub)
 outer = Shaping("outer", _outer, "two", (), operator.mul)
+
+
+def register_shaping(function: Shaping) -> Shaping:
+    """Add a function defined in a module of ``axiom.ops`` to axiom.numpy."""
+    if SHAPINGS.setdefault(function.name, function) is not function:
+        raise ValueError(f"function {function.name} is already registered")
+    return function
+
 
 SHAPINGS = {
     f.name: f

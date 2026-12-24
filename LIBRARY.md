@@ -461,6 +461,39 @@ clears the length from denominators. It also proves the definedness of `std`
 `tests/test_reductions.py` holds each reduction's reference values and Lean
 claims.
 
+`anp.prod`, `anp.max`, `anp.min` (also `amax` and `amin`), `anp.cumsum` and
+`anp.cumprod` combine entries in the same way. These, `sum`, `size`, `mean`,
+`ptp`, `count_nonzero` and `special.logsumexp` take a literal `axis`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def some_columns(A, c):
+    return anp.size(A, axis=1) > 0
+
+
+@ax.spec
+def row_peaks(A: ax.Matrix["m", "n"], c: ax.Real):
+    return anp.max(A, axis=1) + c
+
+
+@ax.implements(row_peaks, requires=some_columns)
+def shifted_peaks(A, c):
+    return anp.max(A + c, axis=1)
+
+
+print(ax.verify(shifted_peaks).status)  # PROVED
+```
+
+The largest or smallest of no entries is undefined, so `max`, `min` and `ptp`
+need a guard such as the one above. A product or running sum of no entries is
+defined. On a matrix, `cumsum` and `cumprod` need an `axis`, unless its sizes are
+fixed. `nn.softmax`, `nn.log_softmax` and `nn.standardize` take one vector.
+`anp.isclose` and `anp.allclose` are conditions, for `anp.where` or a guard, with
+NumPy's tolerances.
+
 ## Put conditions on every entry
 
 On vectors of length `n`, comparisons give one truth value per entry. Combine
@@ -527,8 +560,7 @@ row per step. An index of one size cannot read an axis of another, which would b
 out of range.
 
 - A matrix has two named sizes or two fixed ones, not one of each.
-- Shapes do not broadcast, except scalars. Reductions along one axis, such as
-  `anp.sum(A, axis=0)`, are not available.
+- Shapes do not broadcast, except scalars.
 - Symmetric matrices and the linear algebra of operators, such as inverses, do not
   mix with named sizes. Use operator contracts for those.
 
@@ -685,6 +717,14 @@ def joined(a, M):
     return anp.sum(anp.concatenate((a, anp.ravel(M))))
 ```
 
+These functions work the same way:
+
+- Repeat or fill in: `repeat`, `tile`, `pad` (zeros), `diag`, `tril`, `triu`.
+- Move or select: `diagonal`, `fliplr`, `flipud`, `rot90`, `swapaxes`,
+  `moveaxis`, `expand_dims`, `squeeze`.
+- Move, then combine: `ediff1d`, `trapezoid` (unit spacing), `trace`, `kron`,
+  `convolve` (mode `full`), `correlate` (mode `valid`).
+
 Sizes, axes, shifts and slice bounds are literals, and results have one or two
 dimensions. `diff` takes first differences along the last axis. Captured
 programs and arrays with named sizes do not have these functions.
@@ -764,6 +804,7 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Algebra.BigOperators.Fin Mathlib.Algebra.BigOperators.Field \
   Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
+  Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
 ```

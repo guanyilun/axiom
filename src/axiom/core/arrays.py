@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass, field
 from math import prod
+from typing import Literal
 
-from .expressions import Expr
+from .expressions import Expr, Unary
 from .types import REAL, Linear, Matrix, Product, Sort, Vector, named, shape_of
 
 _INDEX = "expected an in-bounds, nonnegative literal index"
@@ -75,6 +76,68 @@ class Rearrange(Expr):
             raise ValueError("expected a vector or matrix with one source per entry")
         sort = Vector(*self.shape) if len(self.shape) == 1 else Matrix(*self.shape)
         object.__setattr__(self, "sort", sort)
+
+
+@dataclass(frozen=True)
+class Reduce(Expr):
+    """Entries of an array with named sizes combined along an axis.
+
+    ``axis=None`` combines all entries. With ``running=True`` entry i of the
+    result combines the entries up to and including i, as numpy.cumsum. The
+    largest or smallest of no entries is undefined.
+    """
+
+    op: Literal["sum", "prod", "max", "min"]
+    arg: Expr
+    axis: int | None = None
+    running: bool = False
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    @property
+    def reduced(self) -> tuple[int, ...]:
+        """The axes whose entries are combined."""
+        axes = len(shape_of(self.arg.sort))
+        return tuple(range(axes)) if self.axis is None else (self.axis,)
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        a = self.arg.sort
+        if self.op not in ("sum", "prod", "max", "min"):
+            raise TypeError(f"unknown reduction {self.op}")
+        if not isinstance(a, Vector | Matrix) or not named(a):
+            raise TypeError(f"expected an array with named sizes, not {a}")
+        shape = shape_of(a)
+        if self.axis is not None and (
+            type(self.axis) is not int or not 0 <= self.axis < len(shape)
+        ):
+            raise ValueError(f"axis {self.axis} is out of range")
+        if self.running:
+            if self.op not in ("sum", "prod") or self.axis is None:
+                raise TypeError("expected a running sum or product along an axis")
+            sort = a if isinstance(a, Vector) else Matrix(*shape)
+        elif self.axis is None or len(shape) == 1:
+            sort = REAL
+        else:
+            sort = Vector(shape[1 - self.axis])
+        object.__setattr__(self, "sort", sort)
+
+
+def reduce(op: str, arg: Expr, axis: int | None = None, running: bool = False) -> Expr:
+    """A reduction with NumPy's axis, which counts from the end if negative."""
+    axes = len(shape_of(arg.sort))
+    if axis is not None:
+        if type(axis) is not int or not -axes <= axis < axes:
+            raise ValueError(f"axis {axis} is out of range for {axes} dimensions")
+        axis %= axes
+    if axes == 1:
+        axis = 0 if running else None
+    if op == "sum" and axis is None and not running:
+        return Unary("sum", arg)
+    return Reduce(op, arg, axis, running)
 
 
 @dataclass(frozen=True)

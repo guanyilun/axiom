@@ -87,7 +87,11 @@ whether it holds at all steps. The obligations of `step` are stated that way.
 `Below(size)`, which must name the size of the axis it reads. `Unary("real",
 index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
 fixed-size array from entries of its operands, all of which are evaluated.
-`Length(array, axis=0)` is the size of an axis as a real. All are expressions.
+`Length(array, axis=0)` is the size of an axis as a real. `Reduce(op, array,
+axis, running)` combines the entries of an array with named sizes, along an axis
+or all of them, by `sum`, `prod`, `max` or `min`. A running one keeps the result
+after each entry. `max` and `min` add the obligation that there are entries. All
+are expressions.
 Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.

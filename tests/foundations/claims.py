@@ -97,6 +97,19 @@ def numeric(value):
     return np.array(value, float) if isinstance(value, tuple) else np.float64(value)
 
 
+def same(a, b):
+    """Whether exact values agree, which may need simplification to see."""
+    if a == b:
+        return True
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(map(same, a, b))
+    if isinstance(a, str) or isinstance(b, str):
+        return False
+    import sympy as sp
+
+    return sp.simplify(a - b) == 0
+
+
 class Claims:
     """Checks of CLAIMS, to combine with unittest.TestCase."""
 
@@ -133,9 +146,8 @@ class Claims:
                 if guard is None or self.value(programs[2], point):
                     value = self.value(programs[1], point)
                     self.assertNotEqual(value, "undefined", (name, point))
-                    self.assertEqual(
-                        value, self.value(programs[0], point), (name, point)
-                    )
+                    expected = self.value(programs[0], point)
+                    self.assertTrue(same(value, expected), (name, point))
 
     def runs(self):
         """The claims whose implementation has a value or an undefined operation."""

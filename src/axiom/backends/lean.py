@@ -22,6 +22,7 @@ from ..core import (
     Pointwise,
     Power,
     Product,
+    Reduce,
     Require,
     Transpose,
     Tuple,
@@ -224,6 +225,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return _product(node, child, entry)
         case Unary(op="sum"):
             return _over("∑", node.arg.sort, entry(node.arg))
+        case Reduce():
+            return _reduce(node, child(node.arg))
         case Unary(op="neg") if named(node.sort):
             return _entries(node.sort, f"-{entry(node.arg)}")
         case Unary(op="neg"):
@@ -248,6 +251,31 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({child(node.left)} {_SYMBOLS[node.op]} {child(node.right)})"
         case _:
             raise TypeError(f"unsupported Lean expression: {type(node).__name__}")
+
+
+def _reduce(node: Reduce, array: str) -> str:
+    """Entries combined along an axis, for each entry of the other axis."""
+    shape = shape_of(node.arg.sort)
+
+    def combined(bound: str, size, body: str) -> str:
+        if node.op in ("max", "min"):
+            return f"(AxiomReduce.{node.op} (fun {bound} : Fin {size_text(size)} => {body}))"
+        symbol = {"sum": "∑", "prod": "∏"}[node.op]
+        if node.running:
+            last = "i" if len(shape) == 1 or node.axis == 0 else "j"
+            return f"({symbol} {bound} ∈ Finset.Iic {last}, {body})"
+        return f"({symbol} {bound} : Fin {size_text(size)}, {body})"
+
+    if len(shape) == 1:
+        text = combined("k", shape[0], f"({array} k)")
+        return _entries(node.sort, text) if node.running else text
+    if node.axis is None:
+        return combined("i", shape[0], combined("j", shape[1], f"({array} i j)"))
+    if node.running:
+        at = "k j" if node.axis == 0 else "i k"
+    else:
+        at = "k i" if node.axis == 0 else "i k"
+    return _entries(node.sort, combined("k", shape[node.axis], f"({array} {at})"))
 
 
 def _product(node, child, entry) -> str:
@@ -371,7 +399,8 @@ def domain_tactic(lemmas=()) -> str:
         " <;> first | assumption | positivity | (intro hz; linarith)"
         " | (apply div_pos <;> linarith) | (apply mul_pos <;> linarith)"
         # A sum of positive terms over Fin n is positive when 0 < n holds.
-        " | (apply Finset.sum_pos (fun i _ => by positivity);"
+        " | ((try apply ne_of_gt);"
+        " apply Finset.sum_pos (fun i _ => by positivity);"
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
         " ((Nat.cast_pos (α := ℝ)).mp (by assumption))))"
         " | (simp_all <;> grind) | grind"
@@ -469,6 +498,57 @@ def matrix_proofs(text: str) -> str:
     return proofs
 
 
+_PRODUCTS = (
+    "Finset.prod_mul_distrib, Finset.prod_div_distrib, Finset.prod_const,"
+    " Finset.prod_pow, Finset.prod_inv_distrib, Finset.prod_const_one,"
+    " Finset.card_univ, Fintype.card_fin"
+)
+_EXTREMES = ", ".join(
+    f"AxiomReduce.{side}_{fact}"
+    for side in ("max", "min")
+    for fact in ("neg", "add", "add'", "sub", "mul", "mul'", "const")
+)
+
+
+def reduction_proofs(text: str) -> str:
+    """Equality alternatives for products, running sums, extremes and shares."""
+    entries = "(first | (funext i j) | (funext i) | skip)"
+    lemmas = ops.lemmas_for(text)
+    facts = f"(try simp only [{', '.join(lemmas)}])" if lemmas else "skip"
+    ready = f"(try dsimp only at *) <;> {entries}"
+    proofs = ""
+    if "AxiomReduce." in text:
+        side = "first | assumption | positivity | linarith | (simp_all <;> done)"
+        end = "first | rfl | ring1 | linarith | (field_simp <;> ring1)"
+        proofs += (
+            f" | ({ready} <;> simp (disch := ({side})) only [neg_mul, mul_neg,"
+            f" sub_eq_add_neg, {_EXTREMES}] <;> {end})"
+            f" | ({ready} <;> simp (disch := ({side})) only [{_EXTREMES}] <;> {end})"
+        )
+        closer = "first | grind [AxiomReduce.min_le_max] | grind [AxiomReduce.le_max]"
+        proofs += f" | ((try dsimp only at *) <;> {entries} <;> {closer})"
+    if "∏" in text:
+        for more in ("", ", Real.exp_sum", ", Finset.mul_prod"):
+            if more == ", Real.exp_sum" and "Real.exp " not in text:
+                continue
+            proofs += (
+                f" | ({ready} <;> {facts} <;> simp only [{_PRODUCTS}{more}]"
+                " <;> first | done | ring1 | (field_simp <;> ring1))"
+            )
+    if "Finset.Iic" in text or "∑ k" in text:
+        proofs += f" | ({ready} <;> first | rfl | ring1 | {SUM_ALGEBRA})"
+        proofs += f" | ({ready} <;> {facts} <;> {SUM_ALGEBRA})"
+    if "∑" in text and "/" in text:
+        # x i / total: a common factor cancels, and the shares add up to 1.
+        proofs += (
+            f" | ({ready} <;> {facts} <;>"
+            " simp only [← Finset.sum_mul, ← Finset.mul_sum, ← Finset.sum_div]"
+            " <;> first | (field_simp <;> done) | (field_simp <;> ring1))"
+            " | (apply AxiomReduce.shares <;> first | assumption | (intro i; positivity))"
+        )
+    return proofs
+
+
 def function_proofs(text: str) -> str:
     """Equality alternatives from the facts of the registered functions in text."""
     found = ops.lemmas_for(text)
@@ -514,6 +594,13 @@ LIBRARY_IMPORTS = (
 )
 
 
+REDUCTION_IMPORTS = (
+    "Mathlib.Algebra.BigOperators.Field",
+    "Mathlib.Algebra.Order.BigOperators.Group.Finset",
+    "Mathlib.Order.ConditionallyCompleteLattice.Finset",
+)
+
+
 def imports_for(parameters):
     imports = IMPORTS
     if any(isinstance(p, Var) and named(p.sort) for p in parameters):
@@ -544,9 +631,15 @@ def with_function_imports(source: str) -> str:
         wanted.append("loops")
     if "AxiomMatrix." in source and "namespace AxiomMatrix" not in source:
         wanted.append("matrices")
+    if "AxiomReduce." in source and "namespace AxiomReduce" not in source:
+        wanted.append("reductions")
+    if "Finset.Iic" in source:
+        module = "Mathlib.Order.Interval.Finset.Fin"
+        if f"import {module}\n" not in source + extra:
+            extra += f"import {module}\n"
     for name in wanted:
         library += files("axiom").joinpath(f"proofs/{name}.lean").read_text("utf-8")
-        for module in LIBRARY_IMPORTS:
+        for module in (*LIBRARY_IMPORTS, *REDUCTION_IMPORTS * (name == "reductions")):
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"
     if not extra and not library:

@@ -26,6 +26,7 @@ from ..core import (
     Var,
     condition,
     named,
+    reduce,
     shape_of,
 )
 from ..program import Program, validate_inputs
@@ -214,6 +215,22 @@ class _Proxy:
 
     def _axiom_sum(self):
         return self._recorder.record(Unary("sum", self._recorder.operand(self)))
+
+    def _axiom_reduce(self, reduction, axis):
+        if not named(self._var.sort):
+            raise TypeError(f"{reduction.name} expects an array")
+        if reduction.running and axis is None and isinstance(self._var.sort, Matrix):
+            raise TypeError(f"{reduction.name} of a matrix needs an axis")
+        node = reduce(
+            reduction.op, self._recorder.operand(self), axis, reduction.running
+        )
+        return self._recorder.record(node)
+
+    def _axiom_size(self, axis):
+        axes = len(shape_of(self._var.sort))
+        if type(axis) is not int or not -axes <= axis < axes:
+            raise ValueError(f"axis {axis} is out of range for {axes} dimensions")
+        return self._axiom_length(axis % axes)
 
     def _axiom_quantify(self, op):
         if self._var.sort is BOOL:

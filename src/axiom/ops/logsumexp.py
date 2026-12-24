@@ -7,5 +7,9 @@ from .exp import exp
 from .log import log
 
 logsumexp = register_composite(
-    Composite(name="scipy.special.logsumexp", define=lambda x: log(sum(exp(x))))
+    Composite(
+        name="scipy.special.logsumexp",
+        define=lambda x, axis=None: log(sum(exp(x), axis)),
+        options=("axis",),
+    )
 )

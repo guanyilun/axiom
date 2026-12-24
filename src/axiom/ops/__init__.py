@@ -154,8 +154,17 @@ class Composite:
     # written, as jax.lax.integer_pow's exponent: every frontend passes the
     # literal through to the definition, which may use it as x ** n.
     static: tuple = ()
+    # Names of literal keyword arguments, such as axis, which every frontend
+    # passes to the definition.
+    options: tuple = ()
 
-    def __call__(self, *args):
+    def __call__(self, *args, **options):
+        extra = args[self.arity :]
+        if len(extra) <= len(self.options):
+            args = args[: self.arity]
+            options = {**dict(zip(self.options, extra, strict=False)), **options}
+        if not set(options) <= set(self.options):
+            raise TypeError(f"unexpected arguments of {self.name}")
         missing = self.arity - len(args)
         if 0 < missing <= len(self.defaults):
             args = (*args, *self.defaults[len(self.defaults) - missing :])
@@ -166,16 +175,16 @@ class Composite:
         # During a capture, constants follow the definition so the program
         # records terms such as log(2) instead of floats.
         if any(symbolic(a) for a in args) or capturing():
-            return self.define(*args)
+            return self.define(*args, **options)
         if any(isinstance(a, tuple | list) or exact_value(a) for a in args):
-            return self.evaluate(*args)
+            return self.evaluate(*args, **options)
         if self.numpy is None:
-            return self.define(*args)
+            return self.define(*args, **options)
         import numpy as np
 
-        return getattr(np, self.numpy)(*args)
+        return getattr(np, self.numpy)(*args, **options)
 
-    def evaluate(self, *args):
+    def evaluate(self, *args, **options):
         """Exact value at tuples of exact reals and exact scalars."""
         from ..backends.exact import evaluate
         from ..core import Matrix, Var, Vector
@@ -195,7 +204,7 @@ class Composite:
             full = list(args)
             for k, v in zip(dynamic, values, strict=True):
                 full[k] = v
-            return self.define(*full)
+            return self.define(*full, **options)
 
         program = capture(run, inputs)
 

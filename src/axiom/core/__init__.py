@@ -1,6 +1,15 @@
 """The one mathematical representation shared by frontends, transforms and backends."""
 
-from .arrays import Apply, Index, Length, Rearrange, Transpose, Tuple
+from .arrays import (
+    Apply,
+    Index,
+    Length,
+    Rearrange,
+    Reduce,
+    Transpose,
+    Tuple,
+    reduce,
+)
 from .bindings import (
     Let,
     Quantifier,
@@ -101,6 +110,7 @@ __all__ = [
     "Quantifier",
     "Random",
     "Rearrange",
+    "Reduce",
     "Require",
     "Scalar",
     "Sort",
@@ -126,6 +136,7 @@ __all__ = [
     "obligations",
     "operands",
     "rebuild",
+    "reduce",
     "register_function",
     "replace_operand",
     "scalar",

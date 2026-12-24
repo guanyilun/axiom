@@ -17,6 +17,7 @@ from .lean import (
     function_proofs,
     imports_for,
     matrix_proofs,
+    reduction_proofs,
     with_function_imports,
 )
 
@@ -79,6 +80,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
             + branch_proofs(text)
             + entrywise_proofs(text)
             + matrix_proofs(text)
+            + reduction_proofs(text)
         )
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :
