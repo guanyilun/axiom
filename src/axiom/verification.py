@@ -1,6 +1,7 @@
 """Send a claim to the verifier for its kind."""
 
 from .capture import Program
+from .claims import Theorem as Property
 from .contracts import Contract, Theorem, contract
 from .equivalence import verify_equivalence
 from .frontends.loops import loop_hints
@@ -8,7 +9,6 @@ from .lean import check_contract
 from .libraries import environment
 from .modular import Session
 from .program import Program as ScientificProgram
-from .theorem import Theorem as Property
 
 
 def verify(

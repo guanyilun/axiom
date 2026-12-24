@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 from statistics import median
 from time import perf_counter_ns
 
+from ..lean import Report
 from .array_rewrites import array_paths, array_plan
 from .compilation import ArrayProgram, Kernel, jit
-from .lean import Report
 from .numerics import Audit
 from .transformations import operator_paths, operator_plan
 
@@ -54,7 +54,7 @@ def _plans(ir, inputs, rules, limit):
 def _compile_candidate(base, plan, proof):
     import jax
 
-    from .backends import jax_program as backend
+    from ..backends import jax_program as backend
 
     ir = base.ir
     if isinstance(ir, ArrayProgram):

@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .core import Apply, Constant, Expr, Var, Vector, fold, rebuild, walk
-from .equivalence import _compile, _shapes, check_tasks
-from .interpret import head
-from .lean import Report
+from ..core import Apply, Constant, Expr, Var, Vector, fold, rebuild, walk
+from ..equivalence import _compile, _shapes, check_tasks
+from ..interpret import head
+from ..lean import Report
 from .rewrites import alternatives, orientations
 from .transformations import search
 

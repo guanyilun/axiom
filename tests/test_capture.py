@@ -6,8 +6,8 @@ from unittest.mock import patch
 import sympy as sp
 
 import axiom as ax
-from axiom.grid import cases
 from axiom.lean import run_lean
+from axiom.tools.grid import cases
 from examples.template_removal import (
     DIMS,
     FIXED,
@@ -124,7 +124,8 @@ class Capture(unittest.TestCase):
         self.assertEqual(seq.evaluate(mask, DIMS), sp.Matrix([0, sp.Rational(1, 2), 1]))
         self.assertEqual(simultaneous.evaluate(mask, DIMS), sp.zeros(3, 1))
         with patch(
-            "axiom.witness.run_lean", return_value=ax.Report("UNKNOWN", "", "failed")
+            "axiom.tools.witness.run_lean",
+            return_value=ax.Report("UNKNOWN", "", "failed"),
         ):
             r = ax.find_counterexample(query, dimensions=DIMS, fixed=mask)
         self.assertEqual(r.status, "UNKNOWN")

@@ -5,6 +5,7 @@ import inspect
 from dataclasses import dataclass, replace
 
 from .backends.lean import with_function_imports
+from .claims import Theorem
 from .core import REAL, Operator, Var, array_of
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
@@ -14,7 +15,6 @@ from .interpret import Context, conditions, evaluate
 from .lean import Obligation, Report, describe, run_lean
 from .program import Program
 from .series import Series
-from .theorem import Theorem
 
 
 @dataclass(frozen=True)

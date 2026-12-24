@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Integral, Real
 
-from .numerical import NumericalProgram, ScalarPolicy
+from ..numerical import NumericalProgram, ScalarPolicy
 
 
 class Inconclusive(ValueError):

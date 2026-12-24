@@ -8,12 +8,12 @@ from pathlib import Path
 from axiom.backends.exact import evaluate
 from axiom.backends.lean import definitions
 from axiom.core import Require, Var, Vector
-from axiom.error_bounds import analyze
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
 from axiom.numerical import ScalarPolicy, lower
 from axiom.program import Program
 from axiom.real_proofs import IMPORTS
+from axiom.tools.error_bounds import analyze
 from examples.fit_execution import execution_model
 from examples.least_squares import fit, positive
 

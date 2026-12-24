@@ -59,7 +59,7 @@ class ExpressionProtocol(unittest.TestCase):
 
     def test_no_unchecked_feedback(self):
         with patch(
-            "axiom.witness.run_lean", return_value=ax.Report("UNKNOWN", "", "")
+            "axiom.tools.witness.run_lean", return_value=ax.Report("UNKNOWN", "", "")
         ) as run:
             steps = ax.refine(bounds, suggest=lambda ctx: self.fail())
             self.assertEqual([s.status for s in steps], ["UNKNOWN"])
@@ -68,7 +68,9 @@ class ExpressionProtocol(unittest.TestCase):
             ax.refine(bounds, max_rounds=-1)
 
     def test_stop_on_bad_guards(self):
-        with patch("axiom.witness.run_lean", return_value=ax.Report("PROVED", "", "")):
+        with patch(
+            "axiom.tools.witness.run_lean", return_value=ax.Report("PROVED", "", "")
+        ):
             for proposal in (
                 None,
                 {"op": "le", "args": [0, 0]},

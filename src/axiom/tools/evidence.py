@@ -7,8 +7,8 @@ from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 
-from .lean import Report
-from .modular import PipelineReport, Step
+from ..lean import Report
+from ..modular import PipelineReport, Step
 from .numerics import Audit, NumericalReport
 
 

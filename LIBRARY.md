@@ -882,8 +882,8 @@ Run this example from a checkout. It requires Lean for the replay and works
 without JAX. The analysis runs before any numerical execution.
 
 ```python
-from axiom.error_bounds import analyze
 from axiom.numerical import ScalarPolicy, lower
+from axiom.tools.error_bounds import analyze
 from examples.weighted_fit import weighted_fit, verify_budget
 
 data = ((1, 2), (3, 5), (1, 1))

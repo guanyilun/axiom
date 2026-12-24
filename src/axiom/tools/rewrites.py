@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass, replace
 
-from .contracts import Contract, Theorem
-from .core import (
+from ..contracts import Contract, Theorem
+from ..core import (
     ONE,
     DirectSum,
     Operator,
@@ -14,7 +14,7 @@ from .core import (
     sort_of,
     walk,
 )
-from .lean import Report, check_contract
+from ..lean import Report, check_contract
 
 
 @dataclass(frozen=True)

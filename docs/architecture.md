@@ -42,7 +42,7 @@ backends stand side by side and do not import each other.
 | Frontends | Reading and tracing Python into programs | Yes: Lean proves a claim about the program they build |
 | Backends | Lean statements and proofs, JAX, numerical lowering | The Lean statement, yes. The proof text is checked by Lean |
 | Verification | Splitting a claim into Lean checks and combining the reports | Yes |
-| Tools | Rewriting, discovery, optimization, audits, error bounds, `ax.jit` | No for proofs: Lean checks what they propose. An audit, an error bound or a compiled kernel is evidence of its own kind |
+| Tools (`axiom.tools`) | Rewriting, discovery, optimization, audits, error bounds, `ax.jit` | No for proofs: Lean checks what they propose. An audit, an error bound or a compiled kernel is evidence of its own kind |
 
 The lists of modules are in [the test](../tests/test_architecture.py) that
 checks every import, including those inside functions. It also lists the few
@@ -343,7 +343,7 @@ Then \(a\ge m-e_a>0\) and
 
 ### From local rounding to an absolute error bound
 
-The [analyzer](../src/axiom/error_bounds.py) walks the actual numerical instructions
+The [analyzer](../src/axiom/tools/error_bounds.py) walks the actual numerical instructions
 before execution. It keeps an exact rational center and an absolute error for
 each scalar or vector component. Each literal retains both its source rational
 and its converted value. Input values must already be represented at the chosen

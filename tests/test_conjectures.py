@@ -55,13 +55,15 @@ class Protocol(unittest.TestCase):
         q = redundant_domain()
         proved = ax.Report("PROVED", "original", "")
         unknown = ax.Report("UNKNOWN", "", "")
-        with patch("axiom.discovery.verify", side_effect=[proved, unknown]) as verify:
+        with patch(
+            "axiom.tools.discovery.verify", side_effect=[proved, unknown]
+        ) as verify:
             r = ax.sufficient_conditions(q)
             self.assertEqual(verify.call_count, 2)
             self.assertEqual(r.conditions, q.defined)
             self.assertIs(r.report, proved)
         for options in ({"max_attempts": 1}, {"minimize": False}):
-            with patch("axiom.discovery.verify", return_value=proved) as verify:
+            with patch("axiom.tools.discovery.verify", return_value=proved) as verify:
                 self.assertEqual(
                     ax.sufficient_conditions(q, **options).conditions, q.defined
                 )

@@ -5,6 +5,9 @@ import doctest
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
+
+import axiom
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src/axiom"
@@ -16,6 +19,7 @@ LAYERS = {
     "core": ("core",),
     "language": (
         "array_ops",
+        "claims",
         "contracts",
         "exact",
         "helpers",
@@ -28,7 +32,6 @@ LAYERS = {
         "reductions",
         "series",
         "shapes",
-        "theorem",
         "transforms",
     ),
     "frontends": ("capture", "frontends"),
@@ -43,21 +46,7 @@ LAYERS = {
         "real_proofs",
         "verification",
     ),
-    "tools": (
-        "array_rewrites",
-        "backends.audit",
-        "compilation",
-        "discovery",
-        "error_bounds",
-        "evidence",
-        "grid",
-        "numerics",
-        "optimization",
-        "proposals",
-        "rewrites",
-        "transformations",
-        "witness",
-    ),
+    "tools": ("tools",),
     "public names": ("", "lax", "nn", "numpy", "scipy"),
 }
 BELOW = {
@@ -160,6 +149,11 @@ class Architecture(unittest.TestCase):
         names = [name for names in LAYERS.values() for name in names]
         self.assertEqual(len(names), len(set(names)))
         self.assertLessEqual(set(names), set(modules()))
+
+    def test_public_names_are_not_modules(self):
+        # Importing a module axiom.x replaces an attribute x of the package.
+        for name in axiom.__all__:
+            self.assertNotIsInstance(getattr(axiom, name), ModuleType, name)
 
     def test_core_dependencies(self):
         allowed = {

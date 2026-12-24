@@ -7,7 +7,7 @@ import sympy as sp
 
 import axiom as ax
 from axiom.contracts import walk
-from axiom.transformations import Plan, plan
+from axiom.tools.transformations import Plan, plan
 from examples.diagonal_mapmaker import P, d, m, mapmaker, w
 
 
@@ -79,7 +79,7 @@ class CompiledPlan(unittest.TestCase):
     def test_gate_rejects_unproved_rewrite(self):
         with (
             patch(
-                "axiom.compilation.Session._verify_operators",
+                "axiom.tools.compilation.Session._verify_operators",
                 return_value=ax.Report("PROVED", "", ""),
             ),
             patch.object(Plan, "verify", return_value=ax.Report("UNKNOWN", "", "")),

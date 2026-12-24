@@ -3,13 +3,13 @@
 from dataclasses import dataclass, replace
 from itertools import combinations
 
-from .capture import Program
-from .contracts import Contract, Int, Predicate, equal
-from .core import ONE, Operator, sort_of, walk, zero
+from ..capture import Program
+from ..contracts import Contract, Int, Predicate, equal
+from ..core import ONE, Operator, sort_of, walk, zero
+from ..lean import Report
+from ..verification import verify
 from .grid import cases
-from .lean import Report
 from .proposals import _EXPRESSIONS, _PredicateContext
-from .verification import verify
 from .witness import find_counterexample
 
 

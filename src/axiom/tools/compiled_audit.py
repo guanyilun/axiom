@@ -6,12 +6,13 @@ import jax
 import numpy as np
 import sympy as sp
 
-from ..compilation import ArrayProgram
+from ..backends.jax_program import dimensions
 from ..core import ONE
 from ..exact import evaluate
 from ..interpret import Context
 from ..interpret import evaluate as evaluate_program
-from ..numerics import (
+from .compilation import ArrayProgram
+from .numerics import (
     Audit,
     Execution,
     NumericalReport,
@@ -19,7 +20,6 @@ from ..numerics import (
     _compare,
     _rational,
 )
-from .jax_program import dimensions
 
 
 def _expected(ir, inputs):
