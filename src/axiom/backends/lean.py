@@ -2,11 +2,14 @@
 
 import re
 from fractions import Fraction
+from importlib.resources import files
 
 from .. import ops
 from ..core import (
     BOOL,
+    INT,
     REAL,
+    At,
     Binary,
     Cond,
     Constant,
@@ -14,10 +17,13 @@ from ..core import (
     Expr,
     Length,
     Let,
+    Loop,
     Mask,
     Pointwise,
     Power,
+    Product,
     Require,
+    Tuple,
     Unary,
     Var,
     Vector,
@@ -53,7 +59,55 @@ def _sort(sort):
         return "Fin n → ℝ"
     if sort == _MASK:
         return "Fin n → Prop"
+    if sort is INT:
+        return "ℕ"
+    if isinstance(sort, Product) and all(s is REAL for s in sort.items):
+        return " × ".join("ℝ" for _ in sort.items)
     raise TypeError("unsupported Lean sort")
+
+
+def state_terms(states: tuple[Var, ...], name: str) -> dict[Var, str]:
+    """Each state of a loop as a component of the nested pairs called name."""
+    last = len(states) - 1
+    return {
+        s: name + ".2" * k + (".1" if k < last else "") if last else name
+        for k, s in enumerate(states)
+    }
+
+
+def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ...]:
+    """A loop's bound, initial state, step function and state type."""
+    k, s = f"k{depth}", f"s{depth}"
+    inner = {**env, node.index: k, **state_terms(node.states, s)}
+    stop = env[node.stop] if node.stop.sort is INT else "n"
+    init = ", ".join(_term(e, env, depth) for e in node.init)
+    kind = " × ".join("ℝ" for _ in node.states)
+    step = _term(node.step, inner, depth + 1)
+    return (
+        stop,
+        f"(({init}) : {kind})",
+        f"(fun ({k} : ℕ) ({s} : {kind}) => {step})",
+        kind,
+    )
+
+
+def _loop(node: Loop, env, depth) -> str:
+    stop, init, step, kind = loop_terms(node, env, depth)
+    k, s = f"k{depth}", f"s{depth}"
+    inner = {**env, node.index: k, **state_terms(node.states, s)}
+    output = _term(node.output, inner, depth + 1)
+
+    def after(count):
+        """The output of the states after this many steps."""
+        return (
+            f"((fun ({s} : {kind}) => {output}) (AxiomLoop.run {count} {init} {step}))"
+        )
+
+    if not node.each:
+        return after(stop)
+    if node.sort is BOOL:
+        return f"(∀ {k} : ℕ, {k} < {stop} → {after(k)})"
+    return f"(fun i : Fin n => (fun ({k} : ℕ) => {after(k)}) (i : ℕ))"
 
 
 def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
@@ -89,6 +143,14 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Cond():
             condition, then, orelse = map(child, node.children)
             return f"(if {condition} then {then} else {orelse})"
+        case Loop():
+            return _loop(node, env, depth)
+        case At():
+            return f"(AxiomLoop.get {child(node.arg)} {child(node.index)})"
+        case Tuple():
+            return f"({', '.join(map(child, node.items))})"
+        case Unary(op="real"):
+            return f"({child(node.arg)} : ℝ)"
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
         case Length() if node.arg.sort == _VECTOR:
@@ -273,6 +335,13 @@ TACTIC_IMPORTS = {
 }
 
 
+# Modules of proofs/loops.lean.
+LOOP_IMPORTS = (
+    "Mathlib.Algebra.BigOperators.Fin",
+    "Mathlib.Tactic.Ring",
+)
+
+
 def imports_for(parameters):
     imports = IMPORTS
     if any(isinstance(p, Var) and p.sort == _VECTOR for p in parameters):
@@ -298,6 +367,11 @@ def with_function_imports(source: str) -> str:
         f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
     )
     library = ops.libraries_for(source) if "namespace AxiomFn" not in source else ""
+    if "AxiomLoop." in source and "namespace AxiomLoop" not in source:
+        library += files("axiom").joinpath("proofs/loops.lean").read_text("utf-8")
+        for module in LOOP_IMPORTS:
+            if f"import {module}\n" not in source + extra:
+                extra += f"import {module}\n"
     if not extra and not library:
         return source
     lines = source.splitlines(keepends=True)

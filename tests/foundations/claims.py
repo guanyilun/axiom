@@ -82,6 +82,8 @@ class Claims:
     """Checks of CLAIMS, to combine with unittest.TestCase."""
 
     CLAIMS: tuple = ()
+    # Source of the loop invariant of a claim, by the claim's name.
+    INVARIANTS: dict = {}  # noqa: RUF012  Constant.
 
     def test_frontends_agree(self):
         for name, reference, implementation, guard, proved in self.CLAIMS:
@@ -127,6 +129,10 @@ class Claims:
                         np.asarray(value), np.array(expected, float), atol=1e-6
                     )
 
+    def invariant(self, name):
+        text = self.INVARIANTS.get(name)
+        return None if text is None else eval(text, {"anp": anp})
+
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_claims(self):
         chosen = os.getenv("AXIOM_CLAIMS", "").split(",")
@@ -138,6 +144,7 @@ class Claims:
                     program(name, implementation),
                     against=program(name, reference),
                     requires=program(name, guard),
+                    invariant=self.invariant(name),
                 )
                 expected = "PROVED" if proved else "UNKNOWN"
                 self.assertEqual(report.status, expected, report.diagnostics[-1500:])

@@ -239,7 +239,7 @@ class Cond(Expr):
 
 @dataclass(frozen=True)
 class Unary(Expr):
-    op: Literal["sum", "expect", "integrable", "neg", "not", "all", "any"]
+    op: Literal["sum", "expect", "integrable", "neg", "not", "all", "any", "real"]
     arg: Expr
     sort: Sort = field(init=False)
 
@@ -265,6 +265,9 @@ class Unary(Expr):
         elif self.op in ("all", "any") and isinstance(a, Mask):
             # Over no entries, all holds and any does not.
             result = BOOL
+        elif self.op == "real" and a is INT:
+            # A loop index in arithmetic.
+            result = REAL
         else:
             raise TypeError(f"invalid {self.op} operand: {a}")
         object.__setattr__(self, "sort", result)

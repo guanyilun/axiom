@@ -1,6 +1,8 @@
 """Definedness is computed from the tree, including strict evaluation and scope."""
 
-from .arrays import Index, Length, Rearrange
+from dataclasses import replace
+
+from .arrays import Index, Length, Rearrange, Tuple
 from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
@@ -16,6 +18,7 @@ from .expressions import (
     Var,
     condition,
 )
+from .loops import At, Loop
 from .traversal import fold
 from .types import BOOL, REAL, Mask, Matrix, Vector
 
@@ -45,6 +48,18 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return tuple(
             Quantifier("forall", expr.var, condition) for condition in children[0]
         )
+    if isinstance(expr, Loop):
+        # Every step must be defined at the states it starts from, and the
+        # output where it is computed.
+        *outside, step, output = children
+        return (
+            *(check for checks in outside for check in checks),
+            *(replace(expr, output=check, each=True) for check in step),
+            *(replace(expr, output=check) for check in output),
+        )
+    if isinstance(expr, At | Tuple):
+        # A loop's index stays below the length of every vector.
+        return tuple(check for checks in children for check in checks)
     if isinstance(expr, Require):
         return (*children[0], expr.condition, *children[1])
     if isinstance(expr, Binary):

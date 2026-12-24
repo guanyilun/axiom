@@ -623,8 +623,14 @@ def verify(
     forall=(),
     libraries=(),
     lemmas=(),
+    invariant=None,
 ):
-    """Check a mathematical reference or a predicate contract."""
+    """Check a mathematical reference or a predicate contract.
+
+    ``invariant`` helps prove loops over the entries of a vector: a function of
+    the index, the state and the inputs that states what holds before each step,
+    or a tuple with one such function, or None, per loop. Lean proves it too.
+    """
     from .program import Program as ScientificProgram
     from .theorem import Theorem as Property
 
@@ -635,7 +641,12 @@ def verify(
             raise TypeError("operator options are not supported for scientific claims")
         with Session() as session:
             return session.verify(
-                fn, *inputs, ensures=ensures, requires=requires, against=against
+                fn,
+                *inputs,
+                ensures=ensures,
+                requires=requires,
+                against=against,
+                invariant=invariant,
             )
     from .capture import Program
     from .rewrites import Theorem
@@ -646,6 +657,8 @@ def verify(
         raise TypeError(
             "use lemma hints on a direct contract or bind a primitive with proof="
         )
+    if invariant is not None and against is None and not hasattr(fn, "__axiom_impl__"):
+        raise TypeError("a loop invariant needs a program or @ax.implements")
     env = environment(libraries, lemmas)
     if isinstance(fn, Program):
         if inputs or against is not None or ensures is None:
@@ -672,11 +685,16 @@ def verify(
         return check_contract(fn.statement(*inputs), env=env)
     if against is not None or hasattr(fn, "__axiom_impl__"):
         from .equivalence import verify_equivalence
+        from .modular import loop_invariants
 
         if requires is not None or ensures is not None:
             raise TypeError("decorated equivalence takes its contract from @ax.spec")
         return verify_equivalence(
-            fn, inputs, fn.__axiom_impl__ if against is None else against, forall=forall
+            fn,
+            inputs,
+            fn.__axiom_impl__ if against is None else against,
+            forall=forall,
+            invariants=loop_invariants(invariant),
         )
     if hasattr(fn, "__axiom__"):
         from .modular import Session

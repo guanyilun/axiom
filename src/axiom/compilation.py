@@ -6,9 +6,15 @@ from types import MappingProxyType
 
 from .array_rewrites import ArrayPlan, plan_array
 from .core import Operator
-from .equivalence import _compile, _shapes, check_tasks, source_claim
+from .equivalence import (
+    _compile,
+    _shapes,
+    check_tasks,
+    source_claim,
+    verify_equivalence,
+)
 from .lean import Report, check_contract
-from .modular import Session, _calls
+from .modular import Session, _calls, loop_invariants
 from .operator_calls import trace_graph
 from .operator_source import compile_operators
 from .transformations import Plan, plan
@@ -101,9 +107,14 @@ def jit(
     rules=(),
     max_candidates=32,
     cost=None,
+    invariant=None,
 ):
-    """JIT an implementation. Supply symbolic arguments for operator contracts."""
+    """JIT an implementation. Supply symbolic arguments for operator contracts.
+
+    ``invariant`` helps ``verify`` prove loops, as in ``ax.verify``.
+    """
     rules = tuple(rules)
+    invariants = loop_invariants(invariant)
     if fn is None:
         return partial(
             jit,
@@ -114,6 +125,7 @@ def jit(
             rules=rules,
             max_candidates=max_candidates,
             cost=cost,
+            invariant=invariant,
         )
     try:
         import jax
@@ -153,7 +165,11 @@ def jit(
             )
         ref = fn.__axiom_impl__
         tasks, programs = {}, {}
-        prove = partial(check_tasks, fn, tasks)
+        prove = (
+            partial(verify_equivalence, fn, inputs, ref, invariants=invariants)
+            if invariants
+            else partial(check_tasks, fn, tasks)
+        )
         try:
             _compile(fn, ref, inputs, tasks, set(), programs)
         except (ValueError, TypeError) as error:
@@ -165,7 +181,7 @@ def jit(
                 error.add_note(f"As a captured program: {other}")
                 raise error from other
             programs = {(fn, False): claim.implementation}
-            prove = claim.verify
+            prove = partial(claim.verify, invariants=invariants)
         _, shapes = _shapes(ref, inputs)
         ir = ArrayProgram(
             fn, ref, fn.__axiom_requires__, shapes, MappingProxyType(programs)

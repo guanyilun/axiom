@@ -177,6 +177,16 @@ theorem pipeline {binders} :
     return source, tuple(emit(p) for p in target.requires)
 
 
+def loop_invariants(invariant) -> tuple:
+    """One condition per loop, in order. A single loop needs no tuple."""
+    if invariant is None:
+        return ()
+    found = tuple(invariant) if isinstance(invariant, (tuple, list)) else (invariant,)
+    if not all(fn is None or callable(fn) for fn in found):
+        raise TypeError("an invariant is a function of the index, state and inputs")
+    return found
+
+
 class Session:
     """Keep successful Lean checks in memory for the life of this session."""
 
@@ -238,7 +248,14 @@ class Session:
         return self._artifacts.verify(proofs)
 
     def verify(
-        self, components, *inputs, requires=None, ensures=None, forall=(), against=None
+        self,
+        components,
+        *inputs,
+        requires=None,
+        ensures=None,
+        forall=(),
+        against=None,
+        invariant=None,
     ):
         context = _proof_context()
         if context is None or context != self._context:
@@ -250,16 +267,24 @@ class Session:
 
         if forall and isinstance(components, (Program, Theorem)):
             raise TypeError("forall requires an operator contract")
+        invariants = loop_invariants(invariant)
         if isinstance(components, Program):
             from .backends.programs import verify_program
 
             if inputs or ensures is not None:
                 raise TypeError("Program verification takes only against and requires")
             return verify_program(
-                components, against, requires, self._proved, self._artifact_dir
+                components,
+                against,
+                requires,
+                self._proved,
+                self._artifact_dir,
+                invariants,
             )
         if against is not None:
             raise TypeError("Session.verify accepts against only for a Program")
+        if invariants and not hasattr(components, "__axiom_impl__"):
+            raise TypeError("a loop invariant needs a program or @ax.implements")
 
         if isinstance(components, Theorem):
             from .equivalence import verify_equivalence
@@ -289,6 +314,7 @@ class Session:
                 components.__axiom_impl__,
                 self._proved,
                 forall=forall,
+                invariants=invariants,
             )
         if forall:
             raise TypeError("forall requires an operator contract in a session")

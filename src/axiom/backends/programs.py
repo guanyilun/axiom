@@ -6,6 +6,7 @@ from .. import ops
 from ..helpers import helper
 from ..lean import Report, run_lean
 from ..program import Program
+from . import loops
 from .calls import assemble
 from .lean import binders, domain_tactic, with_function_imports
 from .rewrites import assumptions, certificate
@@ -34,10 +35,25 @@ theorem programCorrect {params} (hg : G0.result{args}) :
 
 
 def verify_program(
-    implementation: Program, reference, guard, cache=None, artifact_dir=None
+    implementation: Program,
+    reference,
+    guard,
+    cache=None,
+    artifact_dir=None,
+    invariants=(),
 ) -> Report:
+    """Invariants, one per loop of the implementation in order, are proof hints.
+    Lean proves them, so they add no assumption."""
     step = helper(implementation, against=reference, requires=guard).contract
-    source, dependencies = assemble(step, _standalone)
+    if invariants and not loops.found(implementation.body):
+        raise TypeError("the implementation has no loop for this invariant")
+
+    def standalone(part):
+        if any(loops.found(p.body) for p in (part.source, part.target)):
+            return loops.certificate(part, invariants if part is step else ())
+        return _standalone(part)
+
+    source, dependencies = assemble(step, standalone)
     key = ("programCorrect", source)
     if cache is not None and key in cache:
         return replace(cache[key], reused=True)
@@ -45,7 +61,7 @@ def verify_program(
         from .artifacts import check_with_artifacts
 
         proof = check_with_artifacts(
-            step, dependencies, _standalone, source, artifact_dir
+            step, dependencies, standalone, source, artifact_dir
         )
     else:
         proof = run_lean(source, "programCorrect")
@@ -57,7 +73,7 @@ def verify_program(
         for dep, name in dependencies.items():
             status = "PROVED" if name in checked else proof.status
             if status != "PROVED":
-                child, _ = assemble(dep, _standalone)
+                child, _ = assemble(dep, standalone)
                 prior = (
                     cache.get(("programCorrect", child)) if cache is not None else None
                 )

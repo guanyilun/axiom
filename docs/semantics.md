@@ -79,9 +79,10 @@ the same name, and must have a body ending in `return`. It may have positional
 parameters only, with no defaults, keyword-only parameters, `*args` or
 `**kwargs`. At most the declaration decorator is present. A leading docstring
 is ignored. Statements before the final return must be straight-line local
-assignments of one name. Branches, loops, side effects, nested
-definitions, exceptions and arbitrary expression statements are outside the
-source subset.
+assignments of one name, or of a tuple of names to the results of a loop, and
+definitions of functions passed to `lax.cond`, `lax.fori_loop` or `lax.scan`,
+which follow the same rules. Python's `if`, `for` and `while`, side effects,
+exceptions and arbitrary expression statements are outside the source subset.
 
 `@ax.spec` and `@ax.implements` preserve ordinary Python calls.
 Verification of these declarations reads source without executing the body.
@@ -168,6 +169,16 @@ entry whichever is selected.
 selected function. It is defined when they are, `f` is defined at the operands
 if `p` holds, and `g` is if `p` fails. The condition is one truth value and both
 branches return the same sort.
+
+`lax.fori_loop(0, x.shape[0], f, s)` is the state after `s = f(i, s)` for
+`i = 0, ..., n - 1`, and is `s` for `n = 0`. States are real numbers and `i` is
+an integer that acts as a real number in arithmetic. The loop is defined when
+`s` is and when every step is defined at the state it starts from, even if the
+next step ignores its result. `lax.scan(f, s, x)` is the same loop over the
+entries of `x`. Its outputs form a vector and are evaluated even if the program
+drops them. A loop with literal bounds means its steps written one after the
+other. A loop invariant is part of the proof, not of the claim: it never changes
+what `PROVED` means.
 
 In the separate traced operator and
 integer contract APIs use `ax.equal` for an equality predicate.

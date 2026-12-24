@@ -1,0 +1,256 @@
+"""Loops of ``jax.lax`` in captured programs, and prefixes for their invariants."""
+
+from ..array_ops import symbolic
+from ..core import BOOL, INT, REAL, Length, Loop, Unary, Var, Vector
+from .tracing import _active, _Proxy, _Tape, capturing
+
+# A loop with a literal count is written out, one step after the other.
+MOST_STEPS = 1000
+
+
+def _leaves(value):
+    if isinstance(value, (tuple, list)):
+        return [leaf for item in value for leaf in _leaves(item)]
+    return [] if value is None else [value]
+
+
+def _runs_in_jax(*values) -> bool:
+    """Whether to call jax.lax: with arrays, outside a capture."""
+    return not capturing() and any(hasattr(v, "shape") for v in _leaves(values))
+
+
+def literal_steps(lower, upper) -> range:
+    """The steps of a loop with literal bounds."""
+    if type(lower) is not int or type(upper) is not int:
+        raise TypeError("a loop runs between integers, or from 0 to a vector's length")
+    steps = range(lower, upper)
+    if len(steps) > MOST_STEPS:
+        raise ValueError(f"a loop with a literal count has at most {MOST_STEPS} steps")
+    return steps
+
+
+def fori_loop(lower, upper, body_fun, init_val):
+    """The state after ``val = body_fun(i, val)`` for i from lower to upper.
+
+    As ``jax.lax.fori_loop``. In a captured program the bounds are literal
+    integers, or 0 and the length of a vector such as ``x.shape[0]``, and the
+    state is a real scalar or a tuple of them.
+    """
+    if not symbolic(upper):
+        if _runs_in_jax(lower, upper, init_val):
+            import jax
+
+            return jax.lax.fori_loop(lower, upper, body_fun, init_val)
+        value = init_val
+        steps = literal_steps(lower, upper) if capturing() else range(lower, upper)
+        for i in steps:
+            value = body_fun(i, value)
+        return value
+    if type(lower) is not int or lower != 0:
+        raise ValueError("a loop over a vector's length starts at 0")
+    outer = upper._recorder
+    stop = outer.expression(upper)
+    if stop.sort is not INT:
+        length = outer.lookup(stop)
+        if not isinstance(length, Length):
+            raise TypeError("a loop runs to a vector's length, such as x.shape[0]")
+        stop = length.arg
+    final, _ = _loop(outer, stop, lambda i, value: (body_fun(i, value), None), init_val)
+    return final
+
+
+def scan(f, init, xs, length=None):
+    """The final carry and the outputs of ``carry, y = f(carry, x)`` over xs.
+
+    As ``jax.lax.scan``. In a captured program xs is a vector of length n or a
+    tuple of them, the carry is a real scalar or a tuple of them, and y is
+    None, a real scalar or a tuple of them.
+    """
+    arrays = _leaves(xs)
+    if not any(map(symbolic, arrays)):
+        if _runs_in_jax(init, xs):
+            import jax
+
+            return jax.lax.scan(f, init, xs, length)
+        if xs is None:
+            steps = [None] * len(literal_steps(0, length))
+        else:
+            steps = (
+                list(zip(*xs, strict=True))
+                if isinstance(xs, tuple)
+                and any(isinstance(a, (tuple, list)) for a in xs)
+                else list(xs)
+            )
+        carry, outputs = init, []
+        for x in steps:
+            carry, y = f(carry, x)
+            outputs.append(y)
+        if outputs and isinstance(outputs[0], tuple):
+            return carry, tuple(zip(*outputs, strict=True))
+        return carry, None if all(y is None for y in outputs) else tuple(outputs)
+    if length is not None:
+        raise TypeError("scan takes its length from its vectors")
+    if not all(symbolic(a) and a._var.sort == Vector("n") for a in arrays):
+        raise TypeError("scan runs over vectors of length n")
+    outer = arrays[0]._recorder
+    entries = tuple(xs) if isinstance(xs, (tuple, list)) else None
+
+    def body(i, carry):
+        return f(carry, xs[i] if entries is None else tuple(a[i] for a in entries))
+
+    return _loop(outer, outer.expression(arrays[0]), body, init)
+
+
+def _loop(outer: _Tape, stop, body, init):
+    """Record a loop of body(i, state) = (state, output per step)."""
+    single = not isinstance(init, (tuple, list))
+    starts = tuple(map(outer.operand, (init,) if single else init))
+    if not starts or any(e.sort is not REAL for e in starts):
+        raise TypeError("a loop carries a real scalar or a tuple of them")
+    tape = _Tape(outer)
+    index = Var("i", INT)
+    states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
+    held = tuple(_Proxy(tape, s) for s in states)
+    token = _active.set(tape)
+    try:
+        value, y = body(_Proxy(tape, index), held[0] if single else held)
+        if isinstance(value, (tuple, list)) == single:
+            raise TypeError("a loop's step returns a state like the one it takes")
+        step = tape.program(value if single else tuple(value))
+        outputs = [tape.program(e) for e in _leaves(y)]
+    finally:
+        tape.closed = True
+        _active.reset(token)
+
+    def record(output, each=False):
+        return outer.record(Loop(index, states, stop, starts, step, output, each))
+
+    final = tuple(map(record, states))
+    each = tuple(record(output, True) for output in outputs)
+    if y is not None and not isinstance(y, (tuple, list)):
+        (each,) = each
+    return final[0] if single else final, None if y is None else each
+
+
+class _Prefix:
+    """The entries of vectors below an index, such as x[:i] in an invariant.
+
+    Arithmetic and functions apply to each entry. A sum is the loop that adds
+    them, so a prefix needs no node of its own.
+    """
+
+    _axiom_prefix = True
+
+    def __init__(self, tape, stop, entry):
+        self._tape, self._stop, self._entry = tape, stop, entry
+
+    @property
+    def _recorder(self):
+        return self._stop._recorder
+
+    def _with(self, args, combine):
+        def at(arg, i):
+            if not isinstance(arg, _Prefix):
+                if symbolic(arg) and arg._var.sort is not REAL:
+                    raise TypeError("operands need the same length")
+                return arg
+            if arg._stop._var is not self._stop._var:
+                raise TypeError("prefixes end at different indices")
+            return arg._entry(i)
+
+        return _Prefix(
+            self._tape, self._stop, lambda i: combine(*(at(a, i) for a in args))
+        )
+
+    def _axiom_apply(self, name, args):
+        from .. import ops
+
+        return self._with(args, ops.get(name))
+
+    def _axiom_sum(self):
+        return fori_loop(0, self._stop, lambda i, s: s + self._entry(i), 0)
+
+    def _axiom_length(self):
+        # A loop index is a real number in arithmetic.
+        tape = self._recorder
+        return tape.record(Unary("real", tape.expression(self._stop)))
+
+    def __add__(self, other):
+        return self._with((self, other), lambda a, b: a + b)
+
+    def __radd__(self, other):
+        return self._with((other, self), lambda a, b: a + b)
+
+    def __sub__(self, other):
+        return self._with((self, other), lambda a, b: a - b)
+
+    def __rsub__(self, other):
+        return self._with((other, self), lambda a, b: a - b)
+
+    def __mul__(self, other):
+        return self._with((self, other), lambda a, b: a * b)
+
+    def __rmul__(self, other):
+        return self._with((other, self), lambda a, b: a * b)
+
+    def __truediv__(self, other):
+        return self._with((self, other), lambda a, b: a / b)
+
+    def __rtruediv__(self, other):
+        return self._with((other, self), lambda a, b: a / b)
+
+    def __neg__(self):
+        return self._with((self,), lambda a: -a)
+
+    def __pow__(self, exponent):
+        return self._with((self,), lambda a: a**exponent)
+
+    def __matmul__(self, other):
+        return (self * other)._axiom_sum()
+
+
+def prefix(tape, vector, index: slice) -> _Prefix:
+    """The entries of a vector before a loop's index."""
+    if not tape.invariant:
+        # JAX has no arrays whose length changes from one step to the next.
+        raise TypeError("only a loop invariant can take the first i entries, x[:i]")
+    stop = index.stop
+    if (
+        index.start is not None
+        or index.step is not None
+        or not isinstance(stop, _Proxy)
+        or stop._var.sort is not INT
+    ):
+        raise TypeError("an invariant takes the first i entries as x[:i]")
+    return _Prefix(tape, stop, lambda i: vector[i])
+
+
+def invariant(fn, loop: Loop, inputs: tuple[Var, ...]) -> tuple:
+    """Run fn(i, state, *inputs), a condition claimed before every step.
+
+    Returns the index, the states and the condition. The index is n after the
+    last step.
+    """
+    index = Var("i", INT)
+    states = tuple(Var(s.name, s.sort) for s in loop.states)
+    tape = _Tape()
+    tape.invariant = True
+    token = _active.set(tape)
+    try:
+        held = tuple(_Proxy(tape, s) for s in states)
+        result = fn(
+            _Proxy(tape, index),
+            held[0] if len(held) == 1 else held,
+            *(_Proxy(tape, x) for x in inputs),
+        )
+        parts = tuple(result) if isinstance(result, (tuple, list)) else (result,)
+        combined = parts[0]
+        for part in parts[1:]:
+            combined = combined & part
+        body = tape.close(combined)
+        if body.sort is not BOOL:
+            raise TypeError("an invariant is a condition")
+    finally:
+        tape.closed = True
+        _active.reset(token)
+    return index, states, body

@@ -12,8 +12,10 @@ from ..array_ops import size as vector_size
 from ..array_ops import sum as vector_sum
 from ..core import (
     BOOL,
+    INT,
     REAL,
     Apply,
+    At,
     Binary,
     Cond,
     Constant,
@@ -21,6 +23,7 @@ from ..core import (
     Index,
     Length,
     Let,
+    Loop,
     Mask,
     Pointwise,
     Power,
@@ -35,6 +38,7 @@ from ..core import (
 )
 from ..program import Program
 from ..shapes import SHAPINGS, Shaping, record, take
+from .loops import fori_loop, literal_steps, scan
 from .tracing import cond, constant_calls
 
 
@@ -225,6 +229,84 @@ def _core_binary(op, children, table, unsupported):
     return _core_build(Binary, {"op": table[type(op)]}, children)
 
 
+def _loads(node, bound=frozenset()):
+    """Names a statement or expression reads from the scope around it."""
+    if isinstance(node, ast.Lambda | ast.FunctionDef):
+        a = node.args
+        inner = {p.arg for p in (*a.posonlyargs, *a.args)}
+        body = node.body if isinstance(node, ast.FunctionDef) else [node.body]
+        inner |= {n for stmt in body for n in _assigned(stmt)}
+        for stmt in body:
+            yield from _loads(stmt, bound | inner)
+        return
+    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+        if node.id not in bound:
+            yield node
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _loads(child, bound)
+
+
+def _assigned(stmt):
+    """Names a statement of a function's body binds."""
+    if isinstance(stmt, ast.FunctionDef):
+        return [stmt.name]
+    if not isinstance(stmt, ast.Assign):
+        return []
+    return [n.id for t in stmt.targets for n in ast.walk(t) if isinstance(n, ast.Name)]
+
+
+def _local(node):
+    """Parameters, assignments and result of a lambda or a nested function."""
+    a = node.args
+    if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
+        raise ValueError(f"function at line {node.lineno} takes positional inputs only")
+    names = [p.arg for p in (*a.posonlyargs, *a.args)]
+    if isinstance(node, ast.Lambda):
+        return names, [], node.body
+    body = node.body[1:] if ast.get_docstring(node) is not None else node.body
+    if node.decorator_list or not body or not isinstance(body[-1], ast.Return):
+        raise ValueError(f"function at line {node.lineno} must end in a return")
+    if body[-1].value is None:
+        raise ValueError("expected a return value")
+    return names, body[:-1], body[-1].value
+
+
+def _integer(node, known):
+    """A literal integer, where known gives the integers behind other names."""
+    match node:
+        case ast.Constant(value=value) if type(value) is int:
+            return value
+        case ast.UnaryOp(op=ast.USub(), operand=a):
+            return -_integer(a, known)
+        case ast.BinOp(left=a, op=ast.Add() | ast.Sub() | ast.Mult() as op, right=b):
+            a, b = _integer(a, known), _integer(b, known)
+            if isinstance(op, ast.Mult):
+                return a * b
+            return a + b if isinstance(op, ast.Add) else a - b
+    value = known(node)
+    if type(value) is not int:
+        raise ValueError(f"expected a literal integer: {ast.unparse(node)}")
+    return value
+
+
+def _loop_arguments(node, count):
+    """The arguments of a call of fori_loop or scan by position."""
+    if node.keywords or len(node.args) != count:
+        raise ValueError(f"the loop at line {node.lineno} takes {count} arguments")
+    return node.args
+
+
+def _literal_int(node):
+    known = isinstance(node, ast.Constant) and type(node.value) is int
+    return node.value if known else None
+
+
+def _form(value):
+    """The nesting of a tuple of values."""
+    return tuple(map(_form, value)) if isinstance(value, tuple) else value is None
+
+
 def _parse(fn):
     if hasattr(fn, "__wrapped__"):
         raise ValueError("wrapped functions are unsupported")
@@ -272,27 +354,14 @@ def _parse(fn):
     # Python scopes assignments across the entire function. In particular,
     # getclosurevars on 3.11 can report a global via an unrelated attribute
     # of the same name, even though the call itself uses an unbound local.
-    pending = {
-        target.id
-        for stmt in body
-        if isinstance(stmt, ast.Assign)
-        for target in stmt.targets
-        if isinstance(target, ast.Name)
-    }.difference(names)
+    pending = {name for stmt in body for name in _assigned(stmt)}.difference(names)
     for stmt in body:
         if not pending:
             break
-        for use in ast.walk(stmt):
-            if (
-                isinstance(use, ast.Name)
-                and isinstance(use.ctx, ast.Load)
-                and use.id in pending
-            ):
+        for use in _loads(stmt):
+            if use.id in pending:
                 raise ValueError(f"unbound local {use.id} at line {use.lineno}")
-        if isinstance(stmt, ast.Assign):
-            for target in stmt.targets:
-                if isinstance(target, ast.Name):
-                    pending.discard(target.id)
+        pending.difference_update(_assigned(stmt))
     return source, names, body
 
 
@@ -394,13 +463,22 @@ def _read(fn, parameters, on_call) -> SourceTree:
 
     def branch(node, operands, path):
         """The body of a function given to cond, applied to the operands."""
+        bound, value = apply(node, operands, path)
+        return closed(bound, scalar(value, node))
+
+    def closed(bound, value):
+        for var, bind in reversed(bound):
+            value = Let(var, bind, value)
+        return value
+
+    def apply(node, operands, path):
+        """Assignments and result of a function given to cond or a loop."""
         saved = dict(env)
-        if isinstance(node, ast.Lambda):
-            a = node.args
-            names = [p.arg for p in a.posonlyargs + a.args]
-            if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
-                raise ValueError("a branch takes positional operands only")
-            body = node.body
+        statements = []
+        if isinstance(node, ast.Name) and isinstance(env.get(node.id), ast.FunctionDef):
+            node = env[node.id]
+        if isinstance(node, ast.Lambda | ast.FunctionDef):
+            names, statements, body = _local(node)
         elif ops.of(target(node)) or ops.composite(target(node)):
             # A registered function by name, such as anp.log.
             names = [f"operand {k}" for k in range(len(operands))]
@@ -408,7 +486,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
             body = ast.copy_location(ast.Call(node, args, []), node)
         else:
             raise ValueError(
-                f"branch at line {node.lineno} must be a lambda or an Axiom function"
+                f"branch at line {node.lineno} must be a lambda, a local function"
+                " or an Axiom function"
             )
         if len(names) != len(operands):
             raise ValueError(
@@ -416,16 +495,228 @@ def _read(fn, parameters, on_call) -> SourceTree:
             )
         env.update(zip(names, operands, strict=True))
         try:
-            return read(body, path)
+            bound = []
+            for stmt in statements:
+                path += assign(stmt, bound, path)
+            return bound, evaluate(body, path)
         finally:
             env.clear()
             env.update(saved)
+
+    def scalar(value, node):
+        """One value, where a loop index is a real number."""
+        if type(value) is int:
+            return Constant(value)
+        if not isinstance(value, Expr):
+            raise TypeError(
+                f"expected one value at line {node.lineno}: {ast.unparse(node)}"
+            )
+        return Unary("real", value) if value.sort is INT else value
+
+    def leaves(value):
+        if isinstance(value, tuple):
+            return [leaf for item in value for leaf in leaves(item)]
+        return [] if value is None else [value]
+
+    def rebuilt(value, fresh):
+        """The same tuples with other leaves, taken in order."""
+        if isinstance(value, tuple):
+            return tuple(rebuilt(item, fresh) for item in value)
+        return None if value is None else next(fresh)
+
+    def evaluate(node, path):
+        """An expression, or nested tuples of them from loops and displays."""
+        if on_call is None:
+            match node:
+                case ast.Name(id=name) if name in env:
+                    if not isinstance(env[name], Expr):
+                        return env[name]
+                case ast.Constant(value=None):
+                    return None
+                case ast.Tuple(elts=items):
+                    return tuple(evaluate(x, path + (k,)) for k, x in enumerate(items))
+                case ast.Call(func=func) if target(func) is fori_loop:
+                    return counted(node, path)
+                case ast.Call(func=func) if target(func) is scan:
+                    return scanned(node, path)
+                case ast.Subscript(value=ast.Attribute(attr="shape")):
+                    pass
+                case ast.Subscript(value=value, slice=index):
+                    whole = evaluate(value, path + (0,))
+                    if isinstance(whole, tuple):
+                        k = _integer(index, integer)
+                        if not 0 <= k < len(whole):
+                            raise ValueError("expected an in-bounds literal index")
+                        rest = leaves(whole[:k] + whole[k + 1 :])
+                        chosen = leaves(whole[k])
+                        if rest and not chosen:
+                            raise ValueError(f"no value at line {node.lineno}")
+                        # The other results are computed too.
+                        for other in reversed(rest):
+                            chosen[0] = Let(Var("unused", other.sort), other, chosen[0])
+                        return rebuilt(whole[k], iter(chosen))
+                    if isinstance(index, ast.Name):
+                        at = env.get(index.id)
+                        if isinstance(at, Var) and at.sort is INT:
+                            return At(scalar(whole, value), at)
+                    raise ValueError(
+                        f"unsupported index at line {node.lineno}: {ast.unparse(node)}"
+                    )
+        return read(node, path)
+
+    def integer(node):
+        if not isinstance(node, ast.Name):
+            return None
+        value = env.get(node.id)
+        return literals.get(value) if isinstance(value, Var) else value
+
+    def length_of(node, path):
+        """The vector whose length this is, or None."""
+        match node:
+            case ast.Name(id=name) if isinstance(env.get(name), Var):
+                value = lengths.get(env[name])
+                return value.arg if value is not None else None
+            case ast.Subscript(
+                value=ast.Attribute(value=arg, attr="shape"),
+                slice=ast.Constant(value=0),
+            ):
+                return read(arg, path)
+            case ast.Call(func=func, args=[arg], keywords=[]) if (
+                target(func) is vector_size
+                or isinstance(func, ast.Name)
+                and func.id == "len"
+                and target(func) is None
+            ):
+                return read(arg, path)
+        return None
+
+    def counted(node, path):
+        lower, upper, body, init = _loop_arguments(node, 4)
+        start = evaluate(init, path + (1,))
+        if isinstance(upper, ast.Name) and isinstance(env.get(upper.id), Var):
+            index = env[upper.id]
+            stop = index if index.sort is INT else length_of(upper, path + (0,))
+        else:
+            stop = length_of(upper, path + (0,))
+        if stop is None:
+            state, bound = start, []
+            steps = literal_steps(_integer(lower, integer), _integer(upper, integer))
+            for i in steps:
+                more, state = apply(body, (i, held(state, bound, body)), path + (2,))
+                bound += more
+            fresh = (closed(bound, scalar(e, body)) for e in leaves(state))
+            return rebuilt(state, fresh)
+        if _integer(lower, integer) != 0:
+            raise ValueError("a loop over a vector's length starts at 0")
+
+        def step(index, state):
+            bound, value = apply(body, (index, state), path + (2,))
+            return bound, value, None
+
+        return loop(stop, start, step, body)[0]
+
+    def held(state, bound, node):
+        """Bind each part of a state, so a step computes it once."""
+        fresh = []
+        for value in leaves(state):
+            value = scalar(value, node)
+            var = Var("state", value.sort)
+            bound.append((var, value))
+            fresh.append(var)
+        return rebuilt(state, iter(fresh))
+
+    def scanned(node, path):
+        body, init, xs = _loop_arguments(node, 3)
+        start = evaluate(init, path + (1,))
+        arrays = evaluate(xs, path + (0,))
+        given = leaves(arrays)
+        if not given or any(not isinstance(a, Expr) or a.sort != vector for a in given):
+            raise TypeError("scan runs over vectors of length n")
+        temps = [Var("xs", vector) for _ in given]
+        around = list(zip(temps, given, strict=True))
+
+        def step(index, state):
+            entries = rebuilt(arrays, iter([At(t, index) for t in temps]))
+            bound, result = apply(body, (state, entries), path + (2,))
+            if not isinstance(result, tuple) or len(result) != 2:
+                raise ValueError(f"scan at line {node.lineno} returns (carry, output)")
+            return bound, *result
+
+        results = loop(temps[0], start, step, body)
+        fresh = (closed(around, e) for e in leaves(results))
+        return rebuilt(results, fresh)
+
+    def loop(stop, start, body, node):
+        """The final state and the outputs per step."""
+        init = tuple(scalar(e, node) for e in leaves(start))
+        if any(e.sort is not REAL for e in init):
+            raise TypeError("a loop carries a real scalar or a tuple of them")
+        index = Var("i", INT)
+        states = tuple(Var(f"s{k}", REAL) for k in range(len(init)))
+        bound, value, y = body(index, rebuilt(start, iter(states)))
+        if _form(value) != _form(start):
+            raise ValueError(f"the step at line {node.lineno} changes the state's form")
+        results = tuple(scalar(e, node) for e in leaves(value))
+        step = closed(bound, results[0] if len(results) == 1 else Tuple(results))
+        outputs = [closed(bound, scalar(e, node)) for e in leaves(y)]
+        final = [Loop(index, states, stop, init, step, s) for s in states]
+        each = [Loop(index, states, stop, init, step, e, True) for e in outputs]
+        return rebuilt(start, iter(final)), rebuilt(y, iter(each))
+
+    def assign(stmt, bound, path):
+        """Bind one statement's values, giving the path to what follows."""
+        if isinstance(stmt, ast.FunctionDef) and on_call is None:
+            _local(stmt)
+            env[stmt.name] = stmt
+            return ()
+        if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
+            raise ValueError(f"expected a local assignment at line {stmt.lineno}")
+        mark(stmt, path)
+        value = evaluate(stmt.value, path + (0,))
+
+        def bind(node, value):
+            if isinstance(node, ast.Tuple) and isinstance(value, tuple):
+                for a, b in zip(node.elts, value, strict=True):
+                    bind(a, b)
+                return
+            if not isinstance(node, ast.Name):
+                raise ValueError(  # noqa: TRY004  The source is unsupported.
+                    f"expected a local assignment at line {stmt.lineno}"
+                )
+            fresh = []
+            for leaf in leaves(value):
+                if type(leaf) is int:
+                    fresh.append(leaf)
+                    continue
+                part = scalar(leaf, stmt.value)
+                var = Var(node.id, part.sort)
+                bound.append((var, part))
+                fresh.append(var)
+                if isinstance(part, Length):
+                    lengths[var] = part
+                if (k := _literal_int(stmt.value)) is not None:
+                    literals[var] = k
+            env[node.id] = rebuilt(value, iter(fresh))
+
+        before = len(bound)
+        bind(stmt.targets[0], value)
+        return (1,) * (len(bound) - before)
 
     def read(node, path):
         mark(node, path)
         match node:
             case ast.Name(id=name) if name in env:
-                return env[name]
+                return scalar(env[name], node)
+            case ast.Subscript(value=ast.Attribute(attr="shape")) if on_call is None:
+                counted = length_of(node, path + (0,))
+                if counted is None:
+                    raise ValueError("a vector of length n has the one length shape[0]")
+                return Length(counted)
+            case ast.Call() | ast.Subscript() if on_call is None and (
+                isinstance(node, ast.Subscript)
+                or target(node.func) in (fori_loop, scan)
+            ):
+                return scalar(evaluate(node, path), node)
             case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if (
                 on_call is not None and name not in env
             ):
@@ -574,20 +865,10 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 )
 
     bindings = []
+    lengths, literals = {}, {}
     path = ()
     for stmt in body[:-1]:
-        if not (
-            isinstance(stmt, ast.Assign)
-            and len(stmt.targets) == 1
-            and isinstance(stmt.targets[0], ast.Name)
-        ):
-            raise ValueError(f"expected a local assignment at line {stmt.lineno}")
-        mark(stmt, path)
-        value = read(stmt.value, path + (0,))
-        name = stmt.targets[0].id
-        env[name] = Var(name, value.sort)
-        bindings.append((env[name], value))
-        path += (1,)
+        path += assign(stmt, bindings, path)
     if body[-1].value is None:
         raise ValueError("expected a return value")
     result = read(body[-1].value, path)
@@ -606,6 +887,19 @@ def lower_program(fn, params, body, values, ctx, predicate, operators):
     # Report unsupported source before any evaluation, as a separate parse would.
     _walk(fn, params, body, predicate, operators, None, None)
     return _walk(fn, params, body, predicate, operators, values, ctx)
+
+
+class _Parts(tuple):
+    """Several values, such as a loop's states, unlike the pair of one value."""
+
+    __slots__ = ()
+
+    def leaves(self):
+        for item in self:
+            if isinstance(item, _Parts):
+                yield from item.leaves()
+            elif item is not None:
+                yield item
 
 
 def _walk(fn, params, body, predicate, operators, values, ctx):
@@ -631,7 +925,14 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     statements = []
     from .. import ops
 
-    allowed = operators or ("sum", "size", *SHAPINGS, *ops.public_parts())
+    allowed = operators or (
+        "sum",
+        "size",
+        "fori_loop",
+        "scan",
+        *SHAPINGS,
+        *ops.public_parts(),
+    )
 
     def resolve(node):
         if isinstance(node, ast.Name) and node.id not in env:
@@ -677,6 +978,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         return build(Binary, {"op": table[type(op)]}, children)
 
     conditions = set()
+    # Names assigned a literal integer, while they keep that value.
+    counts = {}
 
     def rearrange(n, function):
         """Array arguments are expressions, and the others are literals."""
@@ -703,9 +1006,185 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             lambda *xs: function.apply(xs, literals), recorded, function.combine
         ).pair
 
-    def emit(n):
-        if isinstance(n, ast.Name) and n.id in env:
+    def integer(n):
+        """The integers a loop with a literal count can use."""
+        if isinstance(n, ast.Name):
+            value = env.get(n.id)
+            pair, k = counts.get(n.id, (None, None))
+            return k if pair is not None and pair is value else value
+        array = None
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute):
+            if n.value.attr == "shape":
+                array, axis = n.value.value, _integer(n.slice, integer)
+        elif isinstance(n, ast.Call) and len(n.args) == 1:
+            named = isinstance(n.func, ast.Name) and n.func.id == "len"
+            if (named and resolve(n.func) is None) or resolve(n.func) is vector_size:
+                array, axis = n.args[0], 0
+        if array is None:
+            return None
+        node, _ = emit(array)
+        if dry:
+            return 1
+        shape = shape_of(node.sort)
+        if not 0 <= axis < len(shape) or type(shape[axis]) is not int:
+            raise ValueError("a loop here needs a literal count")
+        return shape[axis]
+
+    def function_of(n):
+        if isinstance(n, ast.Name) and isinstance(env.get(n.id), ast.FunctionDef):
+            n = env[n.id]
+        if not isinstance(n, ast.Lambda | ast.FunctionDef):
+            raise TypeError("a loop's body is a lambda or a local function")
+        return _local(n)
+
+    def apply(n, operands):
+        names, assignments, result = function_of(n)
+        if len(names) != len(operands):
+            raise ValueError(f"the loop's body takes {len(names)} arguments")
+        saved = dict(env)
+        env.update(zip(names, operands, strict=True))
+        try:
+            for stmt in assignments:
+                assign(stmt)
+            return evaluate(result)
+        finally:
+            env.clear()
+            env.update(saved)
+
+    def evaluate(n):
+        """A value, or nested _Parts of them from loops and displays."""
+        if operators:
+            return emit(n)
+        if isinstance(n, ast.Name) and isinstance(env.get(n.id), _Parts):
             return env[n.id]
+        if isinstance(n, ast.Constant) and n.value is None:
+            return None
+        if isinstance(n, ast.Tuple):
+            return _Parts(map(evaluate, n.elts))
+        if isinstance(n, ast.Call) and resolve(n.func) is fori_loop:
+            lower, upper, body, init = _loop_arguments(n, 4)
+            state = evaluate(init)
+            if dry:
+                # The counts are unknown, so read the body once.
+                return apply(body, (0, state))
+            steps = (_integer(lower, integer), _integer(upper, integer))
+            for i in literal_steps(*steps):
+                state = apply(body, (i, state))
+                # The next step need not use it, but it was computed.
+                keep("state", state)
+            return state
+        if isinstance(n, ast.Call) and resolve(n.func) is scan:
+            body, init, xs = _loop_arguments(n, 3)
+            state, array = evaluate(init), evaluate(xs)
+            if isinstance(array, _Parts):
+                raise ValueError("scan here runs over one array of fixed size")
+            if dry:
+                return apply(body, (state, (None, None)))
+            count = shape_of(array[0].sort)[:1]
+            if not count or type(count[0]) is not int:
+                raise ValueError("a loop here needs a literal count")
+            outputs = []
+            for i in range(count[0]):
+                entry = build(Index, {"index": i}, [array])
+                result = apply(body, (state, entry))
+                if not isinstance(result, _Parts) or len(result) != 2:
+                    raise ValueError("a scan's body returns (carry, output)")
+                keep("state", result)
+                state, y = result
+                outputs.append(y)
+            return _Parts((state, stacked(outputs)))
+        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name | ast.Call):
+            whole = (
+                env.get(n.value.id)
+                if isinstance(n.value, ast.Name)
+                else evaluate(n.value)
+                if resolve(n.value.func) in (fori_loop, scan)
+                else None
+            )
+            if isinstance(whole, _Parts):
+                k = _integer(n.slice, integer)
+                if not 0 <= k < len(whole):
+                    raise ValueError("expected an in-bounds literal index")
+                if isinstance(n.value, ast.Call):
+                    # The other results are computed too.
+                    keep("unused", whole)
+                return whole[k]
+        return emit(n)
+
+    def stacked(outputs):
+        """The outputs of all steps as one vector, or as one per part."""
+        if outputs[0] is None:
+            return None
+        if isinstance(outputs[0], _Parts):
+            return _Parts(map(stacked, zip(*outputs, strict=True)))
+        entries = tuple((k, 0) for k in range(len(outputs)))
+        shape = (len(outputs),)
+        return build(Rearrange, {"entries": entries, "shape": shape}, list(outputs))
+
+    def keep(name, value):
+        """Bind these values, so a program computes them even if unused."""
+        for leaf in value.leaves() if isinstance(value, _Parts) else [value]:
+            if leaf is not None and type(leaf) is not int:
+                statements.append((name, leaf))
+
+    def assign(stmt):
+        if isinstance(stmt, ast.FunctionDef) and not operators:
+            _local(stmt)
+            env[stmt.name] = stmt
+            return
+        if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
+            raise ValueError("expected straight-line local assignments")
+
+        def bind(target, value):
+            if isinstance(target, ast.Tuple) and not operators:
+                if dry and not isinstance(value, _Parts):
+                    value = _Parts([(None, None)] * len(target.elts))
+                if not isinstance(value, _Parts):
+                    raise ValueError("expected a tuple of values")
+                for a, b in zip(target.elts, value, strict=True):
+                    bind(a, b)
+                return
+            if not isinstance(target, ast.Name):
+                raise ValueError(  # noqa: TRY004  The source is unsupported.
+                    "expected straight-line local assignments"
+                )
+            env[target.id] = value
+            counts[target.id] = (value, _literal_int(stmt.value))
+            keep(target.id, value)
+
+        bind(stmt.targets[0], evaluate(stmt.value))
+
+    def subscript(n):
+        """Literal integers, or arithmetic on the indices of written-out loops."""
+        if isinstance(n, ast.Tuple):
+            return tuple(map(subscript, n.elts))
+        if any(isinstance(x, ast.Name) for x in ast.walk(n)):
+            return _integer(n, integer)
+        return ast.literal_eval(n)
+
+    def compound(n):
+        """Whether evaluate handles this expression itself."""
+        if isinstance(n, ast.Subscript):
+            value = n.value
+            return (
+                isinstance(value, ast.Name)
+                and isinstance(env.get(value.id), _Parts)
+                or compound(value)
+            )
+        return isinstance(n, ast.Call) and resolve(n.func) in (fori_loop, scan)
+
+    def emit(n):
+        if isinstance(n, ast.Name) and type(env.get(n.id)) is int:
+            return build(Constant, {"value": env[n.id]}, [])
+        if isinstance(n, ast.Name) and n.id in env:
+            if not isinstance(env[n.id], tuple) or isinstance(env[n.id], _Parts):
+                raise ValueError(f"{n.id} is not one value")
+            return env[n.id]
+        if not operators and compound(n):
+            value = evaluate(n)
+            if not isinstance(value, tuple) or isinstance(value, _Parts):
+                raise ValueError(f"expected one value: {ast.unparse(n)}")
+            return value
         if operators and isinstance(n, ast.Tuple):
             return build(Tuple, {}, [emit(x) for x in n.elts])
         if isinstance(n, ast.Attribute) and n.attr == "T":
@@ -825,7 +1304,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 recorded = _Recorded(value, build, binary, ARITHMETIC)
                 return record(lambda x: take(x, index), (recorded,)).pair
             if isinstance(n, ast.Subscript):
-                index = ast.literal_eval(n.slice)
+                index = subscript(n.slice)
                 indices = index if isinstance(index, tuple) else (index,)
                 if not indices or any(type(i) is not int or i < 0 for i in indices):
                     raise ValueError("expected an in-bounds, nonnegative literal index")
@@ -835,14 +1314,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         raise ValueError(f"unsupported expression: {ast.unparse(n)}")
 
     for stmt in body[:-1]:
-        if (
-            not isinstance(stmt, ast.Assign)
-            or len(stmt.targets) != 1
-            or not isinstance(stmt.targets[0], ast.Name)
-        ):
-            raise ValueError("expected straight-line local assignments")
-        env[stmt.targets[0].id] = emit(stmt.value)
-        statements.append((stmt.targets[0].id, env[stmt.targets[0].id]))
+        assign(stmt)
     expr = body[-1].value
     if predicate:
         # Scalar comparisons, possibly chained or joined by and.
