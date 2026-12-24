@@ -156,10 +156,14 @@ def jit(
         prove = partial(check_tasks, fn, tasks)
         try:
             _compile(fn, ref, inputs, tasks, set(), programs)
-        except (ValueError, TypeError):
-            claim = source_claim(fn, ref, inputs)
-            if claim is None or rules:
+        except (ValueError, TypeError) as error:
+            if rules:
                 raise
+            try:
+                claim = source_claim(fn, ref, inputs)
+            except (ValueError, TypeError) as other:
+                error.add_note(f"As a captured program: {other}")
+                raise error from other
             programs = {(fn, False): claim.implementation}
             prove = claim.verify
         _, shapes = _shapes(ref, inputs)

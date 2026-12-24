@@ -493,9 +493,38 @@ entry, so without the guard the result is `UNKNOWN`. `where` still evaluates
 both branches: `anp.where(x > 0, anp.log(x), 0)` needs every entry of `x` to be
 positive.
 
-These programs may use inputs of sort `Real` and `Vector["n"]`. They cannot yet
+Programs with conditions per entry or branches may use inputs of sort `Real` and `Vector["n"]`. They cannot yet
 call other `@ax.spec` or `@ax.implements` functions, take `ensures=` or be used
 in an `ax.Theorem`, and arrays of fixed size have no conditions per entry.
+
+## Evaluate one branch
+
+`lax.cond(p, f, g, *operands)` runs only the function its condition selects, as
+in JAX. Each branch needs to be defined only where it is selected, so this
+program needs no guard:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+@ax.spec
+def log_or_zero(x: ax.Real):
+    return lax.cond(x > 0, lambda t: anp.log(t), lambda t: 0, x)
+
+
+@ax.implements(log_or_zero)
+def halved(x):
+    return lax.cond(x > 0, lambda t: anp.log(t * t) / 2, lambda t: 0, x)
+```
+
+The operands and the condition are always evaluated: passing `1 / x` as an
+operand requires `x ≠ 0` whichever branch runs. In source programs a branch is
+a lambda or a function of Axiom such as `anp.log`; captured programs accept any
+Python function. Program helpers cannot be called inside a branch. Under
+`ax.jit` this is `jax.lax.cond`, so the validity flag and the gradient come
+from the selected branch alone.
 
 ## Derive a conditional rounding bound
 

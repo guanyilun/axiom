@@ -2,11 +2,14 @@
 
 from contextvars import ContextVar
 from fractions import Fraction
+from itertools import count
 
+from ..array_ops import symbolic
 from ..core import (
     BOOL,
     REAL,
     Binary,
+    Cond,
     Constant,
     Expr,
     Length,
@@ -23,25 +26,42 @@ from ..program import Program, validate_inputs
 
 
 class _Tape:
-    def __init__(self):
+    def __init__(self, parent: "_Tape | None" = None):
         self.bindings: list[tuple[Var, Expr]] = []
         self.closed = False
+        # The tape around a branch, whose values the branch may use.
+        self.parent = parent
+        self.names = parent.names if parent else count()
+
+    def sees(self, tape: "_Tape") -> bool:
+        return tape is self or self.parent is not None and self.parent.sees(tape)
 
     def operand(self, value) -> Expr:
         if self.closed or _active.get() is not self:
             raise TypeError("symbolic value used outside its trace")
         if isinstance(value, _Proxy):
-            if value._tape is not self:
-                raise TypeError("cannot combine values from different traces")
+            if not self.sees(value._tape):
+                raise TypeError(
+                    "cannot combine values from different traces or branches"
+                )
             return value._var
         if type(value) in (int, float, Fraction):
             return Constant(value)
         raise TypeError(f"unsupported scalar operand: {type(value).__name__}")
 
     def record(self, expr: Expr):
-        var = Var(f"v{len(self.bindings)}", expr.sort)
+        var = Var(f"v{next(self.names)}", expr.sort)
         self.bindings.append((var, expr))
         return _Proxy(self, var)
+
+    def close(self, result) -> Expr:
+        """The strict program computing result from these bindings."""
+        body = self.operand(result)
+        self.closed = True
+        # Strict lets keep discarded evaluations and share reused intermediates.
+        for var, value in reversed(self.bindings):
+            body = Let(var, value, body)
+        return body
 
 
 _active: ContextVar[_Tape | None] = ContextVar("axiom_trace", default=None)
@@ -80,21 +100,27 @@ class _Proxy:
         self._tape = tape
         self._var = var
 
+    @property
+    def _recorder(self) -> _Tape:
+        """Record where the operation runs: in a branch, on the branch's tape."""
+        active = _active.get()
+        return active if active is not None and active.sees(self._tape) else self._tape
+
     def __bool__(self):
         raise TypeError("symbolic values cannot control Python branches")
 
     def _binary(self, op, other, reverse=False):
-        a, b = self._tape.operand(self), self._tape.operand(other)
+        a, b = self._recorder.operand(self), self._recorder.operand(other)
         if reverse:
             a, b = b, a
-        return self._tape.record(Binary(op, a, b))
+        return self._recorder.record(Binary(op, a, b))
 
     def _condition(self, op, other, reverse=False):
         """A comparison or connective, entrywise when an operand is a vector."""
-        a, b = self._tape.operand(self), self._tape.operand(other)
+        a, b = self._recorder.operand(self), self._recorder.operand(other)
         if reverse:
             a, b = b, a
-        return self._tape.record(condition(op, a, b))
+        return self._recorder.record(condition(op, a, b))
 
     def __add__(self, other):
         return self._binary("add", other)
@@ -121,29 +147,29 @@ class _Proxy:
         return self._binary("div", other, True)
 
     def __neg__(self):
-        return self._tape.record(Unary("neg", self._tape.operand(self)))
+        return self._recorder.record(Unary("neg", self._recorder.operand(self)))
 
     def _axiom_sum(self):
-        return self._tape.record(Unary("sum", self._tape.operand(self)))
+        return self._recorder.record(Unary("sum", self._recorder.operand(self)))
 
     def _axiom_quantify(self, op):
         if self._var.sort is BOOL:
             return self
-        return self._tape.record(Unary(op, self._tape.operand(self)))
+        return self._recorder.record(Unary(op, self._recorder.operand(self)))
 
     def _axiom_length(self):
-        return self._tape.record(Length(self._tape.operand(self)))
+        return self._recorder.record(Length(self._recorder.operand(self)))
 
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""
-        operands = tuple(map(self._tape.operand, args))
+        operands = tuple(map(self._recorder.operand, args))
         if any(a.sort not in (REAL, BOOL, Vector("n"), Mask("n")) for a in operands):
             # Captured programs apply functions to scalars and vectors of length n.
             raise TypeError(f"{name} expects scalars or vectors of length n")
-        return self._tape.record(Pointwise(name, operands))
+        return self._recorder.record(Pointwise(name, operands))
 
     def __matmul__(self, other):
-        a, b = self._tape.operand(self), self._tape.operand(other)
+        a, b = self._recorder.operand(self), self._recorder.operand(other)
         if a.sort != Vector("n") or b.sort != a.sort:
             raise TypeError("dot product expects two vectors of the same length")
         return (self * other)._axiom_sum()
@@ -151,11 +177,11 @@ class _Proxy:
     def __pow__(self, exponent):
         if self._var.sort == Vector("n") and type(exponent) is int and exponent == 2:
             return self * self
-        base = self._tape.operand(self)
+        base = self._recorder.operand(self)
         if base.sort is not REAL:
             # Backends of captured programs support only real powers.
             raise TypeError("expected a real base and a natural exponent")
-        return self._tape.record(Power(base, exponent))
+        return self._recorder.record(Power(base, exponent))
 
     def __and__(self, other):
         """Both conditions, as NumPy writes (a > 0) & (b > 0)."""
@@ -171,7 +197,7 @@ class _Proxy:
         return self._condition("or", other, True)
 
     def __invert__(self):
-        return self._tape.record(Unary("not", self._tape.operand(self)))
+        return self._recorder.record(Unary("not", self._recorder.operand(self)))
 
     def __eq__(self, other):
         return self._condition("eq", other)
@@ -192,6 +218,36 @@ class _Proxy:
         return self._condition("le", other, True)
 
 
+def cond(pred, true_fun, false_fun, *operands):
+    """One of two functions of the operands, as ``jax.lax.cond``.
+
+    Only the selected function runs, so ``cond(x > 0, anp.log, zero, x)`` is
+    defined for every x. ``anp.where`` evaluates both values instead.
+    """
+    if not isinstance(pred, _Proxy):
+        if symbolic(pred):
+            raise TypeError("cond is not available in this definition")
+        # JAX itself stages a condition that is one of its traced arrays.
+        if any(c.__name__ == "Tracer" for c in type(pred).__mro__):
+            import jax
+
+            return jax.lax.cond(pred, true_fun, false_fun, *operands)
+        return (true_fun if pred else false_fun)(*operands)
+    outer = pred._recorder
+    chosen = outer.operand(pred)
+
+    def branch(fn):
+        tape = _Tape(outer)
+        token = _active.set(tape)
+        try:
+            return tape.close(fn(*operands))
+        finally:
+            tape.closed = True
+            _active.reset(token)
+
+    return outer.record(Cond(chosen, branch(true_fun), branch(false_fun)))
+
+
 def capture(fn, inputs: tuple[Var, ...]) -> Program:
     """Run fn once. The program describes only the observed arithmetic.
 
@@ -207,12 +263,8 @@ def capture(fn, inputs: tuple[Var, ...]) -> Program:
     token = _active.set(tape)
     try:
         result = fn(*(_Proxy(tape, x) for x in inputs))
-        body = tape.operand(result)
+        body = tape.close(result)
     finally:
         tape.closed = True
         _active.reset(token)
-
-    # Strict lets preserve discarded evaluations and share reused intermediates.
-    for var, value in reversed(tape.bindings):
-        body = Let(var, value, body)
     return Program(inputs, body)

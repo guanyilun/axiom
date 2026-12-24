@@ -159,6 +159,11 @@ vector, such as `anp.log(x)` or `c / x`, is defined when its condition holds at
 every entry. `where` evaluates both branches, so each must be defined at every
 entry whichever is selected.
 
+`lax.cond(p, f, g, *operands)` evaluates `p` and the operands, then only the
+selected function. It is defined when they are, `f` is defined at the operands
+if `p` holds, and `g` is if `p` fails. The condition is one truth value and both
+branches return the same sort.
+
 In the separate traced operator and
 integer contract APIs use `ax.equal` for an equality predicate.
 

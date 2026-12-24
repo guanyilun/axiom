@@ -113,83 +113,97 @@ def run(program: NumericalProgram, args, *, check: bool):
         magnitude = jax.lax.bitcast_convert_type(jnp.abs(value), bits)
         return jnp.isfinite(value) & ((magnitude == 0) | (magnitude >= 1 << shift))
 
-    slots = list(args)
-    valid = jnp.asarray(True)
-    if check:
-        for arg in args:
-            valid = valid & jnp.all(normal_or_zero(arg))
-    for step in program.instructions:
-        operands = tuple(slots[i] for i in step.args)
-        op = step.op
-        if op == "literal":
-            kind = jnp.bool_ if type(step.literal) is bool else dtype
-            value = jnp.asarray(step.literal, dtype=kind)
-        elif op == "sum":
-            value = jnp.sum(operands[0])
-        elif op in ("all", "any"):
-            value = getattr(jnp, op)(operands[0])
-        elif op == "require":
-            condition, value = operands
-            valid = valid & condition
-        elif op == "div":
-            a, b = operands
-            if check:
-                nonzero = b != 0
-                valid = valid & jnp.all(nonzero)
-                value = a / jnp.where(nonzero, b, jnp.ones_like(b))
-                valid = valid & jnp.all((a == 0) | (value != 0))
+    def execute(block, before):
+        """Run instructions after these slots, giving (valid, output)."""
+        slots = list(before)
+        valid = jnp.asarray(True)
+        for step in block.instructions:
+            operands = tuple(slots[i] for i in step.args)
+            op = step.op
+            if op == "literal":
+                kind = jnp.bool_ if type(step.literal) is bool else dtype
+                value = jnp.asarray(step.literal, dtype=kind)
+            elif op == "cond":
+                # JAX runs the selected branch only, and its flag alone counts.
+                then, orelse = step.literal
+                chosen, value = jax.lax.cond(
+                    operands[0],
+                    lambda before=tuple(slots), block=then: execute(block, before),
+                    lambda before=tuple(slots), block=orelse: execute(block, before),
+                )
+                valid = valid & chosen
+            elif op == "sum":
+                value = jnp.sum(operands[0])
+            elif op in ("all", "any"):
+                value = getattr(jnp, op)(operands[0])
+            elif op == "require":
+                condition, value = operands
+                valid = valid & condition
+            elif op == "div":
+                a, b = operands
+                if check:
+                    nonzero = b != 0
+                    valid = valid & jnp.all(nonzero)
+                    value = a / jnp.where(nonzero, b, jnp.ones_like(b))
+                    valid = valid & jnp.all((a == 0) | (value != 0))
+                else:
+                    value = a / b
+            elif op == "pow":
+                (base,) = operands
+                value = base**step.literal
+                if check:
+                    valid = valid & jnp.all((base == 0) | (value != 0))
+            elif op == "index":
+                value = operands[0][step.literal]
+            elif op == "transpose":
+                value = operands[0].T
+            elif op == "entry":
+                value = operands[0][0, 0]
+            elif op == "eye":
+                value = jnp.eye(step.literal, dtype=dtype)
+            elif op == "zeros":
+                value = jnp.zeros(step.literal, dtype=dtype)
+            elif op == "inv":
+                value = jnp.linalg.inv(operands[0])
+            elif op == "solve":
+                value = jnp.linalg.solve(*operands)
+            elif op == "columns":
+                value = jnp.concatenate(operands, axis=1)
+            elif op == "diagonal":
+                value = jnp.diag(operands[0][:, 0])
+            elif op == "scale_rows":
+                value = operands[0] * operands[1]
+            elif op == "scale_cols":
+                value = operands[0] * operands[1].T
+            elif ops.get(op) is not None:
+                function = ops.get(op)
+                value = ops.jax_function(function.jax)(*operands)
+                if check and function.valid is not None:
+                    valid = valid & jnp.all(function.valid(jnp, *operands))
             else:
-                value = a / b
-        elif op == "pow":
-            (base,) = operands
-            value = base**step.literal
-            if check:
-                valid = valid & jnp.all((base == 0) | (value != 0))
-        elif op == "index":
-            value = operands[0][step.literal]
-        elif op == "transpose":
-            value = operands[0].T
-        elif op == "entry":
-            value = operands[0][0, 0]
-        elif op == "eye":
-            value = jnp.eye(step.literal, dtype=dtype)
-        elif op == "zeros":
-            value = jnp.zeros(step.literal, dtype=dtype)
-        elif op == "inv":
-            value = jnp.linalg.inv(operands[0])
-        elif op == "solve":
-            value = jnp.linalg.solve(*operands)
-        elif op == "columns":
-            value = jnp.concatenate(operands, axis=1)
-        elif op == "diagonal":
-            value = jnp.diag(operands[0][:, 0])
-        elif op == "scale_rows":
-            value = operands[0] * operands[1]
-        elif op == "scale_cols":
-            value = operands[0] * operands[1].T
-        elif ops.get(op) is not None:
-            function = ops.get(op)
-            value = ops.jax_function(function.jax)(*operands)
-            if check and function.valid is not None:
-                valid = valid & jnp.all(function.valid(jnp, *operands))
-        else:
-            value = _OPERATORS[op](*operands)
-            if op == "eq":
-                value = jnp.all(value)
-            elif op == "ne":
-                value = jnp.any(value)
-            elif check and op in ("add", "sub"):
-                a, b = operands
-                cancels = a == (-b if op == "add" else b)
-                valid = valid & jnp.all(cancels | (value != 0))
-            elif check and op == "mul":
-                a, b = operands
-                valid = valid & jnp.all((a == 0) | (b == 0) | (value != 0))
-        if check and value.dtype != jnp.bool_:
-            valid = valid & jnp.all(normal_or_zero(value))
-        slots.append(value)
-    result = slots[program.output]
-    return (valid, result) if check else result
+                value = _OPERATORS[op](*operands)
+                if op == "eq":
+                    value = jnp.all(value)
+                elif op == "ne":
+                    value = jnp.any(value)
+                elif check and op in ("add", "sub"):
+                    a, b = operands
+                    cancels = a == (-b if op == "add" else b)
+                    valid = valid & jnp.all(cancels | (value != 0))
+                elif check and op == "mul":
+                    a, b = operands
+                    valid = valid & jnp.all((a == 0) | (b == 0) | (value != 0))
+            if check and value.dtype != jnp.bool_:
+                valid = valid & jnp.all(normal_or_zero(value))
+            slots.append(value)
+        return valid, slots[block.output]
+
+    valid, result = execute(program, args)
+    if not check:
+        return result
+    for arg in args:
+        valid = valid & jnp.all(normal_or_zero(arg))
+    return valid, result
 
 
 def build(program: NumericalProgram, *, jit: bool = True):

@@ -5,6 +5,7 @@ from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
     Binary,
+    Cond,
     Constant,
     Entrywise,
     Expr,
@@ -30,6 +31,15 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
     if isinstance(expr, Let):
         value, body = children
         return value + tuple(Let(expr.var, expr.value, condition) for condition in body)
+    if isinstance(expr, Cond):
+        # A branch must be defined only where it is selected.
+        chosen, then, orelse = children
+        other = Unary("not", expr.condition)
+        return (
+            *chosen,
+            *(Binary("implies", expr.condition, check) for check in then),
+            *(Binary("implies", other, check) for check in orelse),
+        )
     if isinstance(expr, Quantifier):
         # Never discharge a partial existential with a different witness.
         return tuple(

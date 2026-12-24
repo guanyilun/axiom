@@ -6,7 +6,16 @@ from functools import cached_property
 from typing import Literal
 
 from .arrays import Index, Length, Transpose, Tuple
-from .expressions import Binary, Entrywise, Expr, Power, Require, Unary, Var
+from .expressions import (
+    Binary,
+    Cond,
+    Entrywise,
+    Expr,
+    Power,
+    Require,
+    Unary,
+    Var,
+)
 from .traversal import sort_of
 from .types import BOOL
 
@@ -84,6 +93,8 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return replace(expr, arg=a)
         case Require(), (a, b):
             return Require(a, b)
+        case Cond(), (a, b, c):
+            return Cond(a, b, c)
         case Let(), (a, b):
             return Let(expr.var, a, b)
         case Quantifier(), (a,):

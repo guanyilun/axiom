@@ -9,6 +9,7 @@ from ..core import (
     BOOL,
     REAL,
     Binary,
+    Cond,
     Constant,
     Entrywise,
     Expr,
@@ -87,6 +88,9 @@ def evaluate(
             case Let():
                 value = visit(node.value, scope)
                 return visit(node.body, {**scope, node.var: value})
+            case Cond():
+                chosen = visit(node.condition, scope)
+                return visit(node.then if chosen else node.orelse, scope)
             case Require():
                 if not visit(node.condition, scope):
                     raise DomainError("unsatisfied requirement")

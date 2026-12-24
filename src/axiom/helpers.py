@@ -17,6 +17,8 @@ class Helper:
         tape = _active.get()
         if tape is None:
             raise TypeError("program helpers can only be called during capture")
+        if tape.parent is not None:
+            raise TypeError("program helpers cannot be called inside a branch")
         return tape.record(Call(self, tuple(map(tape.operand, args))))
 
 

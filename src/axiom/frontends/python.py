@@ -15,6 +15,7 @@ from ..core import (
     REAL,
     Apply,
     Binary,
+    Cond,
     Constant,
     Expr,
     Index,
@@ -31,7 +32,7 @@ from ..core import (
     condition,
 )
 from ..program import Program
-from .tracing import constant_calls
+from .tracing import cond, constant_calls
 
 
 class _Recorded:
@@ -349,8 +350,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
 
     def target(func):
         # Resolve by identity without executing arbitrary attribute lookups.
-        scope = inspect.getclosurevars(fn)
-        bindings = {**scope.globals, **scope.nonlocals}
+        # getclosurevars omits globals used only inside a lambda, as in cond.
+        bindings = {**fn.__globals__, **inspect.getclosurevars(fn).nonlocals}
         match func:
             case ast.Name(id=name) if name not in env:
                 return bindings.get(name)
@@ -362,6 +363,35 @@ def _read(fn, parameters, on_call) -> SourceTree:
 
     def is_sum(func):
         return target(func) is vector_sum
+
+    def branch(node, operands, path):
+        """The body of a function given to cond, applied to the operands."""
+        saved = dict(env)
+        if isinstance(node, ast.Lambda):
+            a = node.args
+            names = [p.arg for p in a.posonlyargs + a.args]
+            if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
+                raise ValueError("a branch takes positional operands only")
+            body = node.body
+        elif ops.of(target(node)) or ops.composite(target(node)):
+            # A registered function by name, such as anp.log.
+            names = [f"operand {k}" for k in range(len(operands))]
+            args = [ast.copy_location(ast.Name(n, ast.Load()), node) for n in names]
+            body = ast.copy_location(ast.Call(node, args, []), node)
+        else:
+            raise ValueError(
+                f"branch at line {node.lineno} must be a lambda or an Axiom function"
+            )
+        if len(names) != len(operands):
+            raise ValueError(
+                f"branch at line {node.lineno} expects {len(names)} operands"
+            )
+        env.update(zip(names, operands, strict=True))
+        try:
+            return read(body, path)
+        finally:
+            env.clear()
+            env.update(saved)
 
     def read(node, path):
         mark(node, path)
@@ -411,6 +441,21 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 finally:
                     constant_calls.reset(token)
                 return result.pair if isinstance(result, _Recorded) else result
+            case ast.Call(func=func, args=[pred, then, orelse, *args], keywords=[]) if (
+                on_call is None and target(func) is cond
+            ):
+                chosen = read(pred, path + (0,))
+                values = [read(a, path + (k,)) for k, a in enumerate(args, 3)]
+                # Operands are evaluated once, whichever branch is selected.
+                temps = tuple(Var("operand", v.sort) for v in values)
+                result = Cond(
+                    chosen,
+                    branch(then, temps, path + (1,)),
+                    branch(orelse, temps, path + (2,)),
+                )
+                for temp, value in reversed(tuple(zip(temps, values, strict=True))):
+                    result = Let(temp, value, result)
+                return result
             case ast.Call(func=func, args=args, keywords=[]) if on_call is None and any(
                 target(func) is c for c in CONDITIONS
             ):

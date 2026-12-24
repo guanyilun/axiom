@@ -17,6 +17,7 @@ from .core import (
     REAL,
     Apply,
     Binary,
+    Cond,
     Constant,
     DirectSum,
     Entry,
@@ -68,6 +69,15 @@ class Instruction:
     args: tuple[int, ...]
     literal: object = None
     exact_literal: Fraction | None = None
+
+
+@dataclass(frozen=True)
+class Block:
+    """The instructions of one branch, run only when it is selected. Slots
+    continue from those before the branch."""
+
+    instructions: tuple[Instruction, ...]
+    output: int
 
 
 @dataclass(frozen=True)
@@ -170,6 +180,17 @@ def lower(
         code.append(Instruction(op, tuple(args), literal, exact))
         return len(inputs) + len(code) - 1
 
+    def branch(node, scope) -> Block:
+        # What a branch computes is unavailable outside it.
+        nonlocal memo
+        start, outer = len(code), memo
+        memo = dict(outer)
+        output = emit(node, scope)
+        block = Block(tuple(code[start:]), output)
+        del code[start:]
+        memo = outer
+        return block
+
     def instruction(node, scope):
         match node:
             case Var():
@@ -214,6 +235,10 @@ def lower(
             case Operator(op=op) if op in _OPERATORS:
                 args = [emit(a, scope) for a in node.args]
                 return append(_OPERATORS[op], args)
+            case Cond():
+                chosen = emit(node.condition, scope)
+                branches = tuple(branch(b, scope) for b in (node.then, node.orelse))
+                return append("cond", (chosen,), branches)
             case Require():
                 return append("require", [emit(c, scope) for c in node.children])
             case Pointwise():
