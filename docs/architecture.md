@@ -77,6 +77,25 @@ with source locations only when available. Never invent a span. A proof about a
 trace without source provenance is scoped to the captured program. It cannot be
 reported as a v1 source certificate.
 
+## How the layers are tested against each other
+
+Lean proves a claim about the program Axiom built. That this program is the one
+you wrote, and that the kernel computes it, is tested and not proved. The
+[random programs](../tests/foundations/test_random_programs.py) do this on
+source text that NumPy also runs, on exact rational numbers and arrays of up
+to three entries, the empty ones included:
+
+| Compared with NumPy | Finds mistakes in |
+|---|---|
+| The exact value and domain of the captured and the parsed program | reading Python |
+| The value and domain that Lean computes from the generated definitions | stating a program in Lean |
+| `kernel(...)` and `kernel.checked(...)` in float64 | compiling |
+
+The tests also break each of these steps on purpose and must notice. They cover
+arithmetic, comparisons, reductions, running sums, indexing, updates, products,
+branches, `fori_loop` and `ax.vmap`. They do not cover functions such as `exp`,
+`while_loop`, linear operators or the "for every n" in a Lean statement.
+
 ## Native scalar capture
 
 This internal example runs without JAX or a source file.
