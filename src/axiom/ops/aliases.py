@@ -44,8 +44,9 @@ alias("negative", "lax.neg")
 # lax.rem is the truncated remainder, with the sign of the dividend.
 alias("fmod", "lax.rem")
 
-# jax.nn.swish is silu; jax.nn.logsumexp is scipy.special.logsumexp.
+# jax.nn.swish is silu, jax.nn.hard_swish is hard_silu; jax.nn.logsumexp is scipy.special.logsumexp.
 alias("nn.silu", "nn.swish")
+alias("nn.hard_silu", "nn.hard_swish")
 alias("scipy.special.logsumexp", "nn.logsumexp")
 alias("exp2", "lax.exp2")
 # numpy.remainder is numpy.mod.
