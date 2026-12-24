@@ -78,9 +78,10 @@ parameters only, with no defaults, keyword-only parameters, `*args` or
 `**kwargs`. At most the declaration decorator is present. A leading docstring
 is ignored. Statements before the final return must be straight-line local
 assignments of one name, or of a tuple of names to the results of a loop, and
-definitions of functions passed to `lax.cond`, `lax.fori_loop`, `lax.scan` or
-`lax.while_loop`, which follow the same rules. Python's `if`, `for` and `while`, side effects,
-exceptions and arbitrary expression statements are outside the source subset.
+definitions of functions passed to `lax.cond`, `lax.fori_loop`, `lax.scan`,
+`lax.while_loop` or `ax.vmap`, which follow the same rules. Python's `if`, `for`
+and `while`, side effects, exceptions and arbitrary expression statements are
+outside the source subset.
 
 `@ax.spec` and `@ax.implements` preserve ordinary Python calls.
 Verification of these declarations reads source without executing the body.
@@ -184,6 +185,11 @@ entries of `x`. Its outputs form a vector and are evaluated even if the program
 drops them. A loop with literal bounds means its steps written one after the
 other. A loop invariant is part of the proof, not of the claim: it never changes
 what `PROVED` means.
+
+`ax.vmap(f)(X)` is the array whose row `i` is `f(X[i])`. It is defined when `f` is
+defined at every row, so for no rows it always is. A function with `@ax.spec` or
+`@ax.implements` stands for its body: its guard is not assumed, and what the body
+needs must be proved for the rows.
 
 `lax.while_loop(p, f, s)` is the first of `s`, `f(s)`, `f(f(s))`, ... at which `p`
 fails. It is defined when `s` is, when `p` fails after some finite number of

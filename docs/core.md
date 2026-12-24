@@ -84,6 +84,9 @@ an enclosing loop, and returns `output` of the final states. A state is a real o
 array with named sizes. With `each=True` it
 returns `output` at the start of every step instead: a vector, or for a predicate
 whether it holds at all steps. The obligations of `step` are stated that way.
+With `each=True` it can have no states. Its steps are then independent, as in
+`ax.vmap`, and `output` can also be a vector, which is a row of the result. In Lean
+this is a function of the index.
 `At(x, index)` is an entry of a vector or a row of a matrix. The index has sort
 `Below(size)`, which must name the size of the axis it reads.
 `PutAt(x, index, value)` replaces that entry or row. `Full(value, sort)` is the

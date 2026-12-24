@@ -2,7 +2,9 @@
 
 import ast
 import inspect
+import math
 import textwrap
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -53,11 +55,15 @@ from ..recording import constant_calls
 from ..reductions import REDUCTIONS, Reduction
 from ..shapes import SHAPINGS, Shaping, dims, flatten, nested, put, record, take
 from .loops import (
+    check_mapped,
     check_states,
     fori_loop,
     literal_steps,
     loop_index,
+    mapped_axes,
+    rows_of,
     scan,
+    vmap,
     while_loop,
 )
 from .tracing import cond
@@ -467,6 +473,26 @@ def _loop_arguments(node, count):
     return node.args
 
 
+def _vmap_call(node, resolve):
+    """The function, axes and arguments of vmap(f, in_axes)(*args), or None."""
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Call):
+        return None
+    made = node.func
+    if resolve(made.func) is not vmap:
+        return None
+    options = [*made.args[1:], *(k.value for k in made.keywords)]
+    if (
+        node.keywords
+        or not made.args
+        or len(options) > 1
+        or any(k.arg != "in_axes" for k in made.keywords)
+        or any(isinstance(a, ast.Starred) for a in node.args)
+    ):
+        raise ValueError(f"vmap at line {node.lineno} takes a function and in_axes")
+    in_axes = ast.literal_eval(options[0]) if options else 0
+    return made.args[0], mapped_axes(in_axes, len(node.args)), node.args
+
+
 def _literal_int(node):
     known = isinstance(node, ast.Constant) and type(node.value) is int
     return node.value if known else None
@@ -475,6 +501,13 @@ def _literal_int(node):
 def _form(value):
     """The nesting of a tuple of values."""
     return tuple(map(_form, value)) if isinstance(value, tuple) else value is None
+
+
+def _lacks_value(value) -> bool:
+    """Whether this is None or a tuple with a None somewhere inside."""
+    if isinstance(value, tuple):
+        return not value or any(map(_lacks_value, value))
+    return value is None
 
 
 def _parse(fn):
@@ -582,6 +615,25 @@ def lower_with_spans(fn, parameters: tuple[Var, ...]) -> SourceTree:
     return _read(fn, parameters, None)
 
 
+# The decorated functions whose source is being read inside another's.
+_reading = ContextVar("axiom_reading", default=())
+
+
+def _ours(function) -> bool:
+    """Whether Axiom defines this function."""
+    return getattr(function, "__module__", None) is not None and (
+        function.__module__.partition(".")[0] == __name__.partition(".")[0]
+    )
+
+
+def _declared(function) -> bool:
+    """Whether this is an @ax.spec or @ax.implements function."""
+    return inspect.isfunction(function) and (
+        getattr(function, "__axiom_spec__", False)
+        or hasattr(function, "__axiom_impl__")
+    )
+
+
 def lower_calls(fn, parameters, on_call) -> Expr:
     """Let a verifier resolve direct unary calls and retain their strict inputs."""
     return _read(fn, parameters, on_call).expr
@@ -641,7 +693,20 @@ def _read(fn, parameters, on_call) -> SourceTree:
             value = Let(var, bind, value)
         return value
 
-    def apply(node, operands, path):
+    def inlined(function, operands, node):
+        """The body of a decorated function, read from its own source."""
+        if function in _reading.get():
+            raise ValueError(f"recursive call at line {node.lineno}")
+        values = [scalar(e, node) for e in operands]
+        inputs = tuple(Var("arg", v.sort) for v in values)
+        token = _reading.set((*_reading.get(), function))
+        try:
+            body = _read(function, inputs, None).expr
+        finally:
+            _reading.reset(token)
+        return list(zip(inputs, values, strict=True)), body
+
+    def apply(node, operands, path, decorated=False):
         """Assignments and result of a function given to cond or a loop."""
         saved = dict(env)
         statements = []
@@ -649,15 +714,20 @@ def _read(fn, parameters, on_call) -> SourceTree:
             node = env[node.id]
         if isinstance(node, ast.Lambda | ast.FunctionDef):
             names, statements, body = _local(node)
-        elif ops.of(target(node)) or ops.composite(target(node)):
-            # A registered function by name, such as anp.log.
+        elif decorated and _declared(target(node)):
+            return inlined(target(node), operands, node)
+        elif _ours(target(node)) or (
+            isinstance(node, ast.Call) and target(node.func) is vmap
+        ):
+            # A function by name, such as anp.log, or another vmap.
             names = [f"operand {k}" for k in range(len(operands))]
             args = [ast.copy_location(ast.Name(n, ast.Load()), node) for n in names]
             body = ast.copy_location(ast.Call(node, args, []), node)
         else:
             raise ValueError(
-                f"branch at line {node.lineno} must be a lambda, a local function"
-                " or an Axiom function"
+                f"the function at line {node.lineno} must be a lambda, a local function"
+                + (", decorated with @ax.spec or @ax.implements," if decorated else "")
+                + " or an Axiom function"
             )
         if len(names) != len(operands):
             raise ValueError(
@@ -711,6 +781,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
                     return scanned(node, path)
                 case ast.Call(func=func) if target(func) is while_loop:
                     return repeated(node, path)
+                case ast.Call(func=ast.Call()) if _vmap_call(node, target):
+                    return mapped(node, path)
                 case ast.Subscript(value=ast.Attribute(attr="shape")):
                     pass
                 case ast.Subscript(value=value, slice=index):
@@ -839,6 +911,34 @@ def _read(fn, parameters, on_call) -> SourceTree:
         fresh = (closed(around, e) for e in leaves(results))
         return rebuilt(results, fresh)
 
+    def mapped(node, path):
+        """The results of vmap: one step per row, none of which uses another."""
+        function, axes, args = _vmap_call(node, target)
+        given = [read(a, path + (k + 1,)) for k, a in enumerate(args)]
+        check_mapped([a.sort for a in given], axes)
+        # Columns are the rows of the transpose.
+        given = [
+            Transpose(a) if axis == 1 else a
+            for a, axis in zip(given, axes, strict=True)
+        ]
+        temps = [Var("xs", a.sort) for a in given]
+        first = next(t for t, k in zip(temps, axes, strict=True) if k is not None)
+        stop = Length(first)
+        index = Var("i", loop_index(stop))
+        operands = [
+            t if axis is None else At(t, index)
+            for t, axis in zip(temps, axes, strict=True)
+        ]
+        bound, y = apply(function, operands, path + (0,), decorated=True)
+        if _lacks_value(y):
+            raise ValueError(f"vmap at line {node.lineno} has a part without a value")
+        around = list(zip(temps, given, strict=True))
+        fresh = [
+            closed(around, rows_of(index, stop, closed(bound, scalar(e, node))))
+            for e in leaves(y)
+        ]
+        return rebuilt(y, iter(fresh))
+
     def loop(stop, start, body, node):
         """The final state and the outputs per step."""
         init = tuple(scalar(e, node) for e in leaves(start))
@@ -932,6 +1032,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
             case ast.Call() | ast.Subscript() if on_call is None and (
                 isinstance(node, ast.Subscript)
                 or target(node.func) in (fori_loop, scan, while_loop)
+                or _vmap_call(node, target)
             ):
                 return scalar(evaluate(node, path), node)
             case ast.Call(func=func) if (
@@ -1168,6 +1269,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         "size",
         "fori_loop",
         "scan",
+        "vmap",
         *SHAPINGS,
         *REDUCTIONS,
         *ops.public_parts(),
@@ -1290,6 +1392,21 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             env.clear()
             env.update(saved)
 
+    def apply_any(n, operands):
+        """As apply, also for a function called by its name."""
+        local = isinstance(n, ast.Name) and isinstance(env.get(n.id), ast.FunctionDef)
+        if local or isinstance(n, ast.Lambda | ast.FunctionDef):
+            return apply(n, operands)
+        names = [f"operand {k}" for k in range(len(operands))]
+        call = ast.Call(n, [ast.Name(x, ast.Load()) for x in names], [])
+        saved = dict(env)
+        env.update(zip(names, operands, strict=True))
+        try:
+            return emit(ast.fix_missing_locations(ast.copy_location(call, n)))
+        finally:
+            env.clear()
+            env.update(saved)
+
     def evaluate(n):
         """A value, or nested _Parts of them from loops and displays."""
         if operators:
@@ -1332,12 +1449,38 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 state, y = result
                 outputs.append(y)
             return _Parts((state, stacked(outputs)))
+        if (call := _vmap_call(n, resolve)) is not None:
+            function, axes, args = call
+            given = [emit(a) for a in args]
+            if dry:
+                return apply_any(function, [(None, None)] * len(given))
+            shapes = [shape_of(a[0].sort) for a in given]
+            sizes = {
+                s[axis] if axis < len(s) else None
+                for s, axis in zip(shapes, axes, strict=True)
+                if axis is not None
+            }
+            if len(sizes) != 1 or type(count := sizes.pop()) is not int:
+                raise ValueError("vmap needs arrays with the same number of rows")
+            given = [
+                build(Transpose, {}, [a]) if axis == 1 else a
+                for a, axis in zip(given, axes, strict=True)
+            ]
+            outputs = []
+            for i in range(count):
+                rows = [
+                    a if axis is None else build(Index, {"index": i}, [a])
+                    for a, axis in zip(given, axes, strict=True)
+                ]
+                outputs.append(apply_any(function, rows))
+                keep("row", outputs[-1])
+            return stacked(outputs)
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name | ast.Call):
             whole = (
                 env.get(n.value.id)
                 if isinstance(n.value, ast.Name)
                 else evaluate(n.value)
-                if resolve(n.value.func) in (fori_loop, scan)
+                if compound(n.value)
                 else None
             )
             if isinstance(whole, _Parts):
@@ -1356,8 +1499,11 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return None
         if isinstance(outputs[0], _Parts):
             return _Parts(map(stacked, zip(*outputs, strict=True)))
-        entries = tuple((k, 0) for k in range(len(outputs)))
-        shape = (len(outputs),)
+        # Each output is one entry, or a row of them.
+        row = shape_of(outputs[0][0].sort)
+        size = math.prod(row)
+        entries = tuple((k, j) for k in range(len(outputs)) for j in range(size))
+        shape = (len(outputs), *row)
         return build(Rearrange, {"entries": entries, "shape": shape}, list(outputs))
 
     def keep(name, value):
@@ -1434,7 +1580,9 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 and isinstance(env.get(value.id), _Parts)
                 or compound(value)
             )
-        return isinstance(n, ast.Call) and resolve(n.func) in (fori_loop, scan)
+        return isinstance(n, ast.Call) and (
+            resolve(n.func) in (fori_loop, scan) or _vmap_call(n, resolve) is not None
+        )
 
     def emit(n):
         if isinstance(n, ast.Name) and type(env.get(n.id)) is int:

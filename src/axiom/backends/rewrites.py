@@ -19,6 +19,7 @@ from .lean import (
     index_proofs,
     matrix_proofs,
     reduction_proofs,
+    row_proofs,
     with_function_imports,
 )
 
@@ -86,6 +87,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
             + reduction_proofs(text)
             + index_proofs(text)
         )
+        value_proof += row_proofs(text, value_proof)
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :
     {_claim(i, j, args)} := by

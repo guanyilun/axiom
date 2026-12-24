@@ -3,7 +3,21 @@
 from functools import partial
 
 from ..array_ops import symbolic
-from ..core import BOOL, REAL, Below, Length, Loop, Mask, Unary, Var, While, named
+from ..core import (
+    BOOL,
+    REAL,
+    Below,
+    Length,
+    Loop,
+    Mask,
+    Tuple,
+    Unary,
+    Var,
+    Vector,
+    While,
+    named,
+    shape_of,
+)
 from ..hints import LoopHints
 from ..recording import active as _active
 from ..recording import capturing
@@ -104,6 +118,130 @@ def scan(f, init, xs, length=None):
         return f(carry, xs[i] if entries is None else tuple(a[i] for a in entries))
 
     return _loop(outer, Length(outer.expression(arrays[0])), body, init)
+
+
+def vmap(fun, in_axes=0):
+    """fun applied to every row of its arguments, with the results stacked.
+
+    As ``jax.vmap``. ``in_axes`` is 0 for the entries of a vector or the rows of a
+    matrix, 1 for columns, None for an argument used whole, or a tuple with one of
+    these per argument. Each result is a real scalar or a vector.
+    """
+
+    def batched(*args):
+        axes = mapped_axes(in_axes, len(args))
+        arrays = [a for a, axis in zip(args, axes, strict=True) if axis is not None]
+        if any(map(symbolic, arrays)):
+            return _map_rows(fun, args, axes)
+        if any(map(_is_jax, _leaves(args))):
+            import jax
+
+            return jax.vmap(fun, axes)(*args)
+        import numpy as np
+
+        moved = [
+            a if axis is None else np.moveaxis(np.asarray(a), axis, 0)
+            for a, axis in zip(args, axes, strict=True)
+        ]
+        sizes = {
+            len(a) for a, axis in zip(moved, axes, strict=True) if axis is not None
+        }
+        if len(sizes) != 1:
+            raise ValueError("vmap needs arguments with the same number of rows")
+        if not (count := sizes.pop()):
+            raise ValueError("the shape of the result is unknown without a row")
+
+        def row(i):
+            return fun(
+                *(
+                    a if axis is None else a[i]
+                    for a, axis in zip(moved, axes, strict=True)
+                )
+            )
+
+        found = [row(0)]
+        if any(map(_is_jax, _leaves(found))):
+            # The function uses a JAX array of its own, maybe while JAX traces it.
+            import jax
+
+            return jax.vmap(fun, axes)(*args)
+        found += map(row, range(1, count))
+        if isinstance(found[0], (tuple, list)):
+            return type(found[0])(map(np.stack, zip(*found, strict=True)))
+        return np.stack(found)
+
+    return batched
+
+
+def _is_jax(value) -> bool:
+    return any(
+        c.__module__.partition(".")[0] in ("jax", "jaxlib") for c in type(value).__mro__
+    )
+
+
+def mapped_axes(in_axes, count: int) -> tuple:
+    """The axis of each argument that vmap runs over, or None."""
+    axes = in_axes if isinstance(in_axes, tuple) else (in_axes,) * count
+    if len(axes) != count:
+        raise ValueError(f"in_axes has {len(axes)} entries for {count} arguments")
+    if any(a is not None and (type(a) is not int or a not in (0, 1)) for a in axes):
+        raise ValueError("vmap runs over axis 0 or 1, or None for a whole argument")
+    if all(a is None for a in axes):
+        raise ValueError("vmap needs an argument to run over")
+    return axes
+
+
+def check_mapped(sorts, axes) -> None:
+    """Every argument that vmap runs over has the axis, and all the same size."""
+    sizes = set()
+    for sort, axis in zip(sorts, axes, strict=True):
+        if axis is None:
+            continue
+        if not named(sort) or axis >= len(shape_of(sort)):
+            raise TypeError(f"vmap over axis {axis} needs an array with that axis")
+        sizes.add(shape_of(sort)[axis])
+    if len(sizes) != 1:
+        raise TypeError("vmap needs arguments with the same number of rows")
+
+
+def rows_of(index: Var, stop: Length, output):
+    """The result of vmap whose row at the index is this output."""
+    if output.sort is not REAL and not (
+        isinstance(output.sort, Vector) and named(output.sort)
+    ):
+        raise TypeError("a function under vmap returns reals and vectors")
+    return Loop(index, (), stop, (), Tuple(()), output, True)
+
+
+def _map_rows(fun, args, axes):
+    """Record vmap: one step per row, none of which uses another."""
+    if any(
+        axis is not None and not isinstance(a, _Proxy)
+        for a, axis in zip(args, axes, strict=True)
+    ):
+        raise TypeError("vmap runs over arrays with named sizes")
+    outer = next(a._recorder for a in args if isinstance(a, _Proxy))
+    check_mapped([getattr(getattr(a, "_var", None), "sort", None) for a in args], axes)
+    # Columns are the rows of the transpose.
+    args = [a.T if axis == 1 else a for a, axis in zip(args, axes, strict=True)]
+    first = next(a for a, axis in zip(args, axes, strict=True) if axis is not None)
+    stop = Length(outer.expression(first))
+    tape = _Tape(outer)
+    index = Var("i", loop_index(stop))
+    token = _active.set(tape)
+    try:
+        at = _Proxy(tape, index)
+        y = fun(
+            *(a if axis is None else a[at] for a, axis in zip(args, axes, strict=True))
+        )
+        outputs = [tape.program(e) for e in _leaves(y)]
+    finally:
+        tape.closed = True
+        _active.reset(token)
+    if not outputs or (isinstance(y, tuple) and len(outputs) != len(y)):
+        raise TypeError("a function under vmap returns reals and vectors")
+    found = tuple(outer.record(rows_of(index, stop, e)) for e in outputs)
+    return found if isinstance(y, (tuple, list)) else found[0]
 
 
 def while_loop(cond_fun, body_fun, init_val):

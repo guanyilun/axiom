@@ -216,7 +216,17 @@ def lower(
         memo = outer
         return block
 
+    def rows(node, scope) -> int:
+        """Independent steps, which a backend can run at the same time."""
+        count = actual[node.stop.size]
+        emit(node.stop, scope)
+        body = block(node.output, (node.index,), scope)
+        result = append("map", (), (body, (count, *shape(node.output.sort))))
+        return append("all", (result,)) if node.sort is BOOL else result
+
     def loop(node, scope) -> int:
+        if not node.states:
+            return rows(node, scope)
         stop = emit(node.stop, scope)
         init = tuple(emit(e, scope) for e in node.init)
         # The loops that read one loop's states differ only in output.

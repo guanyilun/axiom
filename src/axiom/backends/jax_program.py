@@ -183,6 +183,20 @@ def run(program: NumericalProgram, args, *, check: bool):
                 # Its values were checked as they were computed.
                 slots.append(value)
                 continue
+            elif op == "map":
+                body, shape = step.literal
+                if shape[0] == 0:
+                    # JAX would still trace a step, which reads an entry.
+                    value = jnp.zeros(shape, dtype)
+                else:
+                    good, (value,) = jax.vmap(
+                        lambda k, before=tuple(slots), body=body: execute(
+                            body, before, (k,)
+                        )
+                    )(jnp.arange(shape[0]))
+                    valid = valid & jnp.all(good)
+                slots.append(value)
+                continue
             elif op == "while":
                 good, value = repeated(step, operands, tuple(slots))
                 valid = valid & good

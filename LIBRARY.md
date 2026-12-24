@@ -126,7 +126,7 @@ before applying a mathematical result to compiled code.
 | Task | Names under `axiom` |
 |---|---|
 | Identify the installed package | `__version__` |
-| [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum` |
+| [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`, `vmap` |
 | [Capture and query a program](docs/operators.md#capture-a-program) | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
 | [Discover and refine properties](docs/discovery.md) | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |
 | [Import and bind Lean theorems](docs/lean-libraries.md) | `LeanLibrary`, `LeanTheorem`, `LeanEnvironment`, `Report.environment` |

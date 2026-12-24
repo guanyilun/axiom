@@ -297,7 +297,7 @@ def evaluate(
             if node.each:
                 found.append(visit(node.output, inner))
             result = visit(node.step, inner)
-            states = result if len(node.states) > 1 else (result,)
+            states = (result,) if len(node.states) == 1 else result
         if node.each:
             return all(found) if node.sort is BOOL else tuple(found)
         final = dict(zip(node.states, states, strict=True))
