@@ -5,8 +5,8 @@ from functools import partial
 from types import MappingProxyType
 
 from .array_rewrites import ArrayPlan, plan_array
+from .core import Operator
 from .equivalence import _compile, _shapes, check_tasks
-from .ir import Expr
 from .lean import Report, check_contract
 from .modular import Session, _calls
 from .operator_calls import trace_graph
@@ -49,9 +49,16 @@ class Kernel:
     rewrite_proof: Report | None
     _compiled: object
     _verify: object
+    _checked: object
 
     def __call__(self, *args):
         return self._compiled(*args)
+
+    def checked(self, *args):
+        """Return ``(valid, value)``. ``valid`` is false if a represented value was
+        non-finite or subnormal, a divisor was zero, a requirement failed, or a
+        result was flushed to zero when its operands rule out an exact zero."""
+        return self._checked(*args)
 
     def lower(self, *args):
         return self._compiled.lower(*args)
@@ -63,7 +70,7 @@ class Kernel:
 
 
 def _operators(fn, inputs, forall):
-    if not all(isinstance(x, Expr) for x in (*inputs, *forall)):
+    if not all(isinstance(x, Operator) for x in (*inputs, *forall)):
         raise TypeError("expected symbolic operator inputs")
     if hasattr(fn, "__axiom__"):
         graph = trace_graph(fn, inputs, None, None, forall, _calls)
@@ -111,7 +118,7 @@ def jit(
     try:
         import jax
 
-        from .backends import jax as backend
+        from .backends import jax_program as backend
     except ModuleNotFoundError as exc:
         if exc.name not in ("jax", "jaxlib"):
             raise
@@ -119,7 +126,7 @@ def jit(
 
     dtype = backend.precision(dtype)
     optimization = None
-    if any(isinstance(x, Expr) for x in inputs):
+    if any(isinstance(x, Operator) for x in inputs):
         ir, prove = _operators(fn, inputs, tuple(forall))
         output = ir.contract.output
         if optimize or rules:
@@ -133,7 +140,10 @@ def jit(
                 max_candidates=max_candidates,
             )
             output = optimization.output
-        execute = backend.operator_kernel(inputs, output, dtype)
+        execute, checked = (
+            backend.operator_executor(inputs, output, dtype, check=check)
+            for check in (False, True)
+        )
     else:
         if optimize and not rules:
             raise TypeError("array optimization requires registered array rules")
@@ -162,7 +172,10 @@ def jit(
             execution = MappingProxyType(
                 {**programs, (fn, False): optimization.program}
             )
-        execute = backend.array_kernel(fn, execution, shapes, dtype)
+        execute, checked = (
+            backend.array_executor(fn, execution, shapes, dtype, check=check)
+            for check in (False, True)
+        )
     report = prove() if verify else Report("NOT_CHECKED", "", "")
     if verify and report.status != "PROVED":
         raise ValueError(
@@ -175,4 +188,13 @@ def jit(
             raise ValueError(
                 f"rewrite verification failed: {rewrite.status}\n{rewrite.diagnostics}"
             )
-    return Kernel(ir, report, dtype, optimization, rewrite, jax.jit(execute), prove)
+    return Kernel(
+        ir,
+        report,
+        dtype,
+        optimization,
+        rewrite,
+        jax.jit(execute),
+        prove,
+        jax.jit(checked),
+    )

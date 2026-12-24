@@ -2,13 +2,16 @@
 
 import ast
 import inspect
-import textwrap
 from dataclasses import dataclass, replace
 
-from . import array_ir
-from .ir import Expr
+from .backends.interpret import Context, conditions, evaluate
+from .backends.lean import with_function_imports
+from .core import Operator
+from .frontends.python import lower_program
+from .frontends.python import program as _program
 from .lean import Obligation, Report, describe, run_lean
 from .series import Series
+from .theorem import Theorem
 
 
 @dataclass(frozen=True)
@@ -93,49 +96,11 @@ def _annotation(value):
     )
 
 
-def _program(fn):
-    if hasattr(fn, "__wrapped__"):
-        raise ValueError("wrapped functions are unsupported")
-    nodes = ast.parse(textwrap.dedent(inspect.getsource(fn))).body
-    if (
-        len(nodes) != 1
-        or not isinstance(nodes[0], ast.FunctionDef)
-        or nodes[0].name != fn.__name__
-    ):
-        raise ValueError("expected a source-backed function")
-    node = nodes[0]
-    args = node.args
-    decorators = node.decorator_list
-    if len(decorators) == 2:
-        # During @ax.jit decoration the inner implementation is still a plain
-        # function. Only the known outer JIT decorator may be skipped.
-        import axiom
-
-        outer = decorators[0]
-        outer = outer.func if isinstance(outer, ast.Call) else outer
-        if (
-            isinstance(outer, ast.Attribute)
-            and outer.attr == "jit"
-            and isinstance(outer.value, ast.Name)
-            and fn.__globals__.get(outer.value.id) is axiom
-        ) or (
-            isinstance(outer, ast.Name) and fn.__globals__.get(outer.id) is axiom.jit
-        ):
-            decorators = decorators[1:]
-    if (
-        args.kwonlyargs
-        or args.vararg
-        or args.kwarg
-        or args.defaults
-        or len(decorators) > 1
-    ):
-        raise ValueError(
-            "expected positional inputs without defaults or extra decorators"
-        )
-    body = node.body[1:] if ast.get_docstring(node) is not None else node.body
-    if not body or not isinstance(body[-1], ast.Return):
-        raise ValueError("expected a final return")
-    return [a.arg for a in args.posonlyargs + args.args], body
+def _guard_args(guard, values):
+    arity = len(_program(guard)[0])
+    if arity > len(values):
+        raise ValueError("precondition takes more arguments than the implementation")
+    return values[:arity]
 
 
 def _lower(
@@ -152,21 +117,23 @@ def _lower(
 ):
     if programs is None:
         programs = {}
-    key = (fn, predicate)
-    if key not in programs:
-        programs[key] = array_ir.parse(fn, *_program(fn), predicate, operators)
-    program = programs[key]
-    capture = arithmetic is None and program.expression.sort.kind == "unresolved"
-    result = program.evaluate(
-        values,
+    ctx = Context(
         call,
-        arithmetic=arithmetic,
+        arithmetic,
         obligations=obligations,
         expansions=expansions,
-        capture=capture,
     )
-    if capture:
-        result, programs[key] = result
+    key = (fn, predicate)
+    if key in programs:
+        return evaluate(programs[key], values, ctx)
+    result, programs[key] = lower_program(
+        fn,
+        *_program(fn),
+        values,
+        ctx,
+        predicate,
+        operators,
+    )
     return result
 
 
@@ -303,7 +270,7 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
                 obligations.append(
                     lower(
                         child.__axiom_requires__,
-                        actual,
+                        _guard_args(child.__axiom_requires__, actual),
                         trail | {target},
                         predicate=True,
                     )
@@ -312,45 +279,69 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
             return lower(spec, actual, trail | {target})
 
         if program is not None:
-            return program.evaluate(
-                args, call, obligations=obligations, expansions=expansions
-            )
+            ctx = Context(call, obligations=obligations, expansions=expansions)
+            return evaluate(program, args, ctx)
         return _lower(
             target, args, call, obligations, expansions, predicate, programs=programs
         )
 
     assumptions = []
-    guard = getattr(fn, "__axiom_requires__", None)
+    claim = isinstance(fn, Theorem)
+    guard = fn.requires if claim else getattr(fn, "__axiom_requires__", None)
     if guard is not None:
-        assumptions.append(lower(guard, values, set(), predicate=True))
+        # Each part of a conjunction is its own hypothesis.
+        assumptions.extend(
+            conditions(lower(guard, _guard_args(guard, values), set(), predicate=True))
+        )
         if obligations:
             raise ValueError("preconditions must be total")
-    # Recheck a selected graph against the captured implementation, under
-    # the same guard. Both sides must discharge their own partial operations.
     reference = (
         lower(ref, values, set())
         if original is None
         else lower(fn, values, set(), allow_impl=True, program=original)
     )
-    actual = lower(fn, values, set(), allow_impl=True)
-    goals = _equal(reference, actual)
+    if claim:
+        goals = []
+        post = fn.ensures
+        impl = fn.implementation
+        if impl is not None:
+            if getattr(impl, "__axiom_impl__", None) is not ref:
+                raise ValueError("implementation no longer uses this specification")
+            _compile(impl, ref, inputs, tasks, stack, programs)
+            children.append(impl)
+            required = impl.__axiom_requires__
+            if required is not None and required is not guard:
+                obligations.append(
+                    lower(
+                        required, _guard_args(required, values), set(), predicate=True
+                    )
+                )
+                helper_guards.add(obligations[-1])
+    else:
+        actual = lower(fn, values, set(), allow_impl=True)
+        goals = _equal(reference, actual)
+        post = getattr(fn, "__axiom_ensures__", None) if original is None else None
     kinds = dict.fromkeys(goals, "equivalence")
-    post = getattr(fn, "__axiom_ensures__", None) if original is None else None
     if post is not None:
         extra = len(_program(post)[0]) - len(values) - 1
         if extra < 0:
             raise ValueError("postcondition needs inputs and result")
         arbitrary = [f"x{i}" for i in range(len(names), len(names) + extra)]
         names.extend(arbitrary)
-        goals.append(
-            lower(post, [*values, reference, *arbitrary], set(), predicate=True)
+        # Each part of a conjunction is its own goal.
+        post_value = lower(
+            post, [*values, reference, *arbitrary], set(), predicate=True
         )
-        kinds[goals[-1]] = "postcondition"
+        for part in conditions(post_value):
+            goals.append(part)
+            kinds[part] = "postcondition"
     for obligation in obligations:
         kinds[obligation] = (
             "precondition" if obligation in helper_guards else "definedness"
         )
     candidates = [reference] if isinstance(reference, str) and post is not None else []
+    # Compare expressions of different programs over one set of inputs.
+    shared = (original or programs.get((fn, False)) or programs[ref, False]).inputs
     tasks[fn] = _Task(
         labels,
         names,
@@ -362,11 +353,15 @@ def _compile(fn, ref, inputs, tasks, active, programs=None, *, original=None):
         vectors,
         tuple(expansions.items()),
         kinds,
-        (
-            (original if original is not None else programs[ref, False]).expression,
-            programs[fn, False].expression,
+        ()
+        if claim
+        else (
+            (
+                original if original is not None else programs[ref, False]
+            ).expression_over(shared),
+            programs[fn, False].expression_over(shared),
         ),
-        (programs[guard, True].expression,) if guard is not None else (),
+        (programs[guard, True].expression_over(shared),) if guard is not None else (),
     )
 
 
@@ -401,35 +396,35 @@ def _check(task, cache):
     point = dict(zip(names, range(1, len(names) + 1), strict=True))
     args = " ".join(map(str, point.values()))
     negative = run_lean(
-        f"""import Mathlib.LinearAlgebra.Matrix.PosDef
+        with_function_imports(f"""import Mathlib.LinearAlgebra.Matrix.PosDef
 import Mathlib.Tactic.Ring
 theorem witness : ¬ (∀ ({params} : ℝ), {goal}) := by
   intro h
   have bad := h {args}
   norm_num at bad
 #print axioms witness
-""",
+"""),
         "witness",
     )
     if negative.status == "PROVED":
         example = dict(
             zip(task.labels, (_replace(x, point) for x in task.values), strict=True)
         )
-        return Report("REFUTED", negative.source, negative.diagnostics, example)
+        return replace(negative, status="REFUTED", counterexample=example)
     return proof
 
 
 def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
-    if any(isinstance(x, Expr) for x in inputs):
+    if any(isinstance(x, Operator) for x in inputs):
         from .operator_source import compile_operators
 
         try:
             c = compile_operators(fn, ref, inputs, forall)
             source = c.lean()
         except (ValueError, TypeError, OSError, SyntaxError) as e:
-            return Report("UNSUPPORTED", "", str(e))
+            return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
         if cache is not None and source in cache:
             return describe(c, replace(cache[source], reused=True))
         proof = run_lean(source, "program")
@@ -442,7 +437,7 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=()):
     try:
         _compile(fn, ref, inputs, tasks, set())
     except (ValueError, TypeError, OSError, SyntaxError, OverflowError) as e:
-        return Report("UNSUPPORTED", "", str(e))
+        return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
     return check_tasks(fn, tasks, cache)
 
 
@@ -486,7 +481,23 @@ def check_tasks(fn, tasks, cache=None):
             proof = _describe(task, _check(task, cache), cache)
         proofs[component] = replace(
             proof,
+            scope="specification_property"
+            if isinstance(component, Theorem)
+            else "source_equivalence",
+            assumptions=tuple(task.assumptions),
             dependencies=tuple((c.__name__, proofs[c].status) for c in task.children),
             steps=tuple(proofs[c] for c in task.children),
         )
-    return proofs[fn]
+    proof = proofs[fn]
+    if (
+        isinstance(fn, Theorem)
+        and fn.implementation is not None
+        and proof.status == "PROVED"
+        and len(tasks[fn].values) == 1
+        and isinstance(tasks[fn].values[0], str)
+        and not any(child.steps for child in proof.steps[0].steps)
+    ):
+        from .composition import compose_scalar
+
+        return compose_scalar(fn, proof, cache, tasks[fn.implementation].children)
+    return proof

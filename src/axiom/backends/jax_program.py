@@ -1,0 +1,273 @@
+"""JAX execution of numerical programs, with an optional validity flag.
+
+Unchecked execution performs exactly the program's operations. Checked
+execution also returns whether every represented value at an instruction
+boundary was finite and normal or zero, no divisor was zero, no requirement
+failed and no product, sum, quotient or power was flushed to zero when its
+operands rule out an exact zero.
+"""
+
+import operator
+
+from .. import ops
+from ..core import ONE, DirectSum
+from ..numerical import NumericalProgram
+
+_OPERATORS = {
+    "add": operator.add,
+    "sub": operator.sub,
+    "mul": operator.mul,
+    "matmul": operator.matmul,
+    "neg": operator.neg,
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "lt": operator.lt,
+    "le": operator.le,
+    "gt": operator.gt,
+    "ge": operator.ge,
+    "and": operator.and_,
+    "or": operator.or_,
+    "not": operator.invert,
+    "implies": lambda a, b: ~a | b,
+}
+
+
+def _jax():
+    try:
+        import jax
+        import jax.numpy as jnp
+    except ModuleNotFoundError as exc:
+        if exc.name not in ("jax", "jaxlib"):
+            raise
+        raise ImportError("JAX execution requires the 'jax' extra") from exc
+    return jax, jnp
+
+
+def precision(dtype):
+    """Validate a requested dtype. ``None`` follows the inputs."""
+    jax, jnp = _jax()
+    if dtype is None:
+        return None
+    dtype = jnp.dtype(dtype)
+    if dtype not in (jnp.float32, jnp.float64):
+        raise TypeError("expected float32 or float64")
+    if dtype == jnp.float64 and not jax.config.x64_enabled:
+        raise ValueError(
+            "float64 requested with JAX x64 disabled. Set JAX_ENABLE_X64=1 before starting Python"
+        )
+    return dtype
+
+
+def arrays(inputs, dtype):
+    """Convert real inputs to one floating dtype, by default the inputs' own."""
+    _, jnp = _jax()
+    args = tuple(map(jnp.asarray, inputs))
+    if any(a.dtype.kind not in "iuf" for a in args):
+        raise TypeError("expected real inputs")
+    effective = precision(dtype) or jnp.result_type(*args, 1.0)
+    return tuple(jnp.asarray(a, dtype=effective) for a in args)
+
+
+def dimensions(symbols, args):
+    """Infer the size of every named space from operator input matrices."""
+    dims = {ONE: 1}
+    sums = []
+    for var, arg in zip(symbols, args, strict=True):
+        if arg.ndim != 2:
+            raise ValueError(
+                "operators require matrices, including (n, 1) column vectors"
+            )
+        for space, size in zip((var.codomain, var.domain), arg.shape, strict=True):
+            if isinstance(space, DirectSum):
+                sums.append((space, size))
+            elif dims.setdefault(space, size) != size:
+                raise ValueError(f"inconsistent dimension for {space.name}")
+
+    def size_of(space):
+        if isinstance(space, DirectSum):
+            return size_of(space.left) + size_of(space.right)
+        if space not in dims:
+            raise ValueError(f"cannot infer dimension for {space.name}")
+        return dims[space]
+
+    for space, size in sums:
+        if size_of(space) != size:
+            raise ValueError("inconsistent direct sum dimension")
+    return dims, size_of
+
+
+def run(program: NumericalProgram, args, *, check: bool):
+    """Execute the instructions on JAX arrays. Traceable under ``jax.jit``."""
+    jax, jnp = _jax()
+    dtype = jnp.dtype(program.policy.dtype)
+    bits, shift = (jnp.uint32, 23) if dtype == jnp.float32 else (jnp.uint64, 52)
+
+    def normal_or_zero(value):
+        # Some devices flush subnormals for comparisons. Inspect stored bits.
+        magnitude = jax.lax.bitcast_convert_type(jnp.abs(value), bits)
+        return jnp.isfinite(value) & ((magnitude == 0) | (magnitude >= 1 << shift))
+
+    slots = list(args)
+    valid = jnp.asarray(True)
+    if check:
+        for arg in args:
+            valid = valid & jnp.all(normal_or_zero(arg))
+    for step in program.instructions:
+        operands = tuple(slots[i] for i in step.args)
+        op = step.op
+        if op == "literal":
+            kind = jnp.bool_ if type(step.literal) is bool else dtype
+            value = jnp.asarray(step.literal, dtype=kind)
+        elif op == "sum":
+            value = jnp.sum(operands[0])
+        elif op == "require":
+            condition, value = operands
+            valid = valid & condition
+        elif op == "div":
+            a, b = operands
+            if check:
+                nonzero = b != 0
+                valid = valid & jnp.all(nonzero)
+                value = a / jnp.where(nonzero, b, jnp.ones_like(b))
+                valid = valid & jnp.all((a == 0) | (value != 0))
+            else:
+                value = a / b
+        elif op == "pow":
+            (base,) = operands
+            value = base**step.literal
+            if check:
+                valid = valid & jnp.all((base == 0) | (value != 0))
+        elif op == "index":
+            value = operands[0][step.literal]
+        elif op == "transpose":
+            value = operands[0].T
+        elif op == "entry":
+            value = operands[0][0, 0]
+        elif op == "eye":
+            value = jnp.eye(step.literal, dtype=dtype)
+        elif op == "zeros":
+            value = jnp.zeros(step.literal, dtype=dtype)
+        elif op == "inv":
+            value = jnp.linalg.inv(operands[0])
+        elif op == "solve":
+            value = jnp.linalg.solve(*operands)
+        elif op == "columns":
+            value = jnp.concatenate(operands, axis=1)
+        elif op == "diagonal":
+            value = jnp.diag(operands[0][:, 0])
+        elif op == "scale_rows":
+            value = operands[0] * operands[1]
+        elif op == "scale_cols":
+            value = operands[0] * operands[1].T
+        elif ops.get(op) is not None:
+            function = ops.get(op)
+            value = ops.jax_function(function.jax)(*operands)
+            if check and function.valid is not None:
+                valid = valid & jnp.all(function.valid(jnp, *operands))
+        else:
+            value = _OPERATORS[op](*operands)
+            if op == "eq":
+                value = jnp.all(value)
+            elif op == "ne":
+                value = jnp.any(value)
+            elif check and op in ("add", "sub"):
+                a, b = operands
+                cancels = a == (-b if op == "add" else b)
+                valid = valid & jnp.all(cancels | (value != 0))
+            elif check and op == "mul":
+                a, b = operands
+                valid = valid & jnp.all((a == 0) | (b == 0) | (value != 0))
+        if check and value.dtype != jnp.bool_:
+            valid = valid & jnp.all(normal_or_zero(value))
+        slots.append(value)
+    result = slots[program.output]
+    return (valid, result) if check else result
+
+
+def build(program: NumericalProgram, *, jit: bool = True):
+    """Return a callable on typed arrays producing (valid, value)."""
+    jax, jnp = _jax()
+    if not isinstance(program, NumericalProgram):
+        raise TypeError("lower a mathematical program before building a kernel")
+    dtype = jnp.dtype(program.policy.dtype)
+    arity = len(program.source.inputs)
+
+    def check_precision():
+        if dtype == jnp.float64 and not jax.config.x64_enabled:
+            raise ValueError("float64 requires JAX_ENABLE_X64=1")
+
+    check_precision()
+
+    def kernel(*args):
+        return run(program, args, check=True)
+
+    execute = kernel
+    if jit:
+        signature = tuple(
+            jax.ShapeDtypeStruct(shape, dtype) for shape in program.shapes
+        )
+        execute = jax.jit(kernel).lower(*signature).compile()
+
+    def checked(*args):
+        check_precision()
+        if len(args) != arity:
+            raise TypeError(f"expected {arity} arguments")
+        for arg, shape in zip(args, program.shapes, strict=True):
+            if (
+                getattr(arg, "shape", None) != shape
+                or getattr(arg, "dtype", None) != dtype
+            ):
+                raise TypeError(f"expected shape {shape} and dtype {dtype}")
+        return execute(*(jnp.asarray(arg) for arg in args))
+
+    return checked
+
+
+def _policy(args):
+    from ..numerical import ScalarPolicy
+
+    return ScalarPolicy(str(args[0].dtype) if args else "float32")
+
+
+def array_executor(root, programs, shapes, dtype, *, check=False):
+    """Run a source-backed implementation, lowering once per traced shape."""
+    from ..numerical import lower
+
+    _, jnp = _jax()
+    program = programs[root, False]
+    symbolic = any(s.dims == ("n",) for s in shapes)
+
+    def execute(*inputs):
+        args = arrays(inputs, dtype)
+        length = None
+        for arg, shape in zip(args, shapes, strict=True):
+            dims = shape.dims
+            if dims == ("n",) and arg.ndim == 1:
+                length = arg.shape[0] if length is None else length
+                dims = (length,)
+            if arg.shape != dims:
+                raise ValueError(f"input shape {arg.shape} does not match {dims}")
+        n = (length or 0) if symbolic else None
+        result = run(
+            lower(program, _policy(args), n=n, programs=programs), args, check=check
+        )
+        if check:
+            valid, value = result
+            return valid, jnp.asarray(value, dtype=args[0].dtype)
+        return jnp.asarray(result, dtype=args[0].dtype)
+
+    return execute
+
+
+def operator_executor(symbols, output, dtype, *, check=False):
+    """Run an operator expression with space sizes taken from the inputs."""
+    from ..numerical import lower, operator_program
+
+    source = operator_program(symbols, output)
+
+    def execute(*inputs):
+        args = arrays(inputs, dtype)
+        sizes, _ = dimensions(symbols, args)
+        return run(lower(source, _policy(args), sizes=sizes), args, check=check)
+
+    return execute

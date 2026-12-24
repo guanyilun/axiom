@@ -96,4 +96,5 @@ subtract first.
 Axiom is a **research prototype**. It supports a [subset of Python](LIBRARY.md#capture-a-program).
 Use it alongside your existing tests and review the assumptions behind each
 proof. See the [examples guide](EXAMPLES.md), [API reference](LIBRARY.md#public-api)
-and [roadmap](MEMORY.md) for more.
+and [roadmap](MEMORY.md) for more. Verified claims can
+[export their proof evidence](LIBRARY.md#inspect-and-export-verification-evidence).

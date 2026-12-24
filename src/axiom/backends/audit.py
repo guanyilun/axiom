@@ -1,12 +1,14 @@
 """Audit the actual JIT output against exact arithmetic on the supplied inputs."""
 
+from dataclasses import replace
+
 import jax
 import numpy as np
 import sympy as sp
 
 from ..compilation import ArrayProgram
+from ..core import ONE
 from ..exact import evaluate
-from ..ir import ONE
 from ..numerics import (
     Audit,
     Execution,
@@ -15,7 +17,9 @@ from ..numerics import (
     _compare,
     _rational,
 )
-from .jax import dimensions
+from .interpret import Context
+from .interpret import evaluate as evaluate_program
+from .jax_program import dimensions
 
 
 def _expected(ir, inputs):
@@ -39,11 +43,11 @@ def _expected(ir, inputs):
                 raise ValueError("input violates shape or symmetry contract")
 
         def run(fn, args, predicate=False):
-            return ir.programs[fn, predicate].evaluate(
-                args, run, arithmetic=_arithmetic
-            )
+            ctx = Context(run, arithmetic=_arithmetic)
+            return evaluate_program(ir.programs[fn, predicate], args, ctx)
 
-        if ir.guard is not None and not run(ir.guard, exact, True):
+        guard = ir.programs.get((ir.guard, True))
+        if guard is not None and not run(ir.guard, exact[: len(guard.inputs)], True):
             raise ZeroDivisionError("Precondition is false")
         return run(ir.reference, exact)
 
@@ -51,8 +55,6 @@ def _expected(ir, inputs):
     dims = {s.name: n for s, n in dims.items() if s != ONE}
     env = {v.name: sp.Matrix(a) for v, a in zip(ir.inputs, exact, strict=True)}
     # Competitors are proof binders, not arguments to the executable.
-    from dataclasses import replace
-
     from ..contracts import walk
 
     requirements = tuple(
@@ -102,4 +104,8 @@ def compiled_audit(kernel, cases, rtol, atol):
             break
     if not count:
         raise ValueError("expected at least one numerical case")
+    snapshot = tuple(
+        x.copy() if isinstance(x, np.ndarray) else x for x in report.inputs
+    )
+    report = replace(report, inputs=snapshot, rtol=rel, atol=absolute)
     return Audit(formal, report, count, tuple(executions), rewrite)

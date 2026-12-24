@@ -38,9 +38,15 @@ jobs:
           sudo apt-get install -y elan
           elan toolchain install "$(cat lean-toolchain)"
           MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+          # Modules of the elementwise functions in axiom.numpy, from their definitions.
+          FUNCTIONS="$(uv run --locked python -c 'from axiom import ops; print(*ops.all_imports())')"
           lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.ColumnRowPartitioned \
             Mathlib.Tactic.FinCases Mathlib.Tactic.NormNum Mathlib.Tactic.Ring \
-            Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith
+            Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith Mathlib.MeasureTheory.Integral.Bochner.Basic \
+            Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
+            Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
+            Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
+            $FUNCTIONS
       - run: uv run --locked --extra jax python -m unittest discover -s tests
         env:
           AXIOM_LEAN: "1"

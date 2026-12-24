@@ -4,9 +4,18 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 from .contracts import Contract, contract
-from .ir import ONE, DirectSum, Expr
+from .core import (
+    ONE,
+    DirectSum,
+    Operator,
+    kind_of,
+    operands,
+    replace_operand,
+    shape_of,
+    sort_of,
+    walk,
+)
 from .lean import Report, check_contract
-from .terms import sort_of, walk
 
 
 @dataclass(frozen=True)
@@ -107,11 +116,11 @@ def _instantiate(rule, pattern, target, node, facts):
     values, spaces = {}, {ONE: ONE}
 
     def match(p, x):
-        if sort_of(p).kind != sort_of(x).kind:
+        if kind_of(sort_of(p)) != kind_of(sort_of(x)):
             return False
-        if isinstance(p, Expr) and not all(
+        if isinstance(p, Operator) and not all(
             _match_space(a, b, spaces)
-            for a, b in zip(p.sort.shape, x.sort.shape, strict=True)
+            for a, b in zip(shape_of(p.sort), shape_of(x.sort), strict=True)
         ):
             return False
         if p in c.inputs:
@@ -138,7 +147,7 @@ def _instantiate(rule, pattern, target, node, facts):
         if type(x) is int:
             return x
         attrs = {}
-        if isinstance(x, Expr):
+        if isinstance(x, Operator):
             attrs.update(domain=space(x.domain), codomain=space(x.codomain))
         return replace(x, args=tuple(build(a, formal=formal) for a in x.args), **attrs)
 
@@ -180,9 +189,7 @@ def alternatives(node, rules, facts, *, instantiate=_instantiate):
             step = instantiate(rule, pattern, target, node, facts)
             if step is not None:
                 yield step
-    for i, arg in enumerate(getattr(node, "args", ())):
+    for i, arg in enumerate(operands(node)):
         for step in alternatives(arg, rules, facts, instantiate=instantiate):
-            result = replace(
-                node, args=(*node.args[:i], step.result, *node.args[i + 1 :])
-            )
+            result = replace_operand(node, i, step.result)
             yield replace(step, path=(i, *step.path), result=result)

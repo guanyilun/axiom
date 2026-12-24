@@ -13,10 +13,9 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
-from .ir import Expr, diagonal, solve, zero
+from .core import Operator, diagonal, kind_of, shape_of, solve, sort_of, walk, zero
 from .lean import Report, check_contract
 from .libraries import LeanLibrary, environment
-from .terms import sort_of, walk
 
 # The protocol accepts data only. Argument indices refer to the captured graph.
 _OPERATIONS = {
@@ -31,7 +30,7 @@ _OPERATIONS = {
 
 
 def _matrix(x):
-    if not isinstance(x, Expr):
+    if not isinstance(x, Operator):
         raise TypeError("expected an operator expression")
     return x
 
@@ -89,7 +88,11 @@ class _PredicateContext:
         terms = []
         for i, term in enumerate(self._terms):
             sort = sort_of(term)
-            row = {"id": i, "kind": sort.kind, "shape": [s.name for s in sort.shape]}
+            row = {
+                "id": i,
+                "kind": kind_of(sort),
+                "shape": [s.name for s in shape_of(sort)],
+            }
             if type(term) is int:
                 row.update(op="integer", value=term)
             else:

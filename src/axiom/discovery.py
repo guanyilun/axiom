@@ -5,11 +5,10 @@ from itertools import combinations
 
 from .capture import Program
 from .contracts import Contract, Int, Predicate, equal
+from .core import ONE, Operator, sort_of, walk, zero
 from .grid import cases
-from .ir import ONE, Expr, zero
 from .lean import Report, verify
 from .proposals import _EXPRESSIONS, _PredicateContext
-from .terms import sort_of, walk
 from .witness import find_counterexample
 
 
@@ -27,7 +26,7 @@ class Finding:
 
 def _properties(program):
     out = program.expression
-    if isinstance(out, Expr):
+    if isinstance(out, Operator):
         yield (
             "zero",
             program.property(lambda *xs: equal(out, zero(out.domain, out.codomain))),
@@ -57,7 +56,7 @@ def conjectures(program, proposer):
     queries = {}
     out = program.expression
     anchors = ()
-    if isinstance(out, Expr):
+    if isinstance(out, Operator):
         anchors = (zero(out.domain, out.codomain), out.T)
     elif isinstance(out, Int) or type(out) is int:
         anchors = (0,)
@@ -150,7 +149,7 @@ def _atoms(query):
     # orthogonality. No knowledge of the algorithm or variable names is needed.
     for term in walk(query.output):
         if (
-            isinstance(term, Expr)
+            isinstance(term, Operator)
             and term.op == "mul"
             and term.domain == term.codomain == ONE
             and not term.obligations()
@@ -170,7 +169,9 @@ def _atoms(query):
 
 
 def _total(p):
-    return not any(isinstance(t, Expr) and t.op in ("solve", "inv") for t in walk(p))
+    return not any(
+        isinstance(t, Operator) and t.op in ("solve", "inv") for t in walk(p)
+    )
 
 
 def _domain(query):
@@ -287,7 +288,7 @@ def _refinements(query, witness):
         if isinstance(x, Int):
             yield x > witness[x.name]
             yield x < witness[x.name]
-    columns = [x for x in query.inputs if isinstance(x, Expr) and x.domain == ONE]
+    columns = [x for x in query.inputs if isinstance(x, Operator) and x.domain == ONE]
     for x, y in combinations(columns, 2):
         if x.codomain == y.codomain:
             yield equal(x.T @ y, zero(ONE, ONE))

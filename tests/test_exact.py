@@ -2,8 +2,8 @@ import unittest
 
 import sympy as sp
 
+from axiom import LinearOperator, Space, identity, inv, zero
 from axiom.exact import certify_injectivity, check_certificate, evaluate
-from axiom.ir import LinearOperator, Space, identity, inv, zero
 
 
 class ExactTests(unittest.TestCase):

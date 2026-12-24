@@ -78,8 +78,26 @@ def reduce_sum(a):
     return "(" + " + ".join(reduce_sum(x) for x in a) + ")"
 
 
+def symbolic(value) -> bool:
+    """Whether a frontend is recording operations on this value.
+
+    Symbolic values provide _axiom_sum, _axiom_apply(name, args) and
+    _axiom_length, and record arithmetic through Python's operators.
+    """
+    return hasattr(value, "_axiom_sum")
+
+
+def size(values):
+    """The number of entries of a vector, symbolic while recording."""
+    if symbolic(values):
+        return values._axiom_length()
+    return len(values)
+
+
 def sum(values):
     """Sum a runtime vector or matrix without requiring NumPy."""
+    if symbolic(values):
+        return values._axiom_sum()
     if hasattr(values, "shape"):
         if len(values.shape) not in (1, 2):
             raise ValueError("expected a vector or matrix")
@@ -96,3 +114,23 @@ def sum(values):
             raise ValueError("ragged matrix")
         return builtins_sum(builtins_sum(row) for row in values)
     return builtins_sum(values)
+
+
+def comparison_text(a, operator, b):
+    """Render a scalar comparison as Lean text, writing > and ≥ as < and ≤."""
+    value = type(operator)
+    if not isinstance(a, str) or not isinstance(b, str):
+        raise TypeError("expected scalar predicate operands")
+    if value in (ast.Gt, ast.GtE):
+        a, b = b, a
+    symbol = {
+        ast.Gt: "<",
+        ast.Lt: "<",
+        ast.GtE: "≤",
+        ast.LtE: "≤",
+        ast.Eq: "=",
+        ast.NotEq: "≠",
+    }.get(value)
+    if not symbol:
+        raise ValueError("unsupported comparison")
+    return f"{a} {symbol} {b}"

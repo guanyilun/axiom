@@ -1,11 +1,11 @@
 # ruff: noqa: F821
-import ast
 import os
 import unittest
 from dataclasses import replace
 from importlib.util import find_spec
 
 import axiom as ax
+from axiom.core import rebuild
 from examples.array_rewrite import energy, residual_loss, weighted_dot
 
 
@@ -68,8 +68,8 @@ class ArrayRules(unittest.TestCase):
         self.assertEqual(limited.rules, ())
         chosen = ax.plan(fixed_loss, rules=(self.rule,))
         self.assertEqual(chosen.rules, ("weighted_dot",))
-        self.assertIs(chosen.output.value, ast.MatMult)
-        self.assertEqual(chosen.output.args[0].sort, ax.Sort("array", (3,)))
+        self.assertEqual(chosen.output.op, "matmul")
+        self.assertEqual(chosen.output.children[0].sort, ax.Sort("array", (3,)))
         self.assertEqual(chosen.verify().status, "PROVED")
 
     def test_vector_valued_rule(self):
@@ -77,7 +77,7 @@ class ArrayRules(unittest.TestCase):
         self.assertIn("∀ i : Fin n", rule.proof.source)
 
         def additions(root):
-            return sum(t.value is ast.Add for t in ax.walk(root))
+            return sum(getattr(t, "op", None) == "add" for t in ax.walk(root))
 
         chosen = ax.plan(combine, rules=(rule,), cost=additions)
         self.assertEqual(chosen.rules, ("scale",))
@@ -101,7 +101,7 @@ class ArrayRules(unittest.TestCase):
 
     def test_independent_proof_checks_selected_expression(self):
         pattern, target = self.rule.directions[0]
-        wrong = replace(target, args=(target.args[0].args[0], target.args[1]))
+        wrong = rebuild(target, (target.children[0].children[0], target.children[1]))
         forged = replace(self.rule, directions=((pattern, wrong),))
         chosen = ax.plan(fixed_loss, rules=(forged,))
         self.assertEqual(chosen.rules, ("weighted_dot",))
@@ -115,8 +115,8 @@ class ArrayRules(unittest.TestCase):
         self.assertEqual(kernel.proof.status, "PROVED")
         self.assertEqual(kernel.rewrite_proof.status, "PROVED")
         self.assertEqual(kernel.plan.applications[0].path, (0,))
-        self.assertEqual(kernel.ir.expression.args[0].op, "sum")
-        self.assertIs(kernel.plan.output.args[0].value, ast.MatMult)
+        self.assertEqual(kernel.ir.expression.children[0].op, "sum")
+        self.assertEqual(kernel.plan.output.children[0].op, "matmul")
         cases = []
         for n in (0, 3, 9):
             x = np.arange(n, dtype=np.float32)

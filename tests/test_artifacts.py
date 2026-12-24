@@ -39,6 +39,9 @@ class ArtifactTests(unittest.TestCase):
             first = session.verify(outer, P)
             self.assertEqual(first.status, "PROVED", first.diagnostics[:500])
             self.assertEqual([step.reused for step in first.steps], [False] * 3)
+            record = ax.evidence(first)
+            self.assertEqual(record["composition"], "lean")
+            self.assertEqual(record["steps"][0]["name"], "original")
             folder = session._artifacts.folder
             self.assertTrue(any(folder.glob("*.olean")))
             with patch("axiom.artifacts.run_lean", wraps=run_lean) as checker:

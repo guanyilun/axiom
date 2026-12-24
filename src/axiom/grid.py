@@ -7,12 +7,12 @@ from itertools import islice, product
 import sympy as sp
 
 from .contracts import Int
+from .core import Operator
 from .exact import _dimension, _matrix
-from .ir import Expr
 
 
 def _is_var(x):
-    return (isinstance(x, Expr) and x.op == "var") or (
+    return (isinstance(x, Operator) and x.op == "var") or (
         isinstance(x, Int) and not x.args
     )
 

@@ -3,7 +3,8 @@
 import ast
 import operator
 
-from . import contracts, ir
+from . import contracts
+from .core import operators as ir
 
 
 def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
@@ -12,7 +13,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
     forall = tuple(forall)
     if forall and getattr(fn, "__axiom_ensures__", None) is None:
         raise TypeError("competitors require a postcondition")
-    if not all(isinstance(x, ir.Expr) for x in (*inputs, *forall)):
+    if not all(isinstance(x, ir.Operator) for x in (*inputs, *forall)):
         raise TypeError("use symbolic operators for all arguments")
     operations = {
         ast.MatMult: operator.matmul,
@@ -36,7 +37,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
 
     def binary(op, left, right):
         if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
-            if not isinstance(left, ir.Scalar) or not isinstance(right, ir.Scalar):
+            if not isinstance(left, ir.Entry) or not isinstance(right, ir.Entry):
                 raise TypeError("ordered comparisons require scalar projections")
             return {
                 ast.Lt: operator.lt,
@@ -45,7 +46,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
                 ast.GtE: operator.ge,
             }[type(op)](left, right)
         if type(op) not in operations or not all(
-            isinstance(x, ir.Expr) for x in (left, right)
+            isinstance(x, ir.Operator) for x in (left, right)
         ):
             raise TypeError("expected an operator sum, difference or product")
         return operations[type(op)](left, right)
@@ -63,7 +64,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         def call(child, actual):
             if child in primitives:
                 if child is ir.columns and not all(
-                    isinstance(x, ir.Expr) for x in actual
+                    isinstance(x, ir.Operator) for x in actual
                 ):
                     raise TypeError("columns expects operator expressions")
                 value = child(*actual)
@@ -79,7 +80,9 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         return _lower(target, args, call, (), {}, arithmetic=binary, operators=names)
 
     def require(*args):
-        guard = lower(fn.__axiom_requires__, args)
+        from .equivalence import _guard_args
+
+        guard = lower(fn.__axiom_requires__, _guard_args(fn.__axiom_requires__, args))
         if obligations:
             raise ValueError("preconditions must be total")
         return guard

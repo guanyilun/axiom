@@ -20,4 +20,4 @@ include = ["axiom", "axiom.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-axiom = ["*.lean"]
+axiom = ["*.lean", "proofs/*.lean", "ops/lean/*.lean"]

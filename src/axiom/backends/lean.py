@@ -1,0 +1,261 @@
+"""Render scalar and vector terms and their exact domains without assuming any proof goals."""
+
+import re
+from fractions import Fraction
+
+from .. import ops
+from ..core import (
+    BOOL,
+    REAL,
+    Binary,
+    Constant,
+    Expr,
+    Length,
+    Let,
+    Pointwise,
+    Power,
+    Require,
+    Unary,
+    Var,
+    Vector,
+    obligations,
+)
+
+IMPORTS = "import Mathlib.Basic.Real.Basic\n"
+_SYMBOLS = {
+    "add": "+",
+    "sub": "-",
+    "mul": "*",
+    "div": "/",
+    "eq": "=",
+    "ne": "≠",
+    "lt": "<",
+    "le": "≤",
+    "and": "∧",
+    "or": "∨",
+    "implies": "→",
+}
+
+
+_VECTOR = Vector("n")
+
+
+def _sort(sort):
+    if sort is REAL:
+        return "ℝ"
+    if sort is BOOL:
+        return "Prop"
+    if sort == _VECTOR:
+        return "Fin n → ℝ"
+    raise TypeError("unsupported Lean sort")
+
+
+def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
+    _sort(node.sort)
+
+    def child(arg):
+        return _term(arg, env, depth)
+
+    match node:
+        case Var():
+            if node not in env:
+                raise ValueError("unbound Lean variable")
+            return env[node]
+        case Constant():
+            if node.sort is BOOL:
+                return "True" if node.value else "False"
+            q = Fraction(node.value)
+            literal = f"({q.numerator} : ℝ)"
+            return literal if q.denominator == 1 else f"({literal} / {q.denominator})"
+        case Let():
+            name = f"v{depth}"
+            value = child(node.value)
+            body = _term(node.body, {**env, node.var: name}, depth + 1)
+            return f"(let {name} := {value}; {body})"
+        case Require():
+            # The condition belongs to the independently emitted domain.
+            return child(node.value)
+        case Power():
+            return f"({child(node.base)} ^ {node.exponent})"
+        case Length() if node.arg.sort == _VECTOR:
+            return "(n : ℝ)"
+        case Length():
+            return f"({node.arg.sort.length} : ℝ)"
+        case Unary(op="sum"):
+            return f"(∑ i : Fin n, ({child(node.arg)}) i)"
+        case Unary(op="neg") if node.sort == _VECTOR:
+            return f"(fun i : Fin n => -(({child(node.arg)}) i))"
+        case Unary(op="neg"):
+            return f"(-{child(node.arg)})"
+        case Unary(op="not"):
+            return f"(¬ {child(node.arg)})"
+        case Pointwise() if node.sort is REAL:
+            return ops.get(node.name).lean_text(*map(child, node.args))
+        case Pointwise() if node.sort == _VECTOR:
+
+            def entry(arg):
+                term = child(arg)
+                return f"(({term}) i)" if arg.sort == _VECTOR else term
+
+            text = ops.get(node.name).lean_text(*map(entry, node.args))
+            return f"(fun i : Fin n => {text})"
+        case Binary() if node.sort == _VECTOR:
+
+            def at(arg):
+                term = child(arg)
+                return f"({term}) i" if arg.sort == _VECTOR else term
+
+            return f"(fun i : Fin n => {at(node.left)} {_SYMBOLS[node.op]} {at(node.right)})"
+        case Binary():
+            return f"({child(node.left)} {_SYMBOLS[node.op]} {child(node.right)})"
+        case _:
+            raise TypeError(f"unsupported Lean expression: {type(node).__name__}")
+
+
+def binders(parameters):
+    """Use the same length and argument order in definitions and theorems."""
+    symbolic = any(p.sort == _VECTOR for p in parameters)
+    params = "(n : ℕ)" if symbolic else ""
+    args = " n" if symbolic else ""
+    for i, var in enumerate(parameters):
+        params += f" (x{i} : {_sort(var.sort)})"
+        args += f" x{i}"
+    return params.strip(), args
+
+
+def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
+    """Generate a pair of definitions for use inside a caller-owned Lean namespace."""
+    if any(not isinstance(p, Var) or p.sort not in (REAL, _VECTOR) for p in parameters):
+        raise TypeError("expected real scalar or vector parameters")
+    env = {p: f"x{i}" for i, p in enumerate(parameters)}
+    if len(env) != len(parameters):
+        raise ValueError("parameters must have distinct identities")
+    params, _ = binders(parameters)
+    args = f" {params}" if params else ""
+    domain = " ∧ ".join(_term(g, env) for g in obligations(expr)) or "True"
+    value = _term(expr, env)
+    sort = _sort(expr.sort)
+    return (
+        f"def defined{args} : Prop := {domain}\n"
+        f"noncomputable def result{args} : {sort} := {value}\n"
+    )
+
+
+# Expand each summand into monomials, split the sums, pull constant factors
+# out and count constant terms. What remains is polynomial in a few sums and
+# n, so field_simp can clear denominators such as a mean's length n.
+_SUM_FACTS = (
+    "Finset.sum_add_distrib, Finset.sum_sub_distrib,"
+    " Finset.sum_neg_distrib, ← Finset.mul_sum, ← Finset.sum_mul, Finset.sum_const,"
+    " Finset.card_univ, Fintype.card_fin, nsmul_eq_mul, smul_eq_mul"
+)
+SUM_ALGEBRA = (
+    "(first"
+    # Split the sums before normalizing: ring_nf under a sum's binder may order
+    # a product inside exp differently from the same product outside a sum
+    # (sum ((x - d) / e - exp ((x - d) / e)) against its split form).
+    f" | ((try simp only [Pi.pow_apply] at *) <;> simp only [{_SUM_FACTS}, ← Finset.sum_div] at *"
+    " <;> ring1)"
+    " | ((try simp only [Pi.pow_apply] at *) <;> (try ring_nf at *)"
+    f" <;> (try simp only [{_SUM_FACTS}] at *)"
+    # A second normalization brings terms inside |..| and other functions to
+    # the same form on both sides.
+    " <;> (try field_simp) <;> (try ring_nf) <;> ring1))"
+)
+
+
+# Definedness: unfold lets, write a * a as a square, split conjunctions, then
+# use positivity (sums of squares, lengths) or the guard (n ≠ 0 from 0 < n).
+def domain_tactic(lemmas=()) -> str:
+    """Definedness: unfold lets, write a * a as a square and use the facts of the
+    functions involved, split conjunctions, then positivity (sums of squares,
+    lengths, exp) or the guard (n ≠ 0 from 0 < n, cos x ≠ 0 from cos (-x) ≠ 0)."""
+    facts = ", ".join(("Pi.pow_apply", "← sq", "zero_sub", *lemmas))
+    return (
+        f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
+        " <;> (repeat' apply And.intro)"
+        " <;> first | assumption | positivity | (intro hz; linarith)"
+        " | (apply div_pos <;> linarith) | (apply mul_pos <;> linarith)"
+        # A sum of positive terms over Fin n is positive when 0 < n holds.
+        " | (apply Finset.sum_pos (fun i _ => by positivity);"
+        " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
+        " (by exact_mod_cast (by assumption : (0 : ℝ) < (n : ℝ)))))"
+        " | (simp_all <;> grind) | grind)"
+    )
+
+
+DOMAIN = domain_tactic()
+
+
+def function_proofs(text: str) -> str:
+    """Equality alternatives from the facts of the registered functions in text."""
+    found = ops.lemmas_for(text)
+    expansions = ops.expansions_for(text)
+    proofs = ""
+    # The functions' identities first, then with their definitional expansions.
+    stages = [found] + ([(*found, *expansions)] if expansions else [])
+    for stage in stages if found or expansions else ():
+        lemmas = ", ".join(("zero_sub", "neg_neg", *stage))
+        for simp in (f"simp only [{lemmas}]", f"simp [{lemmas}]"):
+            proofs += (
+                f" | ((try simp only [Pi.pow_apply] at *) <;> {simp} at *"
+                " <;> (try field_simp) <;> ring1)"
+            )
+        if "∑" in text:
+            # Function facts first (exp (a + b) = exp a * exp b), then the sum
+            # algebra pulls the constant factors out of the sums.
+            proofs += (
+                f" | ((try simp only [Pi.pow_apply] at *) <;> (try simp only [{lemmas}] at *)"
+                f" <;> {SUM_ALGEBRA})"
+            )
+    # A function's own tactic must close the goal to count, so the later
+    # alternatives are still tried when it only makes progress.
+    return proofs + "".join(f" | (({t}) <;> done)" for t in ops.tactics_for(text))
+
+
+# Modules of the tactics a generated proof calls.
+TACTIC_IMPORTS = {
+    "linarith": "Mathlib.Tactic.Linarith",
+    "positivity": "Mathlib.Tactic.Positivity",
+    "field_simp": "Mathlib.Tactic.FieldSimp",
+    "ring": "Mathlib.Tactic.Ring",
+}
+
+
+def imports_for(parameters):
+    imports = IMPORTS
+    if any(isinstance(p, Var) and p.sort == _VECTOR for p in parameters):
+        imports += "import Mathlib.Data.Fintype.Basic\n"
+        imports += "import Mathlib.Data.Fintype.Card\n"
+        imports += "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n"
+        imports += "import Mathlib.Algebra.BigOperators.Ring.Finset\n"
+        imports += "import Mathlib.Algebra.BigOperators.Field\n"
+        imports += "import Mathlib.Tactic.FieldSimp\n"
+        imports += "import Mathlib.Tactic.Positivity.Finset\n"
+        imports += "import Mathlib.Algebra.Order.BigOperators.Group.Finset\n"
+        imports += "import Mathlib.Tactic.Linarith\n"
+    return imports
+
+
+def with_function_imports(source: str) -> str:
+    """Add the modules of the registered functions and of the tactics the source
+    uses after its imports, each once, then Axiom's own definitions of the
+    functions Mathlib lacks."""
+    wanted = [*ops.imports_for(source)]
+    wanted += [m for t, m in TACTIC_IMPORTS.items() if re.search(rf"\b{t}", source)]
+    extra = "".join(
+        f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
+    )
+    library = ops.libraries_for(source) if "namespace AxiomFn" not in source else ""
+    if not extra and not library:
+        return source
+    lines = source.splitlines(keepends=True)
+    last = max(i for i, line in enumerate(lines) if line.startswith("import "))
+    head, rest = "".join(lines[: last + 1]) + extra, "".join(lines[last + 1 :])
+    return head + ("\n" + library if library else "") + rest
+
+
+def render(expr: Expr, parameters: tuple[Var, ...]) -> str:
+    """Standalone Lean source. Only use result at inputs satisfying defined."""
+    body = definitions(expr, parameters)
+    return with_function_imports(imports_for(parameters) + body)

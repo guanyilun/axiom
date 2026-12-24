@@ -3,8 +3,8 @@
 from dataclasses import dataclass, replace
 
 from .contracts import Contract, contract, equal, predicates
-from .ir import Expr, Scalar, _partial_operations
-from .terms import sort_of, substitute
+from .core import Entry, Operator, sort_of, substitute
+from .core.operators import _partial_operations
 
 
 def _trace(fn, inputs, requires, ensures, forall=()):
@@ -104,15 +104,17 @@ class Program:
 
     def to_jax(self, *, dtype=None):
         """Return a JIT kernel. Domain conditions remain caller obligations."""
-        if not isinstance(self.expression, (Expr, Scalar)) or not all(
-            isinstance(x, Expr) for x in self.inputs
+        if not isinstance(self.expression, (Operator, Entry)) or not all(
+            isinstance(x, Operator) for x in self.inputs
         ):
             raise TypeError("JAX lowering requires operator inputs")
         import jax
 
-        from .backends.jax import operator_kernel, precision
+        from .backends.jax_program import operator_executor, precision
 
-        return jax.jit(operator_kernel(self.inputs, self.expression, precision(dtype)))
+        return jax.jit(
+            operator_executor(self.inputs, self.expression, precision(dtype))
+        )
 
 
 def capture(fn, *inputs, requires=None):

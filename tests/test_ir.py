@@ -1,6 +1,6 @@
 import unittest
 
-from axiom.ir import LinearOperator, Space, identity, inv, solve, trace, zero
+from axiom import LinearOperator, Space, identity, inv, solve, trace, zero
 
 
 class IRTests(unittest.TestCase):

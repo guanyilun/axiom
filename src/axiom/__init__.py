@@ -16,23 +16,31 @@ from .contracts import (
     positive_definite,
     positive_entries,
 )
-from .discovery import Finding, conjectures, discover, refine, sufficient_conditions
-from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
-from .exact import certify_injectivity, check_certificate, evaluate
-from .ir import (
-    Expr,
+from .core import Expr as Term
+from .core import (
     LinearOperator,
     Space,
     columns,
     diagonal,
+    fold,
     identity,
     inv,
     scalar,
     solve,
+    sort_of,
+    substitute,
     trace,
     vector,
+    walk,
     zero,
 )
+from .core import Operator as Expr
+from .core import sort_named as Sort
+from .discovery import Finding, conjectures, discover, refine, sufficient_conditions
+from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
+from .evidence import evidence, write_evidence
+from .exact import certify_injectivity, check_certificate, evaluate
+from .helpers import helper
 from .lean import Obligation, Report, verify
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
@@ -41,7 +49,7 @@ from .operator_calls import ExternalLaw
 from .optimization import Optimization, Trial, optimize
 from .proposals import Proof
 from .rewrites import register_rewrite, theorem
-from .terms import Sort, Term, fold, sort_of, substitute, walk
+from .theorem import Theorem
 from .transformations import plan
 from .witness import find_counterexample
 
@@ -75,6 +83,7 @@ __all__ = [
     "Space",
     "SymmetricMatrix",
     "Term",
+    "Theorem",
     "Trial",
     "Vector",
     "__version__",
@@ -90,8 +99,10 @@ __all__ = [
     "discover",
     "equal",
     "evaluate",
+    "evidence",
     "find_counterexample",
     "fold",
+    "helper",
     "identity",
     "implements",
     "injective",
@@ -118,5 +129,6 @@ __all__ = [
     "verified",
     "verify",
     "walk",
+    "write_evidence",
     "zero",
 ]

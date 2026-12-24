@@ -2,11 +2,12 @@
 
 import ast
 import operator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
-from .equivalence import _compile, _lower, _shapes
+from .equivalence import _compile, _guard_args, _lower, _shapes
 from .lean import Report, verify
+from .ops import OutsideDomain
 
 _OPS = {
     ast.Add: operator.add,
@@ -25,6 +26,9 @@ _OPS = {
 
 
 def _rational(x):
+    if getattr(x, "is_Rational", None) is False:
+        # An irrational exact value, approximated far below any tolerance.
+        return Fraction(str(x.evalf(60)))
     if hasattr(x, "as_numer_denom"):
         a, b = x.as_numer_denom()
         return Fraction(int(a), int(b))
@@ -56,6 +60,9 @@ class NumericalReport:
     relative_error: Fraction | None = None
     index: tuple = ()
     detail: str = ""
+    rtol: Fraction | None = None
+    atol: Fraction | None = None
+    implementation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,7 +181,7 @@ def _prepare(fn, rtol, atol):
             )
         guard = fn.__axiom_requires__
         try:
-            if guard and not _exact(guard, exact, True):
+            if guard and not _exact(guard, _guard_args(guard, exact), True):
                 return NumericalReport(
                     "OUT_OF_DOMAIN", args, detail="Precondition is false"
                 )
@@ -183,6 +190,8 @@ def _prepare(fn, rtol, atol):
             return NumericalReport(
                 "OUT_OF_DOMAIN", args, detail="Reference divides by zero"
             )
+        except OutsideDomain as exc:
+            return NumericalReport("OUT_OF_DOMAIN", args, detail=str(exc))
         try:
             with np.errstate(all="ignore"):
                 computed = np.asarray(fn(*args))
@@ -190,7 +199,17 @@ def _prepare(fn, rtol, atol):
             return NumericalReport("FAILED", args, detail=str(exc))
         return _compare(args, expected, computed, rel, abs_tol)
 
-    return check
+    def measured(args):
+        snapshot = tuple(x.copy() if isinstance(x, np.ndarray) else x for x in args)
+        return replace(
+            check(args),
+            inputs=snapshot,
+            rtol=rel,
+            atol=abs_tol,
+            implementation=f"{fn.__module__}.{fn.__qualname__}",
+        )
+
+    return measured
 
 
 def check_numerics(fn, *args, rtol=1e-12, atol=0):

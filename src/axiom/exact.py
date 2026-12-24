@@ -7,8 +7,7 @@ from typing import Any
 import sympy as sp
 from sympy.matrices.matrixbase import MatrixBase
 
-from .ir import ONE, DirectSum, Expr, Scalar, Space
-from .terms import fold
+from .core import ONE, DirectSum, Entry, Operator, Space, fold
 
 
 def _dimension(space: Space, dimensions: dict[str, int]) -> int:
@@ -36,17 +35,17 @@ def _matrix(value: Any, label: str) -> sp.Matrix:
 
 
 def evaluate(
-    expr: Expr | Scalar, bindings: dict[str, MatrixBase], dimensions: dict[str, int]
+    expr: Operator | Entry, bindings: dict[str, MatrixBase], dimensions: dict[str, int]
 ) -> sp.Matrix | sp.Rational:
     """Evaluate an operator expression over exact rational matrices."""
     return fold(expr, lambda node, args: _interpret(node, args, bindings, dimensions))
 
 
 def _interpret(expr, args, bindings, dimensions):
-    if isinstance(expr, Scalar):
+    if isinstance(expr, Entry):
         return args[0][0, 0]
-    if not isinstance(expr, Expr):
-        raise TypeError("expr must be an axiom.ir Expr")
+    if not isinstance(expr, Operator):
+        raise TypeError("expr must be an operator expression")
     m, n = _dimension(expr.codomain, dimensions), _dimension(expr.domain, dimensions)
     op = expr.op
     if op == "var":

@@ -1,5 +1,12 @@
-"""Source primitives shared by specification and execution backends."""
+"""Functions available in Axiom source programs, also usable as ordinary Python.
 
-from .array_ops import sum
+Every function registered in ``axiom.ops`` whose path is in axiom.numpy, with
+sum and size.
+"""
 
-__all__ = ["sum"]
+from .array_ops import size, sum
+from .ops import exports as _exports
+
+globals().update(_exports("numpy"))
+
+__all__ = ["size", "sum", *sorted(_exports("numpy"))]  # noqa: PLE0604  Names from the registry.

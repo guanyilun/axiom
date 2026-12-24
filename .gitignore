@@ -1,5 +1,5 @@
 .venv/
-.lake/
+/.lake
 *.egg-info/
 __pycache__/
 .ruff_cache/
@@ -7,4 +7,5 @@ build/
 
 dist/
 
-/out/agent-sh/
+/out/
+/.axiom-drafts/
