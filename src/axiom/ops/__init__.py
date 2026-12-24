@@ -150,6 +150,10 @@ class Composite:
     # Values of the trailing parameters when a call leaves them out, as
     # scipy.stats.norm.logpdf(x) means loc = 0 and scale = 1.
     defaults: tuple = ()
+    # Positions of parameters that are Python ints fixed when the program is
+    # written, as jax.lax.integer_pow's exponent: every frontend passes the
+    # literal through to the definition, which may use it as x ** n.
+    static: tuple = ()
 
     def __call__(self, *args):
         missing = self.arity - len(args)
@@ -177,12 +181,23 @@ class Composite:
         from ..core import Var, Vector
         from ..frontends.tracing import capture
 
+        dynamic = [k for k in range(len(args)) if k not in self.static]
         inputs = tuple(
-            Var(f"a{k}", Vector("n") if isinstance(a, tuple | list) else REAL)
-            for k, a in enumerate(args)
+            Var(f"a{k}", Vector("n") if isinstance(args[k], tuple | list) else REAL)
+            for k in dynamic
         )
-        program = capture(self.define, inputs)
-        values = (tuple(a) if isinstance(a, tuple | list) else a for a in args)
+
+        def run(*values):
+            full = list(args)
+            for k, v in zip(dynamic, values, strict=True):
+                full[k] = v
+            return self.define(*full)
+
+        program = capture(run, inputs)
+        values = (
+            tuple(args[k]) if isinstance(args[k], tuple | list) else args[k]
+            for k in dynamic
+        )
         return evaluate(program.body, dict(zip(inputs, values, strict=True)))
 
 

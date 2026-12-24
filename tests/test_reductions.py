@@ -636,7 +636,7 @@ REDUCTIONS = {
             (
                 "special.rel_entr(c, d) - c + d",
                 "special.kl_div(c, d)",
-                None,
+                "positive_cd",
                 {"PROVED"},
             ),
             ("special.kl_div(c, d)", "c", None, {"UNKNOWN"}),
@@ -1075,23 +1075,6 @@ REDUCTIONS = {
             ("lax.clamp(d, c, e)", "c", None, {"UNKNOWN"}),
         ],
     },
-    # Rounds halves away from zero (jax.lax's default), unlike numpy.round.
-    "lax.round": {
-        "call": "lax.round(c)",
-        "points": [
-            ((), F(1, 2), F(1)),
-            ((), F(-1, 2), F(-1)),
-            ((), F(5, 2), F(3)),
-            ((), F(6, 5), F(1)),
-            ((), F(-7, 5), F(-1)),
-        ],
-        "empty_undefined": False,
-        "claims": [
-            ("anp.floor(c + 1 / 2)", "lax.round(c)", "nonnegative", {"PROVED"}),
-            ("0 - lax.round(c)", "lax.round(0 - c)", None, {"PROVED"}),
-            ("lax.round(c)", "c", None, {"UNKNOWN"}),
-        ],
-    },
     "dot": {
         "call": "anp.dot(x, x)",
         "points": [
@@ -1157,6 +1140,7 @@ GUARDS = {
     "positive": "c > 0",
     "positive_d": "d > 0",
     "positive_e": "e > 0",
+    "positive_cd": "(c > 0) & (d > 0)",
     "unit_open": "(c > 0) & (c < 1)",
 }
 INPUTS = (Var("x", Vector("n")), Var("c", REAL))

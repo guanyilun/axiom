@@ -462,6 +462,25 @@ SPECS = {
             ("anp.copysign(x, y)", "x", None, {"UNKNOWN", "REFUTED"}),
         ],
     },
+    # jax.lax.round rounds halves away from zero (numpy.round rounds them to
+    # even), so it is a function of its own, exported only at lax.round.
+    "lax_round": {
+        "path": "lax.round",
+        "call": "lax.round(x)",
+        "inside": [
+            (Fraction(1, 2), 1),
+            (Fraction(-1, 2), -1),
+            (Fraction(5, 2), 3),
+            (Fraction(6, 5), 1),
+            (Fraction(-7, 5), -1),
+        ],
+        "outside": [],
+        "claims": [
+            ("anp.floor(x + 1 / 2)", "lax.round(x)", "0 <= x", {"PROVED"}),
+            ("0 - lax.round(x)", "lax.round(0 - x)", None, {"PROVED"}),
+            ("lax.round(x)", "x", None, {"UNKNOWN", "REFUTED"}),
+        ],
+    },
     "logit": {
         "path": "scipy.special.logit",
         "call": "special.logit(x)",

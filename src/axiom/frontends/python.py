@@ -129,6 +129,16 @@ class _Recorded:
 _CORE = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
 
 
+def _static_int(node):
+    """A composite's static parameter: a literal int in the source."""
+    value = (
+        ast.literal_eval(node) if isinstance(node, ast.Constant | ast.UnaryOp) else None
+    )
+    if type(value) is not int:
+        raise ValueError("a static parameter takes a literal integer")
+    return value
+
+
 def _constant_call(name, args):
     """A registered function of constants inside a composite (arctan(1)), as a
     term rather than its float value."""
@@ -353,9 +363,14 @@ def _read(fn, parameters, on_call) -> SourceTree:
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.composite(target(func)) is not None
             ):
-                values = [read(a, path + (k,)) for k, a in enumerate(args)]
+                defined = ops.composite(target(func))
                 recorded = [
-                    _Recorded(v, _core_build, _core_binary, _CORE) for v in values
+                    _static_int(a)
+                    if k in defined.static
+                    else _Recorded(
+                        read(a, path + (k,)), _core_build, _core_binary, _CORE
+                    )
+                    for k, a in enumerate(args)
                 ]
                 token = constant_calls.set(_constant_call)
                 try:
@@ -559,7 +574,12 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             if defined is not None:
                 if operators:
                     raise TypeError(f"{defined.name} is not an operator")
-                recorded = [_Recorded(a, build, binary, ARITHMETIC) for a in args]
+                recorded = [
+                    _static_int(n.args[k])
+                    if k in defined.static
+                    else _Recorded(a, build, binary, ARITHMETIC)
+                    for k, a in enumerate(args)
+                ]
 
                 def constant_call(name, values):
                     constants = [build(Constant, {"value": v}, []) for v in values]

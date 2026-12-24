@@ -46,3 +46,5 @@ alias("negative", "lax.neg")
 alias("nn.silu", "nn.swish")
 alias("scipy.special.logsumexp", "nn.logsumexp")
 alias("exp2", "lax.exp2")
+# numpy.remainder is numpy.mod.
+alias("mod", "numpy.remainder")

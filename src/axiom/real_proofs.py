@@ -11,7 +11,7 @@ import Mathlib.Tactic.Linarith
 """
 
 
-def _tactic(goal, assumptions, candidates, competitor):
+def _tactic(goal, assumptions, candidates, competitor, statement=""):
     # A common certificate of a minimum is a positive multiple of a square.
     # Try each positive coefficient supplied by the contract. No inference
     # depends on the heuristic succeeding without Lean checking the identity.
@@ -64,8 +64,10 @@ def _tactic(goal, assumptions, candidates, competitor):
         # hypothesis (e.g. trace = 0) and rational coefficients.
         return tactic + " | grind"
     # Definedness, e.g. cos (0 - x) ≠ 0 from cos x ≠ 0: rewrite with the facts
-    # of the functions involved, then close from the hypotheses.
-    lemmas = ", ".join(("zero_sub", *ops.lemmas_for(goal)))
+    # of the functions involved, then close from the hypotheses. The facts come
+    # from the whole statement: the domain of logit (sigmoid x) mentions only
+    # sigmoid's terms, but logit supplies the fact that sigmoid x < 1.
+    lemmas = ", ".join(("zero_sub", *ops.lemmas_for(statement or goal)))
     return (
         "first | assumption | positivity | linarith | nlinarith"
         # A quotient or product of factors the hypotheses make positive, such
@@ -109,7 +111,7 @@ def prove(names, assumptions, goals, *, candidates=(), vectors=(), expansions=()
     )
     steps = "\n".join(
         "  · (repeat' apply And.intro) <;> ("
-        + _tactic(g, assumptions, candidates, names[-1])
+        + _tactic(g, assumptions, candidates, names[-1], statement)
         + ")"
         for g in goals
     )
