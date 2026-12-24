@@ -604,7 +604,10 @@ leaves out the update.
 - With fixed sizes an index is an integer, a slice or, on one axis, a list of
   integers. An update takes each index once.
 - The new value is a real or has exactly the shape it replaces.
-- Loops cannot update an array yet, since they carry real scalars.
+- `anp.zeros_like(x)`, `anp.ones_like(x)` and `anp.full_like(x, c)` give an array
+  of the shape of `x` to start from.
+- Loops update an array at their own index. See
+  [Fill an array in a loop](#fill-an-array-in-a-loop).
 
 ## Prove a loop
 
@@ -656,8 +659,8 @@ never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
 - A loop runs from 0 to a vector's length, or to the index of the loop around it.
   Reading `x[i]` is then always in range. Computed subscripts such as `x[i + 1]` are
   rejected, because JAX replaces an index out of range by the nearest valid one.
-- A loop carries real scalars, not vectors. Each step must be defined, so `1 / x[i]`
-  needs a guard such as `anp.all(x != 0)`.
+- A loop carries real scalars, arrays with named sizes or a tuple of them. Each
+  step must be defined, so `1 / x[i]` needs a guard such as `anp.all(x != 0)`.
 - `scan` runs over an array with named sizes or a tuple of them. Each output per
   step is a vector.
 - A loop with literal bounds, such as `lax.fori_loop(0, 3, body, x)`, is written out.
@@ -666,6 +669,78 @@ never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
 - In source programs a body is a lambda or a function defined inside the program.
 - A program that uses several of a loop's states or outputs runs the loop once for
   the states and once for each output under `ax.jit`.
+
+## Fill an array in a loop
+
+A loop can carry an array and update it at its own index with `s.at[i]`. That index
+is always in range, so no guard is needed:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+@ax.spec
+def scaled(x: ax.Vector["n"], c: ax.Real):
+    return c * x
+
+
+@ax.implements(scaled)
+def fill(x, c):
+    def body(i, s):
+        return s.at[i].set(c * x[i])
+
+    return lax.fori_loop(0, x.shape[0], body, anp.zeros_like(x))
+
+
+print(ax.verify(fill).status)  # PROVED
+```
+
+Axiom proves two kinds of loops by itself:
+
+- Each step replaces one entry `s.at[i]`, row `A.at[i]` or column `A.at[:, i]`. The new
+  value can use what was there before, as in `s.at[i].multiply(c)`, but no other
+  entry of the state.
+- Each step adds an array to the whole state, as in `s + w[j] * A[:, j]`.
+
+A loop that carries a running value beside the array needs an invariant. Compare
+the entries filled so far as `out[:i]`:
+
+```python
+@ax.spec
+def totals(x: ax.Vector["n"]):
+    return anp.cumsum(x)
+
+
+@ax.implements(totals)
+def running(x):
+    def body(i, state):
+        total, out = state
+        total = total + x[i]
+        return total, out.at[i].set(total)
+
+    total, out = lax.fori_loop(0, x.shape[0], body, (0, anp.zeros_like(x)))
+    return out
+
+
+def filled(i, state, x):
+    total, out = state
+    return total == anp.sum(x[:i]), out[:i] == anp.cumsum(x)[:i]
+
+
+print(ax.verify(running, invariant=filled).status)  # PROVED
+```
+
+A comparison of arrays in an invariant holds if it holds for every entry. When each
+step only replaces entry `i`, Axiom adds that the entries from `i` on are still those
+at the start.
+
+- Computed indices such as `s[i - 1]` are rejected. Carry the previous value as a
+  scalar, as `total` above.
+- Updates at two loop indices, `A.at[i, j]`, run but have no proof yet. Fill whole rows
+  instead.
+- A `while_loop` cannot carry an array.
 
 ## Prove a loop that stops on a condition
 

@@ -25,6 +25,7 @@ from .core import (
     Entry,
     Entrywise,
     Expr,
+    Full,
     Get,
     Index,
     Length,
@@ -38,6 +39,7 @@ from .core import (
     Power,
     Product,
     Put,
+    PutAt,
     Rearrange,
     Reduce,
     Require,
@@ -283,6 +285,10 @@ def lower(
                 return repeated(node, scope)
             case At():
                 return append("at", [emit(c, scope) for c in node.children])
+            case PutAt():
+                return append("put_at", [emit(c, scope) for c in node.children])
+            case Full():
+                return append("full", (emit(node.value, scope),), shape(node.sort))
             case Var():
                 return scope[node]
             case Call():

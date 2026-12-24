@@ -1,7 +1,7 @@
 """Loops of ``jax.lax`` in captured programs, and prefixes for their invariants."""
 
 from ..array_ops import symbolic
-from ..core import BOOL, REAL, Below, Length, Loop, Unary, Var, While, named
+from ..core import BOOL, REAL, Below, Length, Loop, Mask, Unary, Var, While, named
 from .tracing import _active, _Proxy, _Tape, capturing
 
 # A loop with a literal count is written out, one step after the other.
@@ -34,7 +34,7 @@ def fori_loop(lower, upper, body_fun, init_val):
 
     As ``jax.lax.fori_loop``. In a captured program the bounds are literal
     integers, or 0 and the length of a vector such as ``x.shape[0]``, and the
-    state is a real scalar or a tuple of them.
+    state is a real scalar, an array with named sizes or a tuple of them.
     """
     if not symbolic(upper):
         if _runs_in_jax(lower, upper, init_val):
@@ -63,8 +63,8 @@ def scan(f, init, xs, length=None):
 
     As ``jax.lax.scan``. In a captured program xs is a vector, a matrix, whose
     rows are the steps' x, or a tuple of them. Their sizes are names. The carry
-    is a real scalar or a tuple of them, and y is None, a real scalar or a tuple
-    of them.
+    is a real scalar, an array with named sizes or a tuple of them, and y is None,
+    a real scalar or a tuple of them.
     """
     arrays = _leaves(xs)
     if not any(map(symbolic, arrays)):
@@ -139,13 +139,24 @@ def while_loop(cond_fun, body_fun, init_val):
     return final[0] if single else final
 
 
-def _states(outer, init):
+def _states(outer, init, arrays=False):
     """Whether a loop has one state, its start and the variables of its body."""
     single = not isinstance(init, (tuple, list))
     starts = tuple(map(outer.operand, (init,) if single else init))
-    if not starts or any(e.sort is not REAL for e in starts):
-        raise TypeError("a loop carries a real scalar or a tuple of them")
-    return single, starts, tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
+    check_states(starts, arrays)
+    return single, starts, tuple(Var(f"s{k}", e.sort) for k, e in enumerate(starts))
+
+
+def check_states(starts, arrays):
+    """What a loop can carry: arrays only if it has an index."""
+    if not starts or any(
+        e.sort is not REAL and not (arrays and named(e.sort)) for e in starts
+    ):
+        raise TypeError(
+            "a loop carries a real scalar, an array with named sizes or a tuple of them"
+            if arrays
+            else "a while_loop carries a real scalar or a tuple of them"
+        )
 
 
 def loop_index(stop) -> Below:
@@ -159,7 +170,7 @@ def loop_index(stop) -> Below:
 
 def _loop(outer: _Tape, stop, body, init):
     """Record a loop of body(i, state) = (state, output per step)."""
-    single, starts, states = _states(outer, init)
+    single, starts, states = _states(outer, init, arrays=True)
     tape = _Tape(outer)
     index = Var("i", loop_index(stop))
     held = tuple(_Proxy(tape, s) for s in states)
@@ -188,8 +199,11 @@ class _Prefix:
     """The entries of vectors below an index, such as x[:i] in an invariant.
 
     Arithmetic and functions apply to each entry. A sum is the loop that adds
-    them, so a prefix needs no node of its own.
+    them, so a prefix needs no node of its own. A comparison is one condition:
+    that it holds for every entry.
     """
+
+    __hash__ = None
 
     _axiom_prefix = True
 
@@ -220,7 +234,39 @@ class _Prefix:
         return self._with(args, ops.get(name))
 
     def _axiom_sum(self):
-        return fori_loop(0, self._stop, lambda i, s: s + self._entry(i), 0)
+        def add(i, s):
+            entry = self._entry(i)
+            row = symbolic(entry) and named(entry._var.sort)
+            return s + (entry._axiom_sum() if row else entry)
+
+        return fori_loop(0, self._stop, add, 0)
+
+    def _compare(self, other, combine):
+        each = self._with((self, other), combine)
+
+        def check(i, s):
+            return s, each._entry(i)._axiom_quantify("all")
+
+        tape = self._recorder
+        return _loop(tape, tape.expression(self._stop), check, 0)[1]
+
+    def __eq__(self, other):
+        return self._compare(other, lambda a, b: a == b)
+
+    def __lt__(self, other):
+        return self._compare(other, lambda a, b: a < b)
+
+    def __le__(self, other):
+        return self._compare(other, lambda a, b: a <= b)
+
+    def __gt__(self, other):
+        return self._compare(other, lambda a, b: a > b)
+
+    def __ge__(self, other):
+        return self._compare(other, lambda a, b: a >= b)
+
+    def __ne__(self, other):
+        raise TypeError("prefixes compare with ==, <, <=, > and >=")
 
     def _axiom_length(self):
         # A loop index is a real number in arithmetic.
@@ -306,6 +352,13 @@ def _statement(fn, loop, inputs, sort):
             *(_Proxy(tape, x) for x in inputs),
         )
         parts = tuple(result) if isinstance(result, (tuple, list)) else (result,)
+        # A comparison of whole arrays holds at every entry.
+        parts = tuple(
+            p._axiom_quantify("all")
+            if symbolic(p) and isinstance(p._var.sort, Mask)
+            else p
+            for p in parts
+        )
         combined = parts[0]
         for part in parts[1:]:
             combined = combined & part

@@ -20,6 +20,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Full,
     Get,
     Index,
     Length,
@@ -30,6 +31,7 @@ from ..core import (
     Pointwise,
     Power,
     Put,
+    PutAt,
     Rearrange,
     Transpose,
     Tuple,
@@ -47,8 +49,15 @@ from ..indexing import read as read_entry
 from ..indexing import update as update_entry
 from ..program import Program
 from ..reductions import REDUCTIONS, Reduction
-from ..shapes import SHAPINGS, Shaping, put, record, take
-from .loops import fori_loop, literal_steps, loop_index, scan, while_loop
+from ..shapes import SHAPINGS, Shaping, dims, flatten, nested, put, record, take
+from .loops import (
+    check_states,
+    fori_loop,
+    literal_steps,
+    loop_index,
+    scan,
+    while_loop,
+)
 from .tracing import cond, constant_calls
 
 
@@ -187,7 +196,19 @@ class _Recorded:
         return self._wrap((Get if type(k) is int else At)(self.pair, k))
 
     def _axiom_put(self, k, value):
-        return self._wrap(Put(self.pair, k, self._lift(value)))
+        new = self._lift(value)
+        if type(k) is int:
+            return self._wrap(Put(self.pair, k, new))
+        return self._wrap(PutAt(self.pair, k, new))
+
+    def _axiom_full(self, value):
+        """An array like this one whose every entry is a real."""
+        if isinstance(self.pair, Expr):
+            return self._wrap(Full(self._lift(value), self.pair.sort))
+        value = self._wrap(self._lift(value))
+        return record(
+            lambda x, v: nested((v,) * len(flatten(x)), dims(x)), (self, value)
+        )
 
     def _axiom_update(self, index, name, value):
         if isinstance(self.pair, Expr):
@@ -823,10 +844,9 @@ def _read(fn, parameters, on_call) -> SourceTree:
     def loop(stop, start, body, node):
         """The final state and the outputs per step."""
         init = tuple(scalar(e, node) for e in leaves(start))
-        if any(e.sort is not REAL for e in init):
-            raise TypeError("a loop carries a real scalar or a tuple of them")
+        check_states(init, arrays=True)
         index = Var("i", loop_index(stop))
-        states = tuple(Var(f"s{k}", REAL) for k in range(len(init)))
+        states = tuple(Var(f"s{k}", e.sort) for k, e in enumerate(init))
         bound, value, y = body(index, rebuilt(start, iter(states)))
         if _form(value) != _form(start):
             raise ValueError(f"the step at line {node.lineno} changes the state's form")
@@ -841,6 +861,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
         test, body, init = _loop_arguments(node, 3)
         start = evaluate(init, path + (1,))
         starts = tuple(scalar(e, node) for e in leaves(start))
+        check_states(starts, arrays=False)
         states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
         held = rebuilt(start, iter(states))
         condition = branch(test, (held,), path + (0,))
@@ -904,10 +925,6 @@ def _read(fn, parameters, on_call) -> SourceTree:
             case ast.Call() if on_call is None and _update_call(node) is not None:
                 array, index, name, new = _update_call(node)
                 indices = tuple(entry_index(k, node) for k in index)
-                if any(isinstance(k, Var) for k in indices):
-                    raise ValueError(
-                        f"an update takes literal indices, at line {node.lineno}"
-                    )
                 values = read(array, path + (0,)), read(new, path + (1,))
                 x, v = (Var("operand", e.sort) for e in values)
                 result = update_entry(core(x), indices, name, core(v)).pair
@@ -1291,8 +1308,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             lower, upper, body, init = _loop_arguments(n, 4)
             state = evaluate(init)
             if dry:
-                # The counts are unknown, so read the body once.
-                return apply(body, (0, state))
+                # The counts can be unknown, so read the body once.
+                return apply(body, (_literal_int(lower) or 0, state))
             steps = (_integer(lower, integer), _integer(upper, integer))
             for i in literal_steps(*steps):
                 state = apply(body, (i, state))

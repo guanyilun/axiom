@@ -17,6 +17,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Full,
     Get,
     Length,
     Let,
@@ -27,6 +28,7 @@ from ..core import (
     Power,
     Product,
     Put,
+    PutAt,
     Reduce,
     Require,
     Transpose,
@@ -184,10 +186,15 @@ def evaluate(
                 return value[inside(node.index, value)]
             case Put():
                 value, new = visit(node.arg, scope), visit(node.value, scope)
-                k = inside(node.index, value)
-                if isinstance(value[k], tuple) and not isinstance(new, tuple):
-                    new = (new,) * len(value[k])
-                return (*value[:k], new, *value[k + 1 :])
+                return replaced(value, inside(node.index, value), new)
+            case PutAt():
+                value, k, new = (visit(c, scope) for c in node.children)
+                return replaced(value, k, new)
+            case Full():
+                entry = visit(node.value, scope)
+                for size in reversed(shape_of(node.sort)):
+                    entry = (entry,) * size_of(size)
+                return entry
             case Reduce():
                 return reduced(node, visit(node.arg, scope))
             case Unary(op="neg"):
@@ -211,6 +218,11 @@ def evaluate(
                 return op(a, b) if node.sort is BOOL else _map(op, a, b)
             case _:
                 raise TypeError(f"unsupported exact expression: {type(node).__name__}")
+
+    def replaced(array, k, new):
+        if isinstance(array[k], tuple) and not isinstance(new, tuple):
+            new = (new,) * len(array[k])
+        return (*array[:k], new, *array[k + 1 :])
 
     def inside(k, value):
         if not -len(value) <= k < len(value):
@@ -285,7 +297,7 @@ def evaluate(
             if node.each:
                 found.append(visit(node.output, inner))
             result = visit(node.step, inner)
-            states = result if isinstance(result, tuple) else (result,)
+            states = result if len(node.states) > 1 else (result,)
         if node.each:
             return all(found) if node.sort is BOOL else tuple(found)
         final = dict(zip(node.states, states, strict=True))

@@ -33,6 +33,22 @@ theorem run_mul (k : ℕ) (init : ℝ) (f : ℕ → ℝ → ℝ) (h : ∀ j s, f
   | zero => simp [run_zero]
   | succ k ih => rw [run_succ, h, ih, Finset.prod_range_succ]; ring
 
+/-- A loop that adds a vector per step is a sum at every entry. -/
+theorem run_add_vector {n : ℕ} (k : ℕ) (init : Fin n → ℝ) (f : ℕ → (Fin n → ℝ) → Fin n → ℝ)
+    (h : ∀ j s i, f j s i = s i + f j (fun _ => 0) i) :
+    run k init f = fun i => init i + ∑ j ∈ Finset.range k, f j (fun _ => 0) i := by
+  induction k with
+  | zero => simp [run_zero]
+  | succ k ih => funext i; rw [run_succ, h, ih, Finset.sum_range_succ]; ring
+
+theorem run_add_matrix {n m : ℕ} (k : ℕ) (init : Fin n → Fin m → ℝ)
+    (f : ℕ → (Fin n → Fin m → ℝ) → Fin n → Fin m → ℝ)
+    (h : ∀ j s i l, f j s i l = s i l + f j (fun _ _ => 0) i l) :
+    run k init f = fun i l => init i l + ∑ j ∈ Finset.range k, f j (fun _ _ => 0) i l := by
+  induction k with
+  | zero => simp [run_zero]
+  | succ k ih => funext i l; rw [run_succ, h, ih, Finset.sum_range_succ]; ring
+
 theorem run_congr {α : Type} (k : ℕ) (a b : α) (f g : ℕ → α → α) (hab : a = b)
     (h : ∀ j < k, ∀ s, f j s = g j s) : run k a f = run k b g := by
   subst hab

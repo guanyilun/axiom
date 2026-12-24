@@ -15,6 +15,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Full,
     Get,
     Length,
     Let,
@@ -23,6 +24,7 @@ from ..core import (
     Pointwise,
     Power,
     Put,
+    PutAt,
     Transpose,
     Tuple,
     Unary,
@@ -168,18 +170,29 @@ class _Proxy:
 
     def _axiom_put(self, index, value):
         tape = self._recorder
-        return tape.record(Put(tape.operand(self), index, tape.operand(value)))
+        array, new = tape.operand(self), tape.operand(value)
+        if type(index) is int:
+            return tape.record(Put(array, index, new))
+        return tape.record(PutAt(array, self._loop_index(index), new))
+
+    def _axiom_full(self, value):
+        """An array like this one whose every entry is a real."""
+        tape = self._recorder
+        return tape.record(Full(tape.operand(value), tape.operand(self).sort))
 
     def _axiom_get(self, index):
         tape = self._recorder
         vector = tape.operand(self)
         if type(index) is int:
             return tape.record(Get(vector, index))
+        return tape.record(At(vector, self._loop_index(index)))
+
+    def _loop_index(self, index):
         if not isinstance(index, _Proxy) or not isinstance(index._var.sort, Below):
             raise TypeError(
-                "an array with named sizes is read at a literal index or a loop's index"
+                "an array with named sizes takes a literal index or a loop's index"
             )
-        return tape.record(At(vector, tape.expression(index)))
+        return self._recorder.expression(index)
 
     @property
     def shape(self):
@@ -202,6 +215,8 @@ class _Proxy:
 
     def _condition(self, op, other, reverse=False):
         """A comparison or connective, entrywise when an operand is a vector."""
+        if hasattr(other, "_axiom_prefix"):
+            return NotImplemented
         a, b = self._recorder.operand(self), self._recorder.operand(other)
         if reverse:
             a, b = b, a

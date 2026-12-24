@@ -15,6 +15,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Full,
     Get,
     Length,
     Let,
@@ -25,6 +26,7 @@ from ..core import (
     Power,
     Product,
     Put,
+    PutAt,
     Reduce,
     Require,
     Transpose,
@@ -76,9 +78,19 @@ def _sort(sort):
         return f"{axes} → {'Prop' if isinstance(sort, Mask) else 'ℝ'}"
     if isinstance(sort, Below):
         return "ℕ"
-    if isinstance(sort, Product) and all(s is REAL for s in sort.items):
-        return " × ".join("ℝ" for _ in sort.items)
+    if isinstance(sort, Product):
+        return _states_sort(sort.items)
     raise TypeError("unsupported Lean sort")
+
+
+def _states_sort(sorts) -> str:
+    """The nested pairs of a loop's states."""
+    parts = [_sort(s) for s in sorts]
+    return (
+        parts[0]
+        if len(parts) == 1
+        else " × ".join(f"({p})" if "→" in p else p for p in parts)
+    )
 
 
 def _bound(sort) -> list[str]:
@@ -115,7 +127,7 @@ def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ..
     inner = {**env, node.index: k, **state_terms(node.states, s)}
     stop = env[node.stop] if isinstance(node.stop, Var) else size_text(node.stop.size)
     init = ", ".join(_term(e, env, depth) for e in node.init)
-    kind = " × ".join("ℝ" for _ in node.states)
+    kind = _states_sort(s.sort for s in node.states)
     step = _term(node.step, inner, depth + 1)
     return (
         stop,
@@ -129,7 +141,7 @@ def while_terms(node: While, env, depth: int = 0) -> tuple[str, ...]:
     """A loop's condition, initial state, step function and state type."""
     s = f"s{depth}"
     inner = {**env, **state_terms(node.states, s)}
-    kind = " × ".join("ℝ" for _ in node.states)
+    kind = _states_sort(s.sort for s in node.states)
     init = ", ".join(_term(e, env, depth) for e in node.init)
     condition, step = (
         f"(fun ({s} : {kind}) => {_term(e, inner, depth + 1)})"
@@ -182,6 +194,12 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return child(arg)
         return f"(({child(arg)}) {'i j'[: 2 * len(shape_of(arg.sort)) - 1]})"
 
+    def new_row(node):
+        """What an update stores: a real stored in a row is each of its entries."""
+        new = child(node.value)
+        row = isinstance(node.arg.sort, Matrix) and node.value.sort is REAL
+        return f"(fun _ => {new})" if row else new
+
     match node:
         case Var():
             if node not in env:
@@ -231,10 +249,14 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Get():
             return f"(AxiomLoop.get {child(node.arg)} {_position(node)})"
         case Put():
-            new = child(node.value)
-            if isinstance(node.arg.sort, Matrix) and node.value.sort is REAL:
-                new = f"(fun _ => {new})"
-            return f"(AxiomIndex.put {child(node.arg)} {_position(node)} {new})"
+            return (
+                f"(AxiomIndex.put {child(node.arg)} {_position(node)} {new_row(node)})"
+            )
+        case PutAt():
+            array, index = child(node.arg), child(node.index)
+            return f"(AxiomIndex.put {array} {index} {new_row(node)})"
+        case Full():
+            return _entries(node.sort, child(node.value))
         case Reduce():
             return _reduce(node, child(node.arg))
         case Unary(op="neg") if named(node.sort):

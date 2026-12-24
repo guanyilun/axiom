@@ -354,7 +354,7 @@ class Capture(unittest.TestCase):
             f"lax.fori_loop(0, {n}, lambda i, s: s + x[i + 1], 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s + c[i], 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s + anp.sum(x[:i]), 0)",
-            f"lax.fori_loop(0, {n}, lambda i, s: s, x)",
+            f"lax.fori_loop(0, {n}, lambda i, s: s, x > 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: x, 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: (s, s), 0)",
             f"lax.fori_loop(0, {n}, lambda i, s: s, (0, 0))[2]",

@@ -153,6 +153,34 @@ REDUCTIONS = {
             ("anp.norm(x)", "anp.sum(x)", None, {"UNKNOWN"}),
         ],
     },
+    "full_like": {
+        "call": "anp.dot(x, anp.full_like(x, c))",
+        "points": [((F(1), F(-2), F(6)), F(3), F(15)), ((), F(3), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * anp.size(x)", "anp.sum(anp.full_like(x, c))", None, {"PROVED"}),
+            ("x + c", "x + anp.full_like(x, c)", None, {"PROVED"}),
+            ("c * x", "anp.full_like(x, c)", None, {"UNKNOWN"}),
+        ],
+    },
+    "zeros_like": {
+        "call": "anp.sum(x + anp.zeros_like(x))",
+        "points": [((F(1), F(-2)), F(0), F(-1)), ((), F(0), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("x", "x + anp.zeros_like(x)", None, {"PROVED"}),
+            ("x", "anp.zeros_like(x)", None, {"UNKNOWN"}),
+        ],
+    },
+    "ones_like": {
+        "call": "anp.dot(x, anp.ones_like(x))",
+        "points": [((F(1), F(-2)), F(0), F(-1)), ((), F(0), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.sum(x)", "x @ anp.ones_like(x)", None, {"PROVED"}),
+            ("anp.size(x)", "x @ anp.ones_like(x)", None, {"UNKNOWN"}),
+        ],
+    },
     "ptp": {
         "call": "anp.ptp(x)",
         "points": [((F(1), F(-2), F(6)), F(0), F(8)), ((F(3),), F(0), F(0))],

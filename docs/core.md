@@ -80,12 +80,14 @@ its condition at all entries. `condition(op, a, b)` chooses between
 only the branch p selects, so its obligations are `p → D(a)` and `¬p → D(b)`.
 `Loop(index, states, stop, init, step, output)` runs `step` for each index
 below `stop`, which is the `Length` of an axis with a named size or the index of
-an enclosing loop, and returns `output` of the final states. With `each=True` it
+an enclosing loop, and returns `output` of the final states. A state is a real or an
+array with named sizes. With `each=True` it
 returns `output` at the start of every step instead: a vector, or for a predicate
 whether it holds at all steps. The obligations of `step` are stated that way.
 `At(x, index)` is an entry of a vector or a row of a matrix. The index has sort
-`Below(size)`, which must name the size of the axis it reads. `Unary("real",
-index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
+`Below(size)`, which must name the size of the axis it reads.
+`PutAt(x, index, value)` replaces that entry or row. `Full(value, sort)` is the
+array with named sizes whose every entry is one real. `Unary("real", index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
 fixed-size array from entries of its operands, all of which are evaluated.
 `Length(array, axis=0)` is the size of an axis as a real. `Get(array, index)` and
 `Put(array, index, value)` read and replace the entry of a vector or the row of a

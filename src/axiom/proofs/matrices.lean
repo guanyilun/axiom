@@ -11,6 +11,8 @@ def mulVec (A : Fin m → Fin n → ℝ) (x : Fin n → ℝ) : Fin m → ℝ :=
 /-- The transpose. -/
 def T (A : Fin m → Fin n → ℝ) : Fin n → Fin m → ℝ := fun i j => A j i
 
+theorem T_eq (A : Fin m → Fin n → ℝ) : T A = fun i j => A j i := rfl
+
 theorem T_apply (A : Fin m → Fin n → ℝ) (i : Fin n) (j : Fin m) : T A i j = A j i := rfl
 
 theorem T_T (A : Fin m → Fin n → ℝ) : T (T A) = A := rfl
