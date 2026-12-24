@@ -23,16 +23,14 @@ A shape is a pair `(dims, symmetric)` with the following constructors.
 
 - `Real`: `dims = ()`, not symmetric.
 - `Vector[n]`: `dims = (n,)`. `n` is either a positive Python integer or the
-  symbol `"n"`. All symbolic vector lengths use the same length variable and it is
-  universally quantified over the natural numbers; `n = 0` is not excluded by
-  this type alone (operations requiring entries may still impose their own shape).
-- `Matrix[m, n]`: `dims = (m, n)`. Both dimensions must be positive Python
-  integers; matrices are not symbolic in this API.
+  name of a size, an identifier such as `"n"`.
+- `Matrix[m, n]`: `dims = (m, n)`. Both dimensions are positive Python
+  integers, or both are names of sizes.
 - `SymmetricMatrix[n]`: `dims = (n, n)`, symmetric. `n` must be a positive
   Python integer; symbolic symmetric matrices are not admitted.
 
-Any other `dims` value, including zero, negative or symbolic matrix dimensions,
-is rejected before verification. Counts must be positive integers; booleans
+Any other `dims` value, including zero or negative dimensions, is rejected before
+verification. Counts must be positive integers; booleans
 are not integers for this purpose. An annotation may be written as a shape
 object or as one of the supported postponed annotation strings. Annotation
 strings are parsed as data, never evaluated.
@@ -155,7 +153,12 @@ comparisons by swapping operands. Each part of a conjunctive precondition is
 a separate hypothesis. `or` and `not` are unsupported. Traced conditions join
 comparisons with `&`, as NumPy does.
 
-In a captured program, and in source programs over vectors of length `n`, a
+A size is a positive integer or a name, as in `ax.Vector["n"]` and
+`ax.Matrix["m", "n"]`. A claim with names holds for every choice of natural
+numbers for them, including 0, with equal names equal. A matrix has two names or
+two integers. Shapes must agree by name, and only scalars broadcast.
+
+In a captured program, and in source programs over arrays with named sizes, a
 comparison of vectors gives one truth value per entry, and a scalar operand is
 compared with every entry. `&`, `|` and `~` act per entry. `anp.all` of a
 condition holds when every entry satisfies it, so it holds for `n = 0`;

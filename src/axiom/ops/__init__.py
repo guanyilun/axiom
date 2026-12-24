@@ -178,14 +178,18 @@ class Composite:
     def evaluate(self, *args):
         """Exact value at tuples of exact reals and exact scalars."""
         from ..backends.exact import evaluate
-        from ..core import Var, Vector
+        from ..core import Matrix, Var, Vector
         from ..frontends.tracing import capture
 
         dynamic = [k for k in range(len(args)) if k not in self.static]
-        inputs = tuple(
-            Var(f"a{k}", Vector("n") if isinstance(args[k], tuple | list) else REAL)
-            for k in dynamic
-        )
+
+        def sort(value):
+            if not isinstance(value, tuple | list):
+                return REAL
+            rows = value and isinstance(value[0], tuple | list)
+            return Matrix("m", "n") if rows else Vector("n")
+
+        inputs = tuple(Var(f"a{k}", sort(args[k])) for k in dynamic)
 
         def run(*values):
             full = list(args)
@@ -194,10 +198,13 @@ class Composite:
             return self.define(*full)
 
         program = capture(run, inputs)
-        values = (
-            tuple(args[k]) if isinstance(args[k], tuple | list) else args[k]
-            for k in dynamic
-        )
+
+        def frozen(value):
+            if isinstance(value, tuple | list):
+                return tuple(map(frozen, value))
+            return value
+
+        values = (frozen(args[k]) for k in dynamic)
         return evaluate(program.body, dict(zip(inputs, values, strict=True)))
 
 

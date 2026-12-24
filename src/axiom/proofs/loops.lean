@@ -4,8 +4,8 @@ namespace AxiomLoop
 def run {α : Type} (k : ℕ) (init : α) (f : ℕ → α → α) : α :=
   Nat.rec init (fun j s => f j s) k
 
-/-- Entry k of a vector, for k below its length. -/
-noncomputable def get {n : ℕ} (x : Fin n → ℝ) (k : ℕ) : ℝ :=
+/-- Entry k of a vector or row k of a matrix, for k below its length. -/
+def get {α : Type} [Zero α] {n : ℕ} (x : Fin n → α) (k : ℕ) : α :=
   if h : k < n then x ⟨k, h⟩ else 0
 
 theorem run_zero {α : Type} (init : α) (f : ℕ → α → α) : run 0 init f = init := rfl
@@ -13,9 +13,10 @@ theorem run_zero {α : Type} (init : α) (f : ℕ → α → α) : run 0 init f 
 theorem run_succ {α : Type} (k : ℕ) (init : α) (f : ℕ → α → α) :
     run (k + 1) init f = f k (run k init f) := rfl
 
-theorem get_fin {n : ℕ} (x : Fin n → ℝ) (i : Fin n) : get x i = x i := by simp [get]
+theorem get_fin {α : Type} [Zero α] {n : ℕ} (x : Fin n → α) (i : Fin n) : get x i = x i := by simp [get]
 
-theorem get_lt {n : ℕ} (x : Fin n → ℝ) (k : ℕ) (h : k < n) : get x k = x ⟨k, h⟩ := by
+theorem get_lt {α : Type} [Zero α] {n : ℕ} (x : Fin n → α) (k : ℕ) (h : k < n) :
+    get x k = x ⟨k, h⟩ := by
   simp [get, h]
 
 /-- A loop that adds a term per step is a sum. -/

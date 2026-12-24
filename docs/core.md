@@ -42,7 +42,7 @@ today. Partial operands are retained when cancellation would erase their checks.
 | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
 | `core/predicates.py` | Symbolic integers and named predicates of operator contracts |
 | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
-| `core/loops.py` | Loops over the entries of vectors of length n |
+| `core/loops.py` | Loops over an axis of arrays with named sizes |
 | `core/arrays.py` | Literal indexing, rearranged entries, transposes, calls and tuples of source programs |
 | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
 
@@ -72,20 +72,23 @@ Use `Var(name, sort)`, `Constant(value, sort=REAL)`, `Unary(op, arg)`,
 and `Quantifier(kind, var, body)`. `Pointwise(name, args)` applies a function
 registered in `axiom.ops`, such as `sqrt` or `where`, entrywise; its
 definedness conditions come from the function's domain. `Entrywise(op, a, b)`
-compares vectors, or connects conditions, at each entry. Its sort is `Mask`,
+compares arrays, or connects conditions, at each entry. Its sort is `Mask`,
 which no real operation accepts. `Unary("all", mask)` and `Unary("any", mask)`
 turn a mask into one predicate, and a partial function of a vector requires
 its condition at all entries. `condition(op, a, b)` chooses between
 `Entrywise` and the scalar `Binary` from the operands. `Cond(p, a, b)` evaluates
 only the branch p selects, so its obligations are `p → D(a)` and `¬p → D(b)`.
-`Loop(index, states, stop, init, step, output)` runs `step` once per entry of the
-vector `stop`, or up to the index of an enclosing loop, and returns `output` of
-the final states. With `each=True` it returns `output` at the start of every step
-instead: a vector, or for a predicate whether it holds at all steps, which is how
-the obligations of `step` are stated. `At(x, index)` is an entry at a loop's
-index, and `Unary("real", index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a fixed-size array from
-entries of its operands, all of which are evaluated. `Length(vector)` is a
-vector's length as a real. All are expressions. Predicates have sort
+`Loop(index, states, stop, init, step, output)` runs `step` for each index
+below `stop`, which is the `Length` of an axis with a named size or the index of
+an enclosing loop, and returns `output` of the final states. With `each=True` it
+returns `output` at the start of every step instead: a vector, or for a predicate
+whether it holds at all steps. The obligations of `step` are stated that way.
+`At(x, index)` is an entry of a vector or a row of a matrix. The index has sort
+`Below(size)`, which must name the size of the axis it reads. `Unary("real",
+index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
+fixed-size array from entries of its operands, all of which are evaluated.
+`Length(array, axis=0)` is the size of an axis as a real. All are expressions.
+Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.
 

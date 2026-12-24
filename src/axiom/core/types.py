@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Literal
 
 
 class Scalar(Enum):
@@ -14,43 +13,62 @@ class Scalar(Enum):
 REAL, INT, BOOL = Scalar
 
 
-def _dimension(n: int) -> None:
+def _dimension(n: int | str) -> None:
+    """A positive size, or the name of a size that may be any natural number."""
+    if isinstance(n, str) and n.isidentifier():
+        return
     if type(n) is not int or n <= 0:
-        raise TypeError("expected a positive fixed dimension")
+        raise TypeError("expected a positive fixed dimension or the name of a size")
 
 
 @dataclass(frozen=True)
 class Vector:
-    length: int | Literal["n"]
+    length: int | str
 
     def __post_init__(self):
-        if self.length != "n":
-            _dimension(self.length)
+        _dimension(self.length)
 
 
 @dataclass(frozen=True)
 class Mask:
     """A truth value per entry of a vector, such as x > 0.
 
-    A sort of its own, so whatever accepts real vectors rejects it.
+    A sort of its own, so whatever accepts real vectors rejects it. A matrix
+    has one truth value per entry too, with its number of columns in ``cols``.
     """
 
-    length: int | Literal["n"]
+    length: int | str
+    cols: int | str | None = None
 
     def __post_init__(self):
-        if self.length != "n":
-            _dimension(self.length)
+        _dimension(self.length)
+        if self.cols is not None:
+            _dimension(self.cols)
+
+
+@dataclass(frozen=True)
+class Below:
+    """Natural numbers below a named size: the index of a loop over it."""
+
+    size: str
+
+    def __post_init__(self):
+        if not isinstance(self.size, str):
+            raise TypeError("expected the name of a size")
+        _dimension(self.size)
 
 
 @dataclass(frozen=True)
 class Matrix:
-    rows: int
-    cols: int
+    rows: int | str
+    cols: int | str
     symmetric: bool = False
 
     def __post_init__(self):
         _dimension(self.rows)
         _dimension(self.cols)
+        if isinstance(self.rows, str) != isinstance(self.cols, str):
+            raise TypeError("a matrix has two fixed sizes or two named ones")
         if type(self.symmetric) is not bool or (
             self.symmetric and self.rows != self.cols
         ):
@@ -114,7 +132,29 @@ class Product:
     items: tuple
 
 
-Sort = Scalar | Vector | Mask | Matrix | Random | Linear | Product
+Sort = Scalar | Vector | Mask | Matrix | Below | Random | Linear | Product
+
+
+def named(sort: Sort) -> bool:
+    """Whether this is a real array whose sizes are names."""
+    return isinstance(sort, Vector | Matrix) and isinstance(shape_of(sort)[0], str)
+
+
+def array_of(shape: tuple) -> "Vector | Matrix":
+    return Vector(*shape) if len(shape) == 1 else Matrix(*shape)
+
+
+def size_names(sorts) -> tuple[str, ...]:
+    """The named sizes of these sorts, in order of appearance."""
+    return tuple(
+        dict.fromkeys(
+            d
+            for s in sorts
+            if isinstance(s, Vector | Matrix | Mask)
+            for d in shape_of(s)
+            if isinstance(d, str)
+        )
+    )
 
 
 def arithmetic(left: Sort, right: Sort) -> Sort:
@@ -205,8 +245,10 @@ def shape_of(sort) -> tuple:
     """Spaces of an operator as (codomain, domain), or array dimensions."""
     if isinstance(sort, Linear):
         return (sort.codomain, sort.domain)
-    if isinstance(sort, Vector | Mask):
+    if isinstance(sort, Vector) or (isinstance(sort, Mask) and sort.cols is None):
         return (sort.length,)
+    if isinstance(sort, Mask):
+        return (sort.length, sort.cols)
     if isinstance(sort, Matrix):
         return (sort.rows, sort.cols)
     if isinstance(sort, Product):
@@ -220,7 +262,7 @@ def sort_named(kind: str, shape: tuple = ()) -> Sort:
         return {v: k for k, v in _KINDS.items()}[kind]
     if kind == "operator":
         return Linear(*shape)
-    if kind == "mask" and len(shape) == 1:
+    if kind == "mask" and len(shape) in (1, 2):
         return Mask(*shape)
     if kind == "array" and len(shape) == 1:
         return Vector(*shape)

@@ -20,7 +20,7 @@ class Architecture(unittest.TestCase):
             "predicates": {"expressions", "types"},
             "operators": {"expressions", "predicates", "types"},
             "arrays": {"expressions", "types"},
-            "loops": {"expressions", "types"},
+            "loops": {"arrays", "expressions", "types"},
             "bindings": {"arrays", "expressions", "loops", "traversal", "types"},
             "obligations": {
                 "arrays",

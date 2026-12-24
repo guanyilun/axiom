@@ -11,6 +11,7 @@ from .types import (
     BOOL,
     INT,
     REAL,
+    Below,
     Mask,
     Matrix,
     ProbabilitySpace,
@@ -19,7 +20,9 @@ from .types import (
     Sort,
     Vector,
     arithmetic,
+    array_of,
     matmul,
+    shape_of,
 )
 
 
@@ -135,12 +138,7 @@ class Binary(Expr):
         elif self.op == "div" and (
             b is REAL
             and (a is REAL or isinstance(a, Random) and a.value is REAL)
-            or _fixed(a)
-            and (b is REAL or _fixed(b))
-            or a is REAL
-            and _fixed(b)
-            or Vector("n") in (a, b)
-            and all(s is REAL or s == Vector("n") for s in (a, b))
+            or all(s is REAL or isinstance(s, Vector | Matrix) for s in (a, b))
         ):
             # Arrays divide entrywise. Denominators are never random.
             result = arithmetic(a, b)
@@ -160,13 +158,9 @@ class Binary(Expr):
         return self.op in ("and", "or", "implies") and sort is BOOL
 
 
-def _fixed(sort: Sort) -> bool:
-    return isinstance(sort, Matrix) or isinstance(sort, Vector) and sort.length != "n"
-
-
 @dataclass(frozen=True)
 class Entrywise(Expr):
-    """A comparison, or a connective of conditions, at each entry of vectors.
+    """A comparison, or a connective of conditions, at each entry of arrays.
 
     The result is a Mask. Scalar operands apply to every entry. ``Binary``
     compares whole values instead: its "eq" of two vectors is one predicate.
@@ -185,24 +179,24 @@ class Entrywise(Expr):
         self._inherit_space(*self.children)
         sorts = (self.left.sort, self.right.sort)
         if self.op in ("eq", "ne", "lt", "le"):
-            scalar, array = REAL, Vector
+            scalar, array = REAL, Vector | Matrix
         elif self.op in ("and", "or"):
             scalar, array = BOOL, Mask
         else:
             raise TypeError(f"unknown entrywise operation {self.op}")
-        lengths = {s.length for s in sorts if isinstance(s, array)}
-        if len(lengths) != 1 or any(
+        shapes = {shape_of(s) for s in sorts if isinstance(s, array)}
+        if len(shapes) != 1 or any(
             s is not scalar and not isinstance(s, array) for s in sorts
         ):
             raise TypeError(f"invalid entrywise {self.op} operands: {sorts}")
-        object.__setattr__(self, "sort", Mask(lengths.pop()))
+        object.__setattr__(self, "sort", Mask(*shapes.pop()))
 
 
 def condition(op: str, left: Expr, right: Expr) -> Expr:
-    """Compare or connect as NumPy does: per entry when an operand is a vector."""
+    """Compare or connect as NumPy does: per entry when an operand is an array."""
     if op in ("gt", "ge"):
         op, left, right = {"gt": "lt", "ge": "le"}[op], right, left
-    if any(isinstance(e.sort, Vector | Mask) for e in (left, right)):
+    if any(isinstance(e.sort, Vector | Matrix | Mask) for e in (left, right)):
         return Entrywise(op, left, right)
     return Binary(op, left, right)
 
@@ -265,7 +259,7 @@ class Unary(Expr):
         elif self.op in ("all", "any") and isinstance(a, Mask):
             # Over no entries, all holds and any does not.
             result = BOOL
-        elif self.op == "real" and a is INT:
+        elif self.op == "real" and isinstance(a, Below):
             # A loop index in arithmetic.
             result = REAL
         else:
@@ -303,10 +297,10 @@ class Pointwise(Expr):
             if arg.sort is param:
                 continue
             if param is REAL and isinstance(arg.sort, Vector | Matrix):
-                shapes.add(arg.sort)
+                shapes.add(array_of(shape_of(arg.sort)))
                 continue
             if param is BOOL and isinstance(arg.sort, Mask):
-                shapes.add(Vector(arg.sort.length))
+                shapes.add(array_of(shape_of(arg.sort)))
                 continue
             raise TypeError(f"invalid {self.name} operand: {arg.sort}")
         if len(shapes) > 1:

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..core import BOOL, REAL, Constant, Expr, Vector, free_vars, obligations
+from ..core import BOOL, REAL, Constant, Expr, free_vars, named, obligations
 from ..program import Program
 
 UNRESTRICTED = Constant(True, BOOL)
@@ -20,11 +20,12 @@ class ExactStep:
     def __post_init__(self):
         if self.source.inputs != self.target.inputs:
             raise ValueError("rewrite must preserve input identities and order")
-        supported = (REAL, Vector("n"))
-        if any(x.sort not in supported for x in self.source.inputs):
+        if any(x.sort is not REAL and not named(x.sort) for x in self.source.inputs):
             raise TypeError("expected real scalar or symbolic vector inputs")
+        result = self.source.body.sort
         if (
-            self.source.body.sort not in supported
+            result is not REAL
+            and not named(result)
             or self.target.body.sort != self.source.body.sort
         ):
             raise TypeError("expected matching scalar or symbolic vector results")

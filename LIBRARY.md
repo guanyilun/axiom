@@ -493,9 +493,44 @@ entry, so without the guard the result is `UNKNOWN`. `where` still evaluates
 both branches: `anp.where(x > 0, anp.log(x), 0)` needs every entry of `x` to be
 positive.
 
-Programs with conditions per entry or branches may use inputs of sort `Real` and `Vector["n"]`. They cannot yet
+Programs with conditions per entry or branches may use inputs of sort `Real` and arrays with named sizes, such as `Vector["n"]`. They cannot yet
 call other `@ax.spec` or `@ax.implements` functions, take `ensures=` or be used
 in an `ax.Theorem`, and arrays of fixed size have no conditions per entry.
+
+## Use matrices and several sizes
+
+A name stands for a size that can be any natural number, including 0. Equal
+names mean equal sizes, so products and sums check their shapes:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def misfit(A: ax.Matrix["m", "n"], x: ax.Vector["n"], y: ax.Vector["m"]):
+    return anp.sum((A @ x - y) ** 2)
+
+
+@ax.implements(misfit)
+def expanded(A, x, y):
+    return x @ (A.T @ (A @ x)) - 2 * (y @ (A @ x)) + y @ y
+
+
+print(ax.verify(expanded).status)  # PROVED
+```
+
+Matrices have `@`, `.T`, `.shape`, arithmetic and functions per entry, and
+conditions such as `anp.all(A > 0)`. A loop over `A.shape[0]` reads the row `A[i]`
+or, with a second loop, the entry `A[i, j]`; `lax.scan` over a matrix passes one
+row per step. An index of one size cannot read an axis of another, which would be
+out of range.
+
+- A matrix has two named sizes or two fixed ones, not one of each.
+- Shapes do not broadcast, except scalars. Reductions along one axis, such as
+  `anp.sum(A, axis=0)`, are not available.
+- Symmetric matrices and the linear algebra of operators, such as inverses, do not
+  mix with named sizes. Use operator contracts for those.
 
 ## Prove a loop
 
@@ -549,7 +584,7 @@ never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
   rejected, because JAX replaces an index out of range by the nearest valid one.
 - A loop carries real scalars, not vectors. Each step must be defined, so `1 / x[i]`
   needs a guard such as `anp.all(x != 0)`.
-- `scan` runs over a vector of length `n` or a tuple of them. Each output per
+- `scan` runs over an array with named sizes or a tuple of them. Each output per
   step is a vector.
 - A loop with literal bounds, such as `lax.fori_loop(0, 3, body, x)`, is written out.
   This works for arrays of fixed size too, where `a[i + 1]` is allowed, up to 1000
@@ -581,7 +616,7 @@ def joined(a, M):
 
 Sizes, axes, shifts and slice bounds are literals, and results have one or two
 dimensions. `diff` takes first differences along the last axis. Captured
-programs and vectors of length `n` do not have these functions.
+programs and arrays with named sizes do not have these functions.
 
 ## Evaluate one branch
 

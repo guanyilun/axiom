@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .. import ops
-from ..core import Vector
+from ..core import named
 from ..lean import Report, run_lean
 from ..transforms.exact import UNRESTRICTED, ExactStep
 from .lean import (
@@ -16,6 +16,7 @@ from .lean import (
     entrywise_proofs,
     function_proofs,
     imports_for,
+    matrix_proofs,
     with_function_imports,
 )
 
@@ -42,7 +43,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
     params, args = binders(inputs)
     parts = [imports_for(inputs)]
     vector_proof = ""
-    if any(isinstance(x.sort, Vector) for x in inputs):
+    if any(named(x.sort) for x in inputs):
         parts.append("import Mathlib.Tactic.Ring\n")
         vector_proof = (
             """
@@ -77,6 +78,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
             + function_proofs(text)
             + branch_proofs(text)
             + entrywise_proofs(text)
+            + matrix_proofs(text)
         )
         parts.append(f"""
 theorem edge{i} {params} (hg : G{i}.result{args}) :

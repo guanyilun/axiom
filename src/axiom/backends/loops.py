@@ -9,7 +9,6 @@ others. Lean proves every invariant, so a wrong one only fails the proof.
 
 from .. import ops
 from ..core import (
-    INT,
     REAL,
     At,
     Binary,
@@ -18,12 +17,16 @@ from ..core import (
     Length,
     Let,
     Loop,
+    Matrix,
     Pointwise,
     Power,
     Unary,
     Var,
     Vector,
+    named,
     rebuild,
+    shape_of,
+    size_names,
     substitute,
     walk,
 )
@@ -39,11 +42,10 @@ from .lean import (
     function_proofs,
     imports_for,
     loop_terms,
+    matrix_proofs,
     state_terms,
     with_function_imports,
 )
-
-_VECTOR = Vector("n")
 
 # Sums and products for loops, then sums over the entries of a vector.
 _CLOSE = "simp (disch := (intros; ring1)) only [AxiomLoop.run_add, AxiomLoop.run_mul{}]"
@@ -97,22 +99,46 @@ class _NoPrefix(Exception):
 def _entry(expr: Expr, index: Var, stop: Var) -> Expr:
     """The entry of an elementwise expression at an index."""
     if expr.sort is REAL:
-        return _cut(expr, stop)
+        return _cut(expr, stop) if _reads(expr, stop) else expr
     if isinstance(expr, Var):
         return At(expr, index)
-    if isinstance(expr, Binary | Unary | Power | Pointwise) and expr.sort == _VECTOR:
+    product = isinstance(expr, Binary) and expr.op == "matmul"
+    if product and isinstance(expr.left.sort, Matrix):
+        # Row i of a product is row i of its first factor times the second.
+        return Binary("matmul", _entry(expr.left, index, stop), expr.right)
+    elementwise = isinstance(expr, Binary | Unary | Power | Pointwise)
+    if elementwise and named(expr.sort) and not product:
         return rebuild(expr, tuple(_entry(c, index, stop) for c in expr.children))
     raise _NoPrefix
 
 
+def _reads(expr: Expr, stop: Var) -> bool:
+    """Whether the loop's axis occurs in the expression."""
+    return stop.sort.size in size_names(node.sort for node in walk(expr))
+
+
 def _cut(expr: Expr, stop: Var) -> Expr:
     """A scalar expression of the entries below stop in place of all of them."""
+    size = stop.sort.size
+    if not _reads(expr, stop):
+        return expr
     match expr:
-        case Unary(op="sum"):
-            j, total = Var("j", INT), Var("total", REAL)
-            step = Binary("add", total, _entry(expr.arg, j, stop))
+        case Unary(op="sum") | Binary(op="matmul"):
+            j, total = Var("j", stop.sort), Var("total", REAL)
+            if isinstance(expr, Unary):
+                if shape_of(expr.arg.sort)[0] != size:
+                    raise _NoPrefix
+                entry = _entry(expr.arg, j, stop)
+                entry = entry if entry.sort is REAL else Unary("sum", entry)
+            else:
+                if expr.left.sort != Vector(size):
+                    raise _NoPrefix
+                entry = Binary(
+                    "mul", _entry(expr.left, j, stop), _entry(expr.right, j, stop)
+                )
+            step = Binary("add", total, entry)
             return Loop(j, (total,), stop, (Constant(0),), step, total)
-        case Length():
+        case Length() if expr.size == size:
             return Unary("real", stop)
         case Var() | Constant() if expr.sort is REAL:
             return expr
@@ -127,7 +153,7 @@ def _claimed(loop: Loop, reference: Expr):
     """The invariant that the state is the reference on the entries so far."""
     if len(loop.states) != 1 or reference.sort is not REAL:
         return None
-    index, state = Var("k", INT), Var("s", REAL)
+    index, state = Var("k", loop.index.sort), Var("s", REAL)
     try:
         value = _cut(_inline(reference), index)
     except _NoPrefix:
@@ -154,7 +180,7 @@ def _statement(name, loop, env, invariant, text) -> str:
     try dsimp only at *
     try {_STEP} at h ⊢
     try simp only [AxiomLoop.get_lt _ k hk] at h ⊢
-    have hkn : ((k : ℝ) + 1) ≤ (n : ℝ) := by exact_mod_cast hk
+    have hkn : ((k : ℝ) + 1) ≤ (({stop} : ℕ) : ℝ) := by exact_mod_cast hk
     rcases Nat.eq_zero_or_pos k with hk0 | hk0
     · subst hk0
       first
@@ -231,6 +257,7 @@ def _attempt(chosen, text) -> str:
     """A proof that uses these invariants."""
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
     names = [f"inv{i}" for i in range(len(chosen))]
+    stops = [loop_terms(loop, env)[0] for loop, env, _ in chosen]
     stated = [
         _statement(name, loop, env, invariant, text)
         for name, (loop, env, invariant) in zip(names, chosen, strict=True)
@@ -238,7 +265,10 @@ def _attempt(chosen, text) -> str:
 
     def at(count, bound):
         """The invariants after this many steps."""
-        return "".join(f"have e_{m} := {m} {count} {bound}; " for m in names)
+        return "".join(
+            f"have e_{m} := {m} {count or stop} {bound}; "
+            for m, stop in zip(names, stops, strict=True)
+        )
 
     entries = f"(try {_FORMS} at *) <;> (try dsimp only at *)"
     closers = (
@@ -249,13 +279,14 @@ def _attempt(chosen, text) -> str:
         f" | (funext i; {SUM_ALGEBRA})"
         f" | (apply Finset.sum_congr rfl; intro i _; {SUM_ALGEBRA})"
         f"{function_proofs(text)}{branch_proofs(text)}{entrywise_proofs(text)}"
+        f"{matrix_proofs(text)}"
         " | (apply AxiomLoop.run_congr <;> intros <;> ring1)"
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"
         f" | (funext i; {grind}) | (simp_all <;> grind) | {grind}"
     )
     last, each = "", ""
     if names:
-        final = at("n", "le_rfl")
+        final = at(None, "le_rfl")
         rewrite = ", ".join(f"e_{m}" for m in names)
         last = (
             f" | ({final}{entries} <;> first | assumption | linarith | {grind}"
@@ -273,7 +304,7 @@ def _attempt(chosen, text) -> str:
     defined = (
         f"((try dsimp only at *) <;> (try {_FORMS} at *) <;>"
         " (repeat' apply And.intro) <;> first | trivial | assumption"
-        f"{each} | (intro i; first | positivity | {grind}) | {domain})"
+        f"{each} | (intros; first | positivity | {grind}) | {domain})"
     )
     value = f"(first{last} | ({entries} <;> first | {closers}))"
     lines = ["try dsimp only at *", *stated]
