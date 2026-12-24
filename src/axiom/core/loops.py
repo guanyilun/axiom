@@ -1,4 +1,7 @@
-"""Loops over an axis of arrays whose sizes are names, and loops with a condition."""
+"""Loops over an axis of arrays whose sizes are names, and loops with a condition.
+
+Also reads and updates at a loop's index, which is always in range.
+"""
 
 from dataclasses import dataclass
 from functools import cached_property
@@ -31,18 +34,47 @@ class At(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.arg, self.index)
-        if not named(self.arg.sort) or not isinstance(self.index.sort, Below):
-            raise TypeError("expected an array with named sizes and a loop index")
-        size = shape_of(self.arg.sort)[0]
-        if self.index.sort.size != size:
-            raise TypeError(
-                f"an index below {self.index.sort.size} can leave an axis of size {size}"
-            )
+        _inside(self.arg.sort, self.index.sort)
+
+
+@dataclass(frozen=True)
+class PutAt(Expr):
+    """The array with the entry or row at a loop's index replaced. A real fills
+    a whole row."""
+
+    arg: Expr
+    index: Expr
+    value: Expr
+
+    @property
+    def sort(self):
+        return self.arg.sort
+
+    @property
+    def children(self):
+        return self.arg, self.index, self.value
+
+    def __post_init__(self):
+        self._inherit_space(self.arg, self.index, self.value)
+        _inside(self.arg.sort, self.index.sort)
+        row = At(self.arg, self.index).sort
+        if self.value.sort not in (REAL, row):
+            raise TypeError(f"expected {row} or a real, not {self.value.sort}")
+
+
+def _inside(array, index):
+    if not named(array) or not isinstance(index, Below):
+        raise TypeError("expected an array with named sizes and a loop index")
+    size = shape_of(array)[0]
+    if index.size != size:
+        raise TypeError(f"an index below {index.size} can leave an axis of size {size}")
 
 
 @dataclass(frozen=True)
 class Loop(Expr):
     """Steps index = 0, 1, ... below a bound, each computing the next states.
+
+    A state is a real or an array with named sizes.
 
     ``stop`` is the length of an axis with a named size, or the index of an
     enclosing loop. ``step`` gives the next state, or a tuple of them.
@@ -73,14 +105,16 @@ class Loop(Expr):
         if not isinstance(size, str) or self.index.sort != Below(size):
             raise TypeError("a loop's index is below the size the loop runs to")
         sorts = tuple(s.sort for s in self.states)
-        if not sorts or any(s is not REAL for s in sorts):
-            raise TypeError("a loop carries real scalars")
+        if not sorts or any(s is not REAL and not named(s) for s in sorts):
+            raise TypeError("a loop carries reals and arrays with named sizes")
         if tuple(e.sort for e in self.init) != sorts:
-            raise TypeError("a loop starts from one real scalar per state")
-        if self.step.sort != (REAL if len(sorts) == 1 else Product(sorts)):
+            raise TypeError("a loop starts from one value of each state's sort")
+        if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
-        if self.output.sort is not REAL and self.output.sort is not BOOL:
-            raise TypeError("a loop returns real scalars")
+        if self.output.sort not in (REAL, BOOL) and (
+            self.each or not named(self.output.sort)
+        ):
+            raise TypeError("a loop returns reals or, at the end, an array")
         if self.each and self.output.sort is REAL and isinstance(self.stop, Var):
             raise TypeError("one value per step requires a loop over a vector")
         outside = [self.stop, *self.init] + ([] if self.each else [self.output])

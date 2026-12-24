@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Get, Index, Length, Put, Reduce, Transpose, Tuple
+from .arrays import Full, Get, Index, Length, Put, Reduce, Transpose, Tuple
 from .expressions import (
     Binary,
     Cond,
@@ -16,7 +16,7 @@ from .expressions import (
     Unary,
     Var,
 )
-from .loops import At, Loop, While
+from .loops import At, Loop, PutAt, While
 from .traversal import sort_of
 from .types import BOOL
 
@@ -102,6 +102,10 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return replace(expr, body=a)
         case At(), (a, b):
             return At(a, b)
+        case PutAt(), (a, b, c):
+            return PutAt(a, b, c)
+        case Full(), (a,):
+            return replace(expr, value=a)
         case While(), (condition, *init, step, output):
             return replace(
                 expr, condition=condition, init=tuple(init), step=step, output=output

@@ -175,7 +175,11 @@ class Claims:
             "invariant": self.INVARIANTS.get(name),
             "decreases": self.DECREASES.get(name),
         }
-        return {k: eval(v, {"anp": anp}) for k, v in given.items() if v is not None}
+        return {
+            k: eval(v, {"anp": anp, "lax": lax})
+            for k, v in given.items()
+            if v is not None
+        }
 
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_claims(self):

@@ -2,6 +2,7 @@
 
 from .arrays import (
     Apply,
+    Full,
     Get,
     Index,
     Length,
@@ -35,7 +36,7 @@ from .expressions import (
     Var,
     condition,
 )
-from .loops import At, Loop, While
+from .loops import At, Loop, PutAt, While
 from .obligations import obligations
 from .operators import (
     Entry,
@@ -93,6 +94,7 @@ __all__ = [
     "Entry",
     "Entrywise",
     "Expr",
+    "Full",
     "Function",
     "Get",
     "Index",
@@ -111,6 +113,7 @@ __all__ = [
     "ProbabilitySpace",
     "Product",
     "Put",
+    "PutAt",
     "Quantifier",
     "Random",
     "Rearrange",

@@ -195,6 +195,11 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = operands[0][step.literal]
             elif op == "at":
                 value = operands[0][operands[1]]
+            elif op == "put_at":
+                array, k, new = operands
+                value = array.at[k].set(new)
+            elif op == "full":
+                value = jnp.full(step.literal, operands[0], dtype=dtype)
             elif op == "real":
                 value = jnp.asarray(operands[0], dtype=dtype)
             elif op == "sum":

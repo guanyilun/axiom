@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .arrays import Get, Index, Length, Put, Rearrange, Reduce, Transpose, Tuple
+from .arrays import Full, Get, Index, Length, Put, Rearrange, Reduce, Transpose, Tuple
 from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
@@ -18,7 +18,7 @@ from .expressions import (
     Var,
     condition,
 )
-from .loops import At, Loop, While
+from .loops import At, Loop, PutAt, While
 from .traversal import fold
 from .types import BOOL, REAL, Mask, Matrix, Vector, named
 
@@ -71,7 +71,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
             replace(expr, output=Constant(True, BOOL), kind="stops"),
             *(replace(expr, output=check) for check in output),
         )
-    if isinstance(expr, At | Tuple):
+    if isinstance(expr, At | PutAt | Full | Tuple):
         # A loop's index stays below the length of every vector.
         return tuple(check for checks in children for check in checks)
     if isinstance(expr, Require):

@@ -180,6 +180,23 @@ class Put(Expr):
         object.__setattr__(self, "sort", self.arg.sort)
 
 
+@dataclass(frozen=True)
+class Full(Expr):
+    """The array with named sizes whose every entry is one real."""
+
+    value: Expr
+    sort: Sort
+
+    @property
+    def children(self):
+        return (self.value,)
+
+    def __post_init__(self):
+        self._inherit_space(self.value)
+        if self.value.sort is not REAL or not named(self.sort):
+            raise TypeError("expected a real and the sort of an array with named sizes")
+
+
 def _row(sort: Sort, index) -> Sort:
     if not isinstance(sort, Vector | Matrix) or not named(sort):
         raise TypeError(f"expected an array with named sizes, not {sort}")

@@ -4,7 +4,8 @@ A loop that adds a term or multiplies by a factor per step becomes a sum or a
 product. Other loops need an invariant: a condition on the index and the
 states that holds before every step. One candidate comes from the reference,
 with its sums and lengths cut to the entries read so far. The caller can state
-others. Lean proves every invariant, so a wrong one only fails the proof.
+others. A loop that replaces one entry of an array per step becomes the array of
+the new entries. Lean proves every invariant, so a wrong one only fails the proof.
 Loops with a condition must also stop; see ``while_loops``.
 """
 
@@ -21,6 +22,8 @@ from ..core import (
     Matrix,
     Pointwise,
     Power,
+    PutAt,
+    Tuple,
     Unary,
     Var,
     Vector,
@@ -48,12 +51,16 @@ from .lean import (
     loop_terms,
     matrix_proofs,
     reduction_proofs,
+    size_text,
     state_terms,
     with_function_imports,
 )
 
 # Sums and products for loops, then sums over the entries of a vector.
-_CLOSE = "simp (disch := (intros; ring1)) only [AxiomLoop.run_add, AxiomLoop.run_mul{}]"
+_CLOSE = (
+    "simp (disch := (intros; ring1)) only [AxiomLoop.run_add, AxiomLoop.run_mul,"
+    " AxiomLoop.run_add_vector, AxiomLoop.run_add_matrix{}]"
+)
 _FORMS = _CLOSE.format(
     ", AxiomLoop.forall_lt, Finset.sum_range, Finset.prod_range, AxiomLoop.get_fin,"
     " zero_add, one_mul"
@@ -62,6 +69,28 @@ _FORMS = _CLOSE.format(
 _STEP = _CLOSE.format(
     ", Finset.sum_range_succ, Finset.prod_range_succ, Nat.cast_add, Nat.cast_one"
 )
+# Loops that add or multiply inside an invariant about arrays.
+_SUMS = "AxiomLoop.run_add, AxiomLoop.run_mul"
+
+
+def _fill(text: str) -> str:
+    """Rewrite loops whose step j replaces entry, row or column j, from what it
+    was at the start."""
+    if "AxiomIndex.put" not in text:
+        return ""
+    columns = ", AxiomMatrix.T_eq" if "AxiomMatrix." in text else ""
+    replaces = (
+        f"(intro j s hj hs; (try dsimp only [AxiomLoop.run_zero{columns}] at hs ⊢);"
+        " simp only [hs, AxiomIndex.get_put_eq, hj, and_self, ite_true])"
+    )
+    unfold = f"(try simp only [{columns[2:]}] at *) <;> " if columns else ""
+    return (
+        f"{unfold}(try simp (disch := first | exact le_rfl"
+        f" | exact Nat.le_of_lt (Fin.is_lt _) | {replaces}) only"
+        " [AxiomLoop.forall_lt, AxiomIndex.run_fill, AxiomIndex.run_fill_columns,"
+        " AxiomIndex.run_fill_to, Fin.is_lt, ite_true, lt_self_iff_false, ite_false,"
+        " AxiomLoop.get_fin, AxiomIndex.put_self] at *) <;> "
+    )
 
 
 def found(expr: Expr) -> bool:
@@ -151,7 +180,9 @@ def _cut(expr: Expr, stop: Var) -> Expr:
 
 def _claimed(loop: Loop | While, reference: Expr):
     """The invariant that the state is the reference on the entries so far."""
-    if isinstance(loop, While) or len(loop.states) != 1 or reference.sort is not REAL:
+    if isinstance(loop, While) or [s.sort for s in loop.states] != [REAL]:
+        return None
+    if reference.sort is not REAL:
         return None
     index, state = Var("k", loop.index.sort), Var("s", REAL)
     try:
@@ -161,11 +192,97 @@ def _claimed(loop: Loop | While, reference: Expr):
     return index, (state,), Binary("eq", state, value)
 
 
+def _unwritten(loop: Loop, env) -> list[str]:
+    """Which entries before step k are still those at the start: those from k on
+    in an array where each step replaces the entry at its own index."""
+    step, bound = loop.step, {}
+    while isinstance(step, Let):
+        bound[step.var] = step.value
+        step = step.body
+
+    def value(expr):
+        while expr in bound:
+            expr = bound[expr]
+        return expr
+
+    held = state_terms(loop.states, "s")
+    results = step.items if isinstance(step, Tuple) else (step,)
+    found = []
+    for state, start, new in zip(loop.states, loop.init, results, strict=True):
+        new = value(new)
+        if (
+            isinstance(new, PutAt)
+            and value(new.arg) is state
+            and value(new.index) is loop.index
+        ):
+            size = size_text(shape_of(state.sort)[0])
+            found.append(
+                f"(∀ j : Fin {size}, k ≤ (j : ℕ) →"
+                f" {held[state]} j = {_term(start, env)} j)"
+            )
+    return found
+
+
+def _over_arrays(name, loop, env, claim, text) -> str:
+    """An invariant about arrays: by cases on whether an entry is the one the
+    step replaces, was replaced earlier or is still to come."""
+    stop, init, step, kind = loop_terms(loop, env)
+    claim = " ∧ ".join([claim, *_unwritten(loop, env)])
+    grind = _grind(ops.lemmas_for(text))
+    sums = "AxiomIndex.sum_upto, AxiomIndex.prod_upto"
+    more = (
+        "Finset.sum_range_succ, Finset.prod_range_succ, Nat.cast_add, Nat.cast_one,"
+        " Finset.sum_range_zero, Finset.prod_range_zero, Nat.cast_zero, zero_add, one_mul"
+    )
+    close = f"first | (simp_all <;> done) | {grind} | (field_simp at * <;> {grind})"
+    # Entries of an expression as that expression of entries, also inside sums.
+    side = "first | omega | exact lt_trans (Fin.is_lt _) (by omega)"
+    close = (
+        f"first | {close} | (simp (disch := ({side})) only [Finset.sum_range,"
+        f" Finset.prod_range, AxiomLoop.get_lt, ← sq] at h ⊢ <;> {close})"
+    )
+    return f"""have {name} := AxiomLoop.run_induct (fun (k : ℕ) (s : {kind}) => {claim})
+  {stop} {init} {step}
+  (by
+    try dsimp only at *
+    (repeat' apply And.intro) <;> first
+    | (intro j hj; exact absurd hj (Nat.not_lt_zero _))
+    | (intro j _; rfl)
+    | (simp [AxiomLoop.run_zero] <;> done)
+    | (simp only [AxiomLoop.run_zero, Nat.cast_zero] <;> first | positivity | {grind})
+    | (simp_all [AxiomLoop.run_zero] <;> done))
+  (by
+    intro k hk s h
+    try dsimp only at *
+    try simp (disch := (intros; ring1)) only [{sums}, {_SUMS}] at h ⊢
+    (repeat' apply And.intro) <;> first
+    | (intro j hj
+       have hjn : j < {stop} := by omega
+       rcases Nat.lt_or_ge j k with hjk | hjk
+       · have hne : j ≠ k := by omega
+         simp only [AxiomIndex.get_put_eq, hne, false_and, ite_false] <;> ({close})
+       · have he : j = k := by omega
+         subst he
+         simp only [AxiomIndex.get_put_eq, hk, and_self, ite_true] at h ⊢ <;>
+         (try simp only [AxiomLoop.get_lt _ j hk, {more}] at h ⊢) <;> ({close}))
+    | (intro j hj
+       have hne : (j : ℕ) ≠ k := by omega
+       simp only [AxiomIndex.put, hne, ite_false]
+       exact h.2 j (by omega))
+    | (intro j hj
+       have hne : (j : ℕ) ≠ k := by omega
+       simp only [AxiomIndex.put, hne, ite_false] <;> ({close}))
+    | ((try simp only [AxiomLoop.get_lt _ k hk, {more}] at h ⊢) <;>
+        ({close})))"""
+
+
 def _statement(name, loop, env, invariant, text) -> str:
     """One invariant of one loop, proved by induction."""
     index, states, condition = invariant
     stop, init, step, kind = loop_terms(loop, env)
     claim = _term(condition, {**env, index: "k", **state_terms(states, "s")}, 1)
+    if any(s.sort is not REAL for s in states):
+        return _over_arrays(name, loop, env, claim, text)
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
     return f"""have {name} := AxiomLoop.run_induct (fun (k : ℕ) (s : {kind}) => {claim})
   {stop} {init} {step}
@@ -322,7 +439,8 @@ def _attempt(chosen, text, conditional=()) -> str:
             for m, stop in zip(names, stops, strict=True)
         )
 
-    entries = f"(try {_FORMS} at *) <;> (try dsimp only at *)"
+    fill = _fill(text)
+    entries = f"{fill}(try {_FORMS} at *) <;> (try dsimp only at *)"
     closers = (
         "rfl | assumption | ring1 | (funext i; ring1)"
         " | (apply Finset.sum_congr rfl; intro i _; ring1)"
@@ -336,6 +454,19 @@ def _attempt(chosen, text, conditional=()) -> str:
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"
         f" | (funext i; {grind}) | (simp_all <;> grind) | {grind}"
     )
+    if "AxiomLoop.run" in text and "→ ℝ) => " in text:
+        # A loop that carries an array, now a sum at each entry.
+        products = (
+            "AxiomMatrix.mulVec, AxiomMatrix.T_eq, " if "AxiomMatrix." in text else ""
+        )
+        closers += (
+            " | ((first | (funext i j) | (funext i) | skip) <;>"
+            f" (try simp only [{products}zero_mul, zero_add]) <;>"
+            " first | rfl | ring1 | (apply Finset.sum_congr rfl; intro _ _; ring1)"
+            " | (split_ifs with hs <;>"
+            " first | rfl | ring1 | exact absurd (by positivity) hs)"
+            f" | {SUM_ALGEBRA})"
+        )
     last, each = "", ""
     if names:
         final = at(None, "le_rfl")
@@ -347,7 +478,23 @@ def _attempt(chosen, text, conditional=()) -> str:
             f" | (funext i; {at('i', 'i.isLt.le')}{entries} <;> first | assumption"
             f" | linarith | {grind})"
         )
+        if any(s.sort is not REAL for loop, _, _ in chosen for s in loop.states):
+            known = (
+                "simp only [AxiomLoop.forall_lt, AxiomLoop.get_fin, Fin.is_lt,"
+                " forall_true_left] at *"
+            )
+            last += (
+                f" | ({final}(try dsimp only at *); (try {known});"
+                f" first | (simp only [{rewrite}] <;> done)"
+                f" | (funext i j; first | (simp_all <;> done) | {grind})"
+                f" | (funext i; first | (simp_all <;> done) | {grind})"
+                f" | (simp only [{rewrite}] <;> first | ring1 | {SUM_ALGEBRA})"
+                f" | (simp_all <;> done) | {grind})"
+            )
         each = (
+            f" | (intro i; {at('i', 'i.isLt.le')}(try dsimp only at *);"
+            f" simp only [{rewrite}] <;> first | positivity"
+            " | (apply ne_of_gt; positivity))"
             f" | (intro i; {at('i', 'i.isLt.le')}{entries} <;>"
             f" first | positivity | linarith | {grind} | nlinarith)"
             f" | ({final}{entries} <;> first | positivity | linarith | {grind})"
@@ -369,7 +516,7 @@ def _attempt(chosen, text, conditional=()) -> str:
         )
     domain = domain_tactic(ops.lemmas_for(text), text)
     defined = (
-        f"((try dsimp only at *) <;> (try {_FORMS} at *) <;>"
+        f"((try dsimp only at *) <;> {fill}(try {_FORMS} at *) <;>"
         " (repeat' apply And.intro) <;> first | trivial | assumption"
         f"{each} | (intros; first | positivity | {grind}) | {domain})"
     )
