@@ -765,16 +765,17 @@ class Layers(unittest.TestCase):
                     if c is not None
                 )
                 self.assertEqual(obligations(node), expected)
-            # Vectors of length n take only total functions (no condition per entry).
+            # On a vector of length n the condition holds at every entry.
             symbolic = tuple(
                 Var("v", Vector("n")) if p is REAL else Var("b", p) for p in fn.params
             )
             placeholders = tuple(Var(f"t{k}", p) for k, p in enumerate(fn.params))
-            if fn.domain(*placeholders) is None:
-                self.assertEqual(Pointwise(name, symbolic).sort, Vector("n"))
-            else:
-                with self.assertRaises(TypeError):
-                    Pointwise(name, symbolic)
+            node = Pointwise(name, symbolic)
+            self.assertEqual(node.sort, Vector("n"))
+            total = fn.domain(*placeholders) is None
+            self.assertEqual(
+                [c.op for c in obligations(node)], [] if total else ["all"]
+            )
             with self.assertRaises(TypeError):
                 Pointwise(name, (Var("x", REAL),) * (len(fn.params) + 1))
 

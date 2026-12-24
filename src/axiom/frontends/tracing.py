@@ -11,11 +11,13 @@ from ..core import (
     Expr,
     Length,
     Let,
+    Mask,
     Pointwise,
     Power,
     Unary,
     Var,
     Vector,
+    condition,
 )
 from ..program import Program, validate_inputs
 
@@ -87,6 +89,13 @@ class _Proxy:
             a, b = b, a
         return self._tape.record(Binary(op, a, b))
 
+    def _condition(self, op, other, reverse=False):
+        """A comparison or connective, entrywise when an operand is a vector."""
+        a, b = self._tape.operand(self), self._tape.operand(other)
+        if reverse:
+            a, b = b, a
+        return self._tape.record(condition(op, a, b))
+
     def __add__(self, other):
         return self._binary("add", other)
 
@@ -117,13 +126,18 @@ class _Proxy:
     def _axiom_sum(self):
         return self._tape.record(Unary("sum", self._tape.operand(self)))
 
+    def _axiom_quantify(self, op):
+        if self._var.sort is BOOL:
+            return self
+        return self._tape.record(Unary(op, self._tape.operand(self)))
+
     def _axiom_length(self):
         return self._tape.record(Length(self._tape.operand(self)))
 
     def _axiom_apply(self, name, args):
         """Record a registered function such as ``anp.sqrt`` on these arguments."""
         operands = tuple(map(self._tape.operand, args))
-        if any(a.sort not in (REAL, BOOL, Vector("n")) for a in operands):
+        if any(a.sort not in (REAL, BOOL, Vector("n"), Mask("n")) for a in operands):
             # Captured programs apply functions to scalars and vectors of length n.
             raise TypeError(f"{name} expects scalars or vectors of length n")
         return self._tape.record(Pointwise(name, operands))
@@ -145,28 +159,37 @@ class _Proxy:
 
     def __and__(self, other):
         """Both conditions, as NumPy writes (a > 0) & (b > 0)."""
-        return self._binary("and", other)
+        return self._condition("and", other)
 
     def __rand__(self, other):
-        return self._binary("and", other, True)
+        return self._condition("and", other, True)
+
+    def __or__(self, other):
+        return self._condition("or", other)
+
+    def __ror__(self, other):
+        return self._condition("or", other, True)
+
+    def __invert__(self):
+        return self._tape.record(Unary("not", self._tape.operand(self)))
 
     def __eq__(self, other):
-        return self._binary("eq", other)
+        return self._condition("eq", other)
 
     def __ne__(self, other):
-        return self._binary("ne", other)
+        return self._condition("ne", other)
 
     def __lt__(self, other):
-        return self._binary("lt", other)
+        return self._condition("lt", other)
 
     def __le__(self, other):
-        return self._binary("le", other)
+        return self._condition("le", other)
 
     def __gt__(self, other):
-        return self._binary("lt", other, True)
+        return self._condition("lt", other, True)
 
     def __ge__(self, other):
-        return self._binary("le", other, True)
+        return self._condition("le", other, True)
 
 
 def capture(fn, inputs: tuple[Var, ...]) -> Program:

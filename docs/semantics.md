@@ -147,7 +147,19 @@ Source-backed real predicates accept comparisons using `>`, `>=`, `<`, `<=`,
 componentwise comparisons. The translator may normalize greater-than
 comparisons by swapping operands. Each part of a conjunctive precondition is
 a separate hypothesis. `or` and `not` are unsupported. Traced conditions join
-comparisons with `&`, as NumPy does. In the separate traced operator and
+comparisons with `&`, as NumPy does.
+
+In a captured program, and in source programs over vectors of length `n`, a
+comparison of vectors gives one truth value per entry, and a scalar operand is
+compared with every entry. `&`, `|` and `~` act per entry. `anp.all` of a
+condition holds when every entry satisfies it, so it holds for `n = 0`;
+`anp.any` holds when some entry does, so it fails for `n = 0`. A guard must be
+one truth value: write `anp.all(x > 0)`, not `x > 0`. A partial function of a
+vector, such as `anp.log(x)` or `c / x`, is defined when its condition holds at
+every entry. `where` evaluates both branches, so each must be defined at every
+entry whichever is selected.
+
+In the separate traced operator and
 integer contract APIs use `ax.equal` for an equality predicate.
 
 The equality goal of an implementation check is pointwise equality between the

@@ -1,6 +1,8 @@
 """Shape-preserving operations for fixed-size Lean expressions."""
 
 import ast
+from builtins import all as builtins_all
+from builtins import any as builtins_any
 from builtins import sum as builtins_sum
 
 
@@ -81,8 +83,8 @@ def reduce_sum(a):
 def symbolic(value) -> bool:
     """Whether a frontend is recording operations on this value.
 
-    Symbolic values provide _axiom_sum, _axiom_apply(name, args) and
-    _axiom_length, and record arithmetic through Python's operators.
+    Symbolic values provide _axiom_sum, _axiom_quantify(op),
+    _axiom_apply(name, args) and _axiom_length, and record arithmetic through Python's operators.
     """
     return hasattr(value, "_axiom_sum")
 
@@ -92,6 +94,58 @@ def size(values):
     if symbolic(values):
         return values._axiom_length()
     return len(values)
+
+
+def _quantify(op, builtin, conditions):
+    if symbolic(conditions):
+        return conditions._axiom_quantify(op)
+    if isinstance(conditions, (list, tuple)):
+        return builtin(conditions)
+    import numpy as np
+
+    return getattr(np, op)(conditions)
+
+
+def all(conditions):
+    """Whether a condition holds at every entry; true of no entries."""
+    return _quantify("all", builtins_all, conditions)
+
+
+def any(conditions):
+    """Whether a condition holds at some entry; false of no entries."""
+    return _quantify("any", builtins_any, conditions)
+
+
+def _logical(name, define, args):
+    if builtins_any(symbolic(a) for a in args):
+        return define(*args)
+    import numpy as np
+
+    return getattr(np, name)(*args)
+
+
+def logical_and(a, b):
+    """Both conditions, entrywise on vectors; also written a & b."""
+    return _logical("logical_and", lambda a, b: a & b, (a, b))
+
+
+def logical_or(a, b):
+    """At least one condition, entrywise on vectors; also written a | b."""
+    return _logical("logical_or", lambda a, b: a | b, (a, b))
+
+
+def logical_not(a):
+    """The opposite condition, entrywise on vectors; also written ~a."""
+    return _logical("logical_not", lambda a: ~a, (a,))
+
+
+def logical_xor(a, b):
+    """Exactly one of two conditions, entrywise on vectors."""
+    return _logical("logical_xor", lambda a, b: (a | b) & ~(a & b), (a, b))
+
+
+# Conditions and reductions both source readers and captures record.
+CONDITIONS = (all, any, logical_and, logical_or, logical_not, logical_xor)
 
 
 def sum(values):
@@ -107,7 +161,7 @@ def sum(values):
     if not values:
         return 0
     if isinstance(values[0], (list, tuple)):
-        if any(not isinstance(row, (list, tuple)) for row in values):
+        if builtins_any(not isinstance(row, (list, tuple)) for row in values):
             raise ValueError("ragged matrix")
         widths = {len(row) for row in values}
         if len(widths) != 1:

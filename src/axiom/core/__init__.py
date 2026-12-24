@@ -11,7 +11,18 @@ from .bindings import (
 )
 from .elementwise import Function, function
 from .elementwise import register as register_function
-from .expressions import Binary, Constant, Expr, Pointwise, Power, Require, Unary, Var
+from .expressions import (
+    Binary,
+    Constant,
+    Entrywise,
+    Expr,
+    Pointwise,
+    Power,
+    Require,
+    Unary,
+    Var,
+    condition,
+)
 from .obligations import obligations
 from .operators import (
     Entry,
@@ -36,6 +47,7 @@ from .types import (
     REAL,
     DirectSum,
     Linear,
+    Mask,
     Matrix,
     ProbabilitySpace,
     Product,
@@ -59,6 +71,7 @@ __all__ = [
     "Constant",
     "DirectSum",
     "Entry",
+    "Entrywise",
     "Expr",
     "Function",
     "Index",
@@ -67,6 +80,7 @@ __all__ = [
     "Let",
     "Linear",
     "LinearOperator",
+    "Mask",
     "Matrix",
     "Operator",
     "Pointwise",
@@ -86,6 +100,7 @@ __all__ = [
     "Var",
     "Vector",
     "columns",
+    "condition",
     "diagonal",
     "fold",
     "free_vars",

@@ -11,6 +11,7 @@ from .types import (
     BOOL,
     INT,
     REAL,
+    Mask,
     Matrix,
     ProbabilitySpace,
     Random,
@@ -138,11 +139,10 @@ class Binary(Expr):
             and (b is REAL or _fixed(b))
             or a is REAL
             and _fixed(b)
-            or a == Vector("n")
-            and b is REAL
+            or Vector("n") in (a, b)
+            and all(s is REAL or s == Vector("n") for s in (a, b))
         ):
-            # Fixed-size arrays divide entrywise, and a vector of any length
-            # divides by a scalar. Denominators are never random.
+            # Arrays divide entrywise. Denominators are never random.
             result = arithmetic(a, b)
         elif self.op == "matmul":
             result = matmul(a, b)
@@ -160,18 +160,56 @@ class Binary(Expr):
         return self.op in ("and", "or", "implies") and sort is BOOL
 
 
-def _total(fn) -> bool:
-    """Whether a registered function is defined at every argument."""
-    return fn.domain(*(Var(f"t{k}", p) for k, p in enumerate(fn.params))) is None
-
-
 def _fixed(sort: Sort) -> bool:
     return isinstance(sort, Matrix) or isinstance(sort, Vector) and sort.length != "n"
 
 
 @dataclass(frozen=True)
+class Entrywise(Expr):
+    """A comparison, or a connective of conditions, at each entry of vectors.
+
+    The result is a Mask. Scalar operands apply to every entry. ``Binary``
+    compares whole values instead: its "eq" of two vectors is one predicate.
+    """
+
+    op: Literal["eq", "ne", "lt", "le", "and", "or"]
+    left: Expr
+    right: Expr
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return self.left, self.right
+
+    def __post_init__(self):
+        self._inherit_space(*self.children)
+        sorts = (self.left.sort, self.right.sort)
+        if self.op in ("eq", "ne", "lt", "le"):
+            scalar, array = REAL, Vector
+        elif self.op in ("and", "or"):
+            scalar, array = BOOL, Mask
+        else:
+            raise TypeError(f"unknown entrywise operation {self.op}")
+        lengths = {s.length for s in sorts if isinstance(s, array)}
+        if len(lengths) != 1 or any(
+            s is not scalar and not isinstance(s, array) for s in sorts
+        ):
+            raise TypeError(f"invalid entrywise {self.op} operands: {sorts}")
+        object.__setattr__(self, "sort", Mask(lengths.pop()))
+
+
+def condition(op: str, left: Expr, right: Expr) -> Expr:
+    """Compare or connect as NumPy does: per entry when an operand is a vector."""
+    if op in ("gt", "ge"):
+        op, left, right = {"gt": "lt", "ge": "le"}[op], right, left
+    if any(isinstance(e.sort, Vector | Mask) for e in (left, right)):
+        return Entrywise(op, left, right)
+    return Binary(op, left, right)
+
+
+@dataclass(frozen=True)
 class Unary(Expr):
-    op: Literal["sum", "expect", "integrable", "neg", "not"]
+    op: Literal["sum", "expect", "integrable", "neg", "not", "all", "any"]
     arg: Expr
     sort: Sort = field(init=False)
 
@@ -190,9 +228,12 @@ class Unary(Expr):
             result = a.value
         elif self.op == "integrable" and isinstance(a, Random):
             result = BOOL
-        elif self.op == "neg" and a is not BOOL:
+        elif self.op in ("neg", "not") and (
+            (a is BOOL or isinstance(a, Mask)) == (self.op == "not")
+        ):
             result = a
-        elif self.op == "not" and a is BOOL:
+        elif self.op in ("all", "any") and isinstance(a, Mask):
+            # Over no entries, all holds and any does not.
             result = BOOL
         else:
             raise TypeError(f"invalid {self.op} operand: {a}")
@@ -203,9 +244,10 @@ class Unary(Expr):
 class Pointwise(Expr):
     """A registered function, such as sqrt or where, applied entrywise.
 
-    Each argument has its parameter's scalar sort, or for a real parameter a
-    fixed-size array. Array arguments share one shape, which is the result's;
-    scalar arguments apply to every entry.
+    Each argument has its parameter's scalar sort, or is an array of that
+    sort: a real vector or fixed-size matrix, or a mask for a condition. Array
+    arguments share one shape, which is the result's; scalar arguments apply
+    to every entry.
     """
 
     name: str
@@ -227,18 +269,12 @@ class Pointwise(Expr):
         for arg, param in zip(self.args, fn.params, strict=True):
             if arg.sort is param:
                 continue
-            if param is REAL and _fixed(arg.sort):
+            if param is REAL and isinstance(arg.sort, Vector | Matrix):
                 shapes.add(arg.sort)
                 continue
-            if param is REAL and arg.sort == Vector("n"):
-                # A condition at each of n entries is not expressible yet, so
-                # only total functions apply to vectors of symbolic length.
-                if _total(fn):
-                    shapes.add(arg.sort)
-                    continue
-                raise TypeError(
-                    f"{self.name} of a vector of length n needs a total function"
-                )
+            if param is BOOL and isinstance(arg.sort, Mask):
+                shapes.add(Vector(arg.sort.length))
+                continue
             raise TypeError(f"invalid {self.name} operand: {arg.sort}")
         if len(shapes) > 1:
             raise TypeError(f"{self.name} operands have different shapes")

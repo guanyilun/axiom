@@ -390,7 +390,8 @@ Available now: `abs`, `exp`, `sin`, `cos`, `maximum`, `minimum` (total),
 `sqrt` (domain `x ≥ 0`), `log` (domain `x > 0`) and `where(c, a, b)`. As in
 NumPy, `where` evaluates both branches, so both must be defined: a guard on
 `c` does not excuse `sqrt(x)` in the branch it does not select. Its condition
-is one scalar comparison. Real arguments may be fixed-size arrays of one
+is one scalar comparison, or for vectors of length `n` a
+[comparison per entry](#put-conditions-on-every-entry). Real arguments may be fixed-size arrays of one
 shape, mixed with scalars, and apply entrywise. Each function is one module in
 `src/axiom/ops/` that gives its Lean name, imports, domain, exact value, NumPy
 and JAX names and runtime check; `tests/test_ops.py` holds its reference points
@@ -459,6 +460,42 @@ clears the length from denominators. It also proves the definedness of `std`
 (`0 ≤ var(x)`), since a sum of squares is nonnegative.
 `tests/test_reductions.py` holds each reduction's reference values and Lean
 claims.
+
+## Put conditions on every entry
+
+On vectors of length `n`, comparisons give one truth value per entry. Combine
+them with `&`, `|`, `~` or `anp.logical_and`, `logical_or`, `logical_not` and
+`logical_xor`, select with `anp.where`, and reduce them with `anp.all` and
+`anp.any`. A guard is one truth value, so it uses `all` or `any`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def positive(x, y):
+    return anp.all(x > 0) & anp.all(y > 0)
+
+
+@ax.spec
+def log_likelihood(x: ax.Vector["n"], y: ax.Vector["n"]):
+    return anp.sum(anp.log(x)) + anp.sum(anp.log(y))
+
+
+@ax.implements(log_likelihood, requires=positive)
+def of_products(x, y):
+    return anp.sum(anp.log(x * y))
+```
+
+`ax.verify(of_products)` proves this for every `n`. A function with a domain,
+such as `log`, `sqrt` or division by a vector, needs its condition at every
+entry, so without the guard the result is `UNKNOWN`. `where` still evaluates
+both branches: `anp.where(x > 0, anp.log(x), 0)` needs every entry of `x` to be
+positive.
+
+These programs may use inputs of sort `Real` and `Vector["n"]`. They cannot yet
+call other `@ax.spec` or `@ax.implements` functions, take `ensures=` or be used
+in an `ax.Theorem`, and arrays of fixed size have no conditions per entry.
 
 ## Derive a conditional rounding bound
 

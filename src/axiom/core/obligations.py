@@ -1,11 +1,22 @@
 """Definedness is computed from the tree, including strict evaluation and scope."""
 
 from .arrays import Index, Length
-from .bindings import Let, Quantifier
+from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
-from .expressions import Binary, Constant, Expr, Pointwise, Power, Require, Unary, Var
+from .expressions import (
+    Binary,
+    Constant,
+    Entrywise,
+    Expr,
+    Pointwise,
+    Power,
+    Require,
+    Unary,
+    Var,
+    condition,
+)
 from .traversal import fold
-from .types import REAL, Matrix, Vector
+from .types import BOOL, REAL, Mask, Matrix, Vector
 
 
 def obligations(expr: Expr) -> tuple[Expr, ...]:
@@ -29,8 +40,11 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
     if isinstance(expr, Binary):
         checks = children[0] + children[1]
         if expr.op == "div":
-            return (*checks, Binary("ne", expr.right, Constant(0)))
+            nonzero = condition("ne", expr.right, Constant(0))
+            return (*checks, _everywhere(nonzero))
         return checks
+    if isinstance(expr, Entrywise):
+        return children[0] + children[1]
     if isinstance(expr, Power | Length):
         return children[0]
     if isinstance(expr, Unary):
@@ -45,13 +59,42 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
     raise TypeError("no definedness rule for this expression")
 
 
+def _everywhere(predicate: Expr) -> Expr:
+    """One predicate from a condition per entry."""
+    return Unary("all", predicate) if isinstance(predicate.sort, Mask) else predicate
+
+
+def _lift(expr: Expr, arrays: dict) -> Expr:
+    """Put vectors in place of scalar variables, so conditions hold per entry."""
+
+    def step(node, children):
+        if isinstance(node, Var):
+            return arrays.get(node, node)
+        if isinstance(node, Binary) and node.sort is BOOL:
+            return condition(node.op, *children)
+        return rebuild(node, children)
+
+    return fold(expr, step)
+
+
 def _entrywise(domain, expr: Pointwise) -> tuple[Expr, ...]:
     """A function's condition on scalar arguments, or at each array entry."""
     sort = expr.sort
     if sort is REAL:
         indices = (None,)
     elif sort == Vector("n"):
-        return ()  # only total functions apply to vectors of length n
+        # State the condition on scalars, then at every entry at once.
+        entries = tuple(
+            Var(f"t{k}", BOOL if isinstance(a.sort, Mask) else REAL)
+            if a.sort is not BOOL and a.sort is not REAL
+            else a
+            for k, a in enumerate(expr.args)
+        )
+        scalar = domain(*entries)
+        if scalar is None:
+            return ()
+        arrays = {t: a for t, a in zip(entries, expr.args, strict=True) if t is not a}
+        return (_everywhere(_lift(scalar, arrays)),)
     elif isinstance(sort, Vector):
         indices = tuple(range(sort.length))
     elif isinstance(sort, Matrix):

@@ -10,6 +10,7 @@ from .lean import (
     binders,
     definitions,
     domain_tactic,
+    entrywise_proofs,
     function_proofs,
     imports_for,
     with_function_imports,
@@ -74,7 +75,7 @@ def composed(step, names):
     # Facts of the functions in the programs, for definedness and the value.
     text = "".join(parts) + conditions + definitions(step.target.body, inputs)
     domain_alt = f" | {domain_tactic(ops.lemmas_for(text))}"
-    sums += function_proofs(text)
+    sums += function_proofs(text) + entrywise_proofs(text)
     parts.append(f"""
 namespace P0
 def defined {params} : Prop := {conditions}

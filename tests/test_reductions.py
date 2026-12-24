@@ -1339,7 +1339,7 @@ def _nonzero(x, c):
 
 
 class SymbolicVectors(unittest.TestCase):
-    """Total functions apply entrywise to vectors of any length n."""
+    """Functions apply entrywise to vectors of any length n."""
 
     def test_layers(self):
         x, c = INPUTS
@@ -1350,10 +1350,13 @@ class SymbolicVectors(unittest.TestCase):
         ):
             got = exact_evaluate(program.body, point)
             self.assertEqual(sp.simplify(got - (1 + sp.E)), 0)
-        # A condition at each of n entries is not expressible yet.
+        # A partial function needs its condition at every entry.
         for read in (capture, from_source):
-            with self.assertRaises(TypeError):
-                read(_partial_on_vectors, INPUTS)
+            program = read(_partial_on_vectors, INPUTS)
+            got = exact_evaluate(program.body, {x: (F(1), F(1)), c: F(0)})
+            self.assertEqual(sp.simplify(got), 0)
+            with self.assertRaises(DomainError):
+                exact_evaluate(program.body, {x: (F(1), F(0)), c: F(0)})
 
     def test_division_by_a_scalar(self):
         x, c = INPUTS

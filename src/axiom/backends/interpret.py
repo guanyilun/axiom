@@ -167,6 +167,8 @@ def _formal(kind, params, args, obligations, expansions):
         if not isinstance(a, tuple):
             raise TypeError("sum expects an array")
         return array_ops.reduce_sum(a)
+    if kind is Unary and params["op"] != "neg":
+        raise TypeError(f"unsupported operation {params['op']}")
     if kind is Unary:
         return (
             pointwise(ast.Sub(), "(0 : ℝ)", a, None)

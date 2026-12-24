@@ -36,7 +36,7 @@ today. Partial operands are retained when cancellation would erase their checks.
 | Module | Contract |
 |---|---|
 | `core/types.py` | Scalar, shape, symmetry, operator-space and shared probability-space rules |
-| `core/expressions.py` | Immutable value and predicate nodes with inferred sorts |
+| `core/expressions.py` | Immutable value and predicate nodes with inferred sorts, including conditions per entry |
 | `core/traversal.py` | Memoized bottom-up traversal, once per shared node |
 | `core/bindings.py` | Lexical scope, traversal, rebuilding and substitution |
 | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
@@ -70,7 +70,12 @@ Use `Var(name, sort)`, `Constant(value, sort=REAL)`, `Unary(op, arg)`,
 `Binary(op, left, right)`, `Power(real_base, natural_exponent)`, `Require(condition, value)`, `Let(var, value, body)`
 and `Quantifier(kind, var, body)`. `Pointwise(name, args)` applies a function
 registered in `axiom.ops`, such as `sqrt` or `where`, entrywise; its
-definedness conditions come from the function's domain. `Length(vector)` is a
+definedness conditions come from the function's domain. `Entrywise(op, a, b)`
+compares vectors, or connects conditions, at each entry. Its sort is `Mask`,
+which no real operation accepts. `Unary("all", mask)` and `Unary("any", mask)`
+turn a mask into one predicate, and a partial function of a vector requires
+its condition at all entries. `condition(op, a, b)` chooses between
+`Entrywise` and the scalar `Binary` from the operands. `Length(vector)` is a
 vector's length as a real. All are expressions. Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.
