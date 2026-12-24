@@ -1,5 +1,7 @@
 """Strict exact evaluation of real scalar and array expressions and predicates."""
 
+import functools
+import itertools
 import operator
 from collections.abc import Mapping
 from fractions import Fraction
@@ -23,11 +25,13 @@ from ..core import (
     Pointwise,
     Power,
     Product,
+    Reduce,
     Require,
     Transpose,
     Tuple,
     Unary,
     Var,
+    Vector,
     While,
     named,
     shape_of,
@@ -60,10 +64,16 @@ class DomainError(ValueError):
 Rational = Fraction | int
 
 
-def _rational(value):
-    if type(value) not in (int, Fraction):
-        raise TypeError("expected exact rational input")
-    return Fraction(value)
+def _exact_number(value):
+    """A rational, or an exact value of another call such as exp(1)."""
+    if type(value) in (int, Fraction):
+        return Fraction(value)
+    import sympy as sp
+
+    known = isinstance(value, sp.Expr) and value.is_number and value.is_real
+    if known and not value.has(sp.Float):
+        return value
+    raise TypeError("expected an exact number")
 
 
 def _map(op, *args):
@@ -108,7 +118,7 @@ def evaluate(
         if not isinstance(var, Var):
             raise TypeError("expected input variables")
         if var.sort is REAL:
-            env[var] = _rational(value)
+            env[var] = _exact_number(value)
         elif named(var.sort) and isinstance(value, tuple):
             rows, *cols = shape_of(var.sort)
             bind(rows, len(value))
@@ -116,7 +126,7 @@ def evaluate(
                 raise TypeError("expected scalar or tuple of exact rationals")
             for row in value if cols else ():
                 bind(cols[0], len(row))
-            env[var] = _map(_rational, value)
+            env[var] = _map(_exact_number, value)
         else:
             raise TypeError("expected scalar or tuple of exact rationals")
 
@@ -167,6 +177,8 @@ def evaluate(
                 return Fraction(visit(node.arg, scope))
             case Unary(op="sum"):
                 return sum(_flat(visit(node.arg, scope)), Fraction(0))
+            case Reduce():
+                return reduced(node, visit(node.arg, scope))
             case Unary(op="neg"):
                 return _map(operator.neg, visit(node.arg, scope))
             case Unary(op="all" | "any"):
@@ -188,6 +200,31 @@ def evaluate(
                 return op(a, b) if node.sort is BOOL else _map(op, a, b)
             case _:
                 raise TypeError(f"unsupported exact expression: {type(node).__name__}")
+
+    def reduced(node, value):
+        combine = {"sum": operator.add, "prod": operator.mul, "max": max, "min": min}
+        combine = combine[node.op]
+        start = {"sum": Fraction(0), "prod": Fraction(1)}.get(node.op)
+
+        def line(entries):
+            if start is None:
+                if not entries:
+                    raise DomainError(f"{node.op} of no entries")
+                return functools.reduce(combine, entries)
+            if not node.running:
+                return functools.reduce(combine, entries, start)
+            found = itertools.accumulate(entries, combine, initial=start)
+            return tuple(found)[1:]
+
+        if node.axis is None or isinstance(node.arg.sort, Vector):
+            return line(_flat(value))
+        if node.axis == 1:
+            return tuple(map(line, value))
+        lines = tuple(map(line, transpose(value, node.arg.sort)))
+        if not node.running:
+            return lines
+        rows = range(len(value))
+        return tuple(tuple(column[i] for column in lines) for i in rows)
 
     def transpose(value, sort):
         if not isinstance(sort, Matrix):

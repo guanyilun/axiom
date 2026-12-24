@@ -46,6 +46,7 @@ from .lean import (
     imports_for,
     loop_terms,
     matrix_proofs,
+    reduction_proofs,
     state_terms,
     with_function_imports,
 )
@@ -329,7 +330,7 @@ def _attempt(chosen, text, conditional=()) -> str:
         f" | (funext i; {SUM_ALGEBRA})"
         f" | (apply Finset.sum_congr rfl; intro i _; {SUM_ALGEBRA})"
         f"{function_proofs(text)}{branch_proofs(text)}{entrywise_proofs(text)}"
-        f"{matrix_proofs(text)}"
+        f"{matrix_proofs(text)}{reduction_proofs(text)}"
         " | (apply AxiomLoop.run_congr <;> intros <;> ring1)"
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"
         f" | (funext i; {grind}) | (simp_all <;> grind) | {grind}"

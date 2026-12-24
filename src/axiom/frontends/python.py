@@ -36,9 +36,11 @@ from ..core import (
     While,
     condition,
     named,
+    reduce,
     shape_of,
 )
 from ..program import Program
+from ..reductions import REDUCTIONS, Reduction
 from ..shapes import SHAPINGS, Shaping, record, take
 from .loops import fori_loop, literal_steps, loop_index, scan, while_loop
 from .tracing import cond, constant_calls
@@ -96,6 +98,9 @@ class _Recorded:
     def __rtruediv__(self, other):
         return self._op(ast.Div(), other, True)
 
+    def __matmul__(self, other):
+        return self._op(ast.MatMult(), other)
+
     def __neg__(self):
         return self._wrap(self._build(Unary, {"op": "neg"}, [self.pair]))
 
@@ -150,6 +155,32 @@ class _Recorded:
     def _axiom_sum(self):
         return self._wrap(self._build(Unary, {"op": "sum"}, [self.pair]))
 
+    def _axiom_reduce(self, reduction, axis):
+        if not isinstance(self.pair, Expr):
+            # Arrays of fixed size; those of length n are captured programs.
+            return reduction.written_out(self, axis)
+        array = self.pair
+        if not named(array.sort):
+            raise TypeError(f"{reduction.name} expects an array")
+        if reduction.running and axis is None and isinstance(array.sort, Matrix):
+            raise TypeError(f"{reduction.name} of a matrix needs an axis")
+        return self._wrap(reduce(reduction.op, array, axis, reduction.running))
+
+    def _axiom_entry(self, k):
+        return self._wrap(self._build(Index, {"index": k}, [self.pair]))
+
+    def _axiom_size(self, axis):
+        if isinstance(self.pair, Expr):
+            axes = len(shape_of(self.pair.sort))
+            if type(axis) is not int or not -axes <= axis < axes:
+                raise ValueError(f"axis {axis} is out of range for {axes} dimensions")
+            return self._wrap(Length(self.pair, axis % axes))
+        axes = len(self._axiom_shape())
+        if type(axis) is not int or not -axes <= axis < axes:
+            raise ValueError(f"axis {axis} is out of range for {axes} dimensions")
+        array = self._build(Transpose, {}, [self.pair]) if axis % axes else self.pair
+        return self._wrap(self._build(Length, {}, [array]))
+
     def _axiom_quantify(self, op):
         node = self.pair
         if isinstance(node, Expr) and node.sort is BOOL:
@@ -164,8 +195,7 @@ class _Recorded:
         rows = self._wrap(self._build(Length, {}, [node]))
         array = None if isinstance(node, Expr) else node[0]
         if array is not None and len(shape_of(array.sort)) == 2:
-            flipped = self._build(Transpose, {}, [node])
-            return rows * self._wrap(self._build(Length, {}, [flipped]))
+            return rows * self._axiom_size(1)
         return rows
 
     def _axiom_shape(self):
@@ -189,6 +219,32 @@ class _Recorded:
 
 _CONDITION_OPS = ("eq", "ne", "lt", "le", "gt", "ge", "and", "or")
 _CORE = {ast.Add: "add", ast.Sub: "sub", ast.Mult: "mul", ast.Div: "div"}
+
+
+def _options(function, node):
+    """A call's operands, and its literal options such as axis=1, or None when
+    the function takes no options or the call has none."""
+    if (
+        function is vector_sum
+        or function is vector_size
+        or isinstance(function, Reduction)
+    ):
+        count, names = 1, ("axis",)
+    elif getattr(function, "options", ()):
+        count, names = function.arity, function.options
+    else:
+        return None
+    extra = node.args[count:]
+    if len(extra) > len(names):
+        raise TypeError("too many arguments")
+    found = dict(zip(names, extra, strict=False))
+    for k in node.keywords:
+        if k.arg not in names or k.arg in found:
+            raise TypeError(f"unexpected argument {k.arg}")
+        found[k.arg] = k.value
+    if not found and not isinstance(function, Reduction):
+        return None
+    return node.args[:count], {k: ast.literal_eval(v) for k, v in found.items()}
 
 
 def _static_int(node):
@@ -758,6 +814,19 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 or target(node.func) in (fori_loop, scan, while_loop)
             ):
                 return scalar(evaluate(node, path), node)
+            case ast.Call(func=func) if (
+                on_call is None and _options(target(func), node) is not None
+            ):
+                args, options = _options(target(func), node)
+                recorded = [
+                    _Recorded(read(a, path + (k,)), _core_build, _core_binary, _CORE)
+                    for k, a in enumerate(args)
+                ]
+                token = constant_calls.set(_constant_call)
+                try:
+                    return target(func)(*recorded, **options).pair
+                finally:
+                    constant_calls.reset(token)
             case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if (
                 on_call is not None and name not in env
             ):
@@ -982,6 +1051,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         "fori_loop",
         "scan",
         *SHAPINGS,
+        *REDUCTIONS,
         *ops.public_parts(),
     )
 
@@ -1205,6 +1275,21 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
 
         bind(stmt.targets[0], evaluate(stmt.value))
 
+    def with_constants(function, recorded, options):
+        """Run a definition whose calls on constants become nodes."""
+
+        def constant_call(name, values):
+            constants = [build(Constant, {"value": v}, []) for v in values]
+            node = build(Pointwise, {"name": name}, constants)
+            return _Recorded(node, build, binary, ARITHMETIC)
+
+        token = constant_calls.set(constant_call)
+        try:
+            result = function(*recorded, **options)
+        finally:
+            constant_calls.reset(token)
+        return result.pair if isinstance(result, _Recorded) else result
+
     def subscript(n):
         """Literal integers, or arithmetic on the indices of written-out loops."""
         if isinstance(n, ast.Tuple):
@@ -1251,6 +1336,14 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return build(Length, {}, [emit(n.args[0])])
         if isinstance(n, ast.Call) and isinstance(resolve(n.func), Shaping):
             return rearrange(n, resolve(n.func))
+        if isinstance(n, ast.Call) and not operators:
+            found = _options(resolve(n.func), n)
+            if found is not None:
+                values = [emit(a) for a in found[0]]
+                if dry:
+                    return None, None
+                recorded = [_Recorded(v, build, binary, ARITHMETIC) for v in values]
+                return with_constants(resolve(n.func), recorded, found[1])
         if isinstance(n, ast.Call) and not n.keywords:
             child = resolve(n.func)
             function = ops.of(child)
@@ -1276,24 +1369,15 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             if defined is not None:
                 if operators:
                     raise TypeError(f"{defined.name} is not an operator")
+                if dry:
+                    return None, None
                 recorded = [
                     _static_int(n.args[k])
                     if k in defined.static
                     else _Recorded(a, build, binary, ARITHMETIC)
                     for k, a in enumerate(args)
                 ]
-
-                def constant_call(name, values):
-                    constants = [build(Constant, {"value": v}, []) for v in values]
-                    node = build(Pointwise, {"name": name}, constants)
-                    return _Recorded(node, build, binary, ARITHMETIC)
-
-                token = constant_calls.set(constant_call)
-                try:
-                    result = defined(*recorded)
-                finally:
-                    constant_calls.reset(token)
-                return result.pair if isinstance(result, _Recorded) else result
+                return with_constants(defined, recorded, {})
             if function is not None:
                 if operators or len(args) != len(function.params):
                     raise TypeError(

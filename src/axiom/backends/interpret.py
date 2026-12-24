@@ -131,7 +131,12 @@ def step(kind: type, params: dict, args: tuple, ctx: Context):
     if kind is Unary and params["op"] == "neg":
         return -args[0]
     if kind is Pointwise:
-        return ops.get(params["name"]).evaluate(*args)
+        evaluate = ops.get(params["name"]).evaluate
+        if any(hasattr(a, "reshape") for a in args):
+            import numpy as np
+
+            return np.frompyfunc(evaluate, len(args), 1)(*args)
+        return evaluate(*args)
     if kind is Power:
         return ctx.arithmetic(ast.Pow(), args[0], params["exponent"])
     if kind is Binary and params["op"] == "and":

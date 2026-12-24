@@ -199,6 +199,30 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = jnp.asarray(operands[0], dtype=dtype)
             elif op == "sum":
                 value = jnp.sum(operands[0])
+            elif op == "reduce":
+                (array,) = operands
+                kind, axis, running = step.literal
+                if kind in ("max", "min") and 0 in (
+                    array.shape if axis is None else (array.shape[axis],)
+                ):
+                    if not check:
+                        raise ValueError(f"{kind} of no entries is undefined")
+                    # JAX refuses this; the flag reports it instead.
+                    valid = jnp.asarray(False)
+                    left = (
+                        array.shape[:axis] + array.shape[axis + 1 :]
+                        if axis is not None
+                        else ()
+                    )
+                    value = jnp.zeros(left, dtype=dtype)
+                else:
+                    name = f"cum{kind}" if running else kind
+                    value = getattr(jnp, name)(array, axis=axis)
+                    if check and kind == "prod":
+                        zero = getattr(jnp, "cumsum" if running else "sum")(
+                            array == 0, axis=axis
+                        )
+                        valid = valid & jnp.all((zero > 0) | (value != 0))
             elif op in ("all", "any"):
                 value = getattr(jnp, op)(operands[0])
             elif op == "require":

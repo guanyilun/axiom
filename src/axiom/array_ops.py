@@ -89,8 +89,14 @@ def symbolic(value) -> bool:
     return hasattr(value, "_axiom_sum")
 
 
-def size(values):
-    """The number of entries of an array, symbolic while recording."""
+def size(values, axis=None):
+    """The number of entries of an array or along an axis, symbolic while recording."""
+    if axis is not None:
+        if symbolic(values):
+            return values._axiom_size(axis)
+        import numpy as np
+
+        return np.shape(values)[axis]
     if symbolic(values):
         return values._axiom_length()
     if len(getattr(values, "shape", ())) == 2:
@@ -152,8 +158,12 @@ def logical_xor(a, b):
 CONDITIONS = (all, any, logical_and, logical_or, logical_not, logical_xor)
 
 
-def sum(values):
+def sum(values, axis=None):
     """Sum a runtime vector or matrix without requiring NumPy."""
+    if axis is not None:
+        from .reductions import SUM
+
+        return SUM(values, axis)
     if symbolic(values):
         return values._axiom_sum()
     if hasattr(values, "shape"):

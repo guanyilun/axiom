@@ -37,6 +37,7 @@ from .core import (
     Power,
     Product,
     Rearrange,
+    Reduce,
     Require,
     Transpose,
     Tuple,
@@ -319,6 +320,9 @@ def lower(
                 positions = tuple(starts[k] + i for k, i in node.entries)
                 args = [emit(a, scope) for a in node.args]
                 return append("rearrange", args, (positions, node.shape))
+            case Reduce():
+                how = (node.op, node.axis, node.running)
+                return append("reduce", (emit(node.arg, scope),), how)
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

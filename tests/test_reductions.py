@@ -153,6 +153,109 @@ REDUCTIONS = {
             ("anp.norm(x)", "anp.sum(x)", None, {"UNKNOWN"}),
         ],
     },
+    "ptp": {
+        "call": "anp.ptp(x)",
+        "points": [((F(1), F(-2), F(6)), F(0), F(8)), ((F(3),), F(0), F(0))],
+        "empty_undefined": True,
+        "claims": [
+            ("anp.max(x) - anp.min(x)", "anp.ptp(x)", "nonempty", {"PROVED"}),
+            ("anp.ptp(x)", "anp.max(x)", "nonempty", {"UNKNOWN"}),
+        ],
+    },
+    "count_nonzero": {
+        "call": "anp.count_nonzero(x)",
+        "points": [((F(1), F(0), F(-6)), F(0), F(2)), ((), F(0), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            (
+                "anp.sum(anp.where(x == 0, 0, 1))",
+                "anp.count_nonzero(x)",
+                None,
+                {"PROVED"},
+            ),
+            ("anp.count_nonzero(x)", "anp.size(x)", None, {"UNKNOWN"}),
+        ],
+    },
+    "isclose": {
+        "call": "anp.where(anp.isclose(c, d), 1, 0)",
+        "scalars": 2,
+        "points": [
+            ((), (F(1), F(1)), F(1)),
+            ((), (F(1), F(2)), F(0)),
+            ((), (F(1000), F(1000) + F(1, 200)), F(1)),
+            ((), (F(1), F(1) + F(1, 200)), F(0)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("1", "anp.where(anp.isclose(c, c), 1, 0)", None, {"PROVED"}),
+            # The tolerance is relative to the second number.
+            (
+                "anp.where(anp.isclose(c, d), 1, 0)",
+                "anp.where(anp.isclose(d, c), 1, 0)",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
+    "allclose": {
+        "call": "anp.where(anp.allclose(x, c), 1, 0)",
+        "points": [
+            ((F(1), F(1)), F(1), F(1)),
+            ((F(1), F(2)), F(1), F(0)),
+            ((), F(1), F(1)),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("1", "anp.where(anp.allclose(x, x), 1, 0)", None, {"PROVED"}),
+            ("1", "anp.where(anp.allclose(x, c), 1, 0)", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.softmax": {
+        "call": "anp.dot(x, nn.softmax(x))",
+        "points": [
+            ((F(2), F(2)), F(0), F(2)),
+            ((F(0), F(1)), F(0), sp.E / (1 + sp.E)),
+        ],
+        "empty_undefined": True,
+        "claims": [
+            ("1", "anp.sum(nn.softmax(x))", "nonempty", {"PROVED"}),
+            ("1", "anp.sum(nn.softmax(x))", None, {"UNKNOWN"}),
+        ],
+    },
+    "nn.log_softmax": {
+        "call": "anp.sum(nn.log_softmax(x))",
+        "points": [
+            ((F(2), F(2)), F(0), -2 * sp.log(2)),
+            ((F(3),), F(0), F(0)),
+        ],
+        "empty_undefined": True,
+        "claims": [
+            (
+                "anp.sum(x - special.logsumexp(x))",
+                "anp.sum(nn.log_softmax(x))",
+                "nonempty",
+                {"PROVED"},
+            ),
+            ("0", "anp.sum(nn.log_softmax(x))", "nonempty", {"UNKNOWN"}),
+        ],
+    },
+    "nn.standardize": {
+        "call": "anp.dot(x, nn.standardize(x))",
+        "points": [
+            ((F(2), F(2)), F(0), F(0)),
+            ((F(1), F(3)), F(0), 2 / sp.sqrt(1 + F(1e-05))),
+        ],
+        "empty_undefined": True,
+        "claims": [
+            (
+                "anp.sum((x - anp.mean(x)) / anp.sqrt(anp.var(x) + 0.00001))",
+                "anp.sum(nn.standardize(x))",
+                "nonempty",
+                {"PROVED"},
+            ),
+            ("1", "anp.sum(nn.standardize(x))", "nonempty", {"UNKNOWN"}),
+        ],
+    },
     "scipy.special.logsumexp": {
         "call": "special.logsumexp(x)",
         "points": [
