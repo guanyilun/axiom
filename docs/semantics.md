@@ -131,7 +131,12 @@ total. Ordinary
 Python comprehension, mutation, indexing with computed indices and dynamic
 lengths are not part of the source subset. Literal indices must be
 nonnegative, in bounds and constant integers; shape dimensions must be
-known before indexing. Vectors use one-dimensional transpose semantics; a
+known before indexing. A slice takes literal bounds, which may be negative, and
+a literal step, and must keep at least one entry. The functions of
+`axiom.shapes`, such as `anp.reshape` and `anp.concatenate`, take literal sizes,
+axes and shifts and move entries of fixed-size arrays in row-major order. Every
+operand is evaluated in full, so the conditions of an entry a slice leaves out
+are still required. Vectors use one-dimensional transpose semantics; a
 fixed matrix transposes rows and columns.
 
 ## 3. Equality and comparisons

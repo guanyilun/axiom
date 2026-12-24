@@ -1,9 +1,10 @@
 """Indexing, transposes, calls and tuples of source programs."""
 
 from dataclasses import dataclass, field
+from math import prod
 
 from .expressions import Expr
-from .types import REAL, Linear, Matrix, Product, Sort, Vector
+from .types import REAL, Linear, Matrix, Product, Sort, Vector, shape_of
 
 _INDEX = "expected an in-bounds, nonnegative literal index"
 
@@ -35,6 +36,44 @@ class Index(Expr):
                 sort = REAL
             else:
                 raise ValueError(_INDEX)
+        object.__setattr__(self, "sort", sort)
+
+
+@dataclass(frozen=True)
+class Rearrange(Expr):
+    """An array whose entries are entries of the operands.
+
+    ``entries`` lists, in row-major order, the operand and the row-major
+    position within it that each entry of the result comes from.
+    """
+
+    args: tuple[Expr, ...]
+    entries: tuple[tuple[int, int], ...]
+    shape: tuple[int, ...]
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return self.args
+
+    def __post_init__(self):
+        self._inherit_space(*self.args)
+        sizes = []
+        for arg in self.args:
+            shape = shape_of(arg.sort)
+            if (
+                arg.sort is not REAL
+                and not isinstance(arg.sort, Vector | Matrix)
+                or "n" in shape
+            ):
+                raise TypeError(f"expected arrays of fixed size, not {arg.sort}")
+            sizes.append(prod(shape))
+        for operand, entry in self.entries:
+            if not 0 <= operand < len(sizes) or not 0 <= entry < sizes[operand]:
+                raise ValueError("rearrangement refers to a missing entry")
+        if prod(self.shape) != len(self.entries) or len(self.shape) not in (1, 2):
+            raise ValueError("expected a vector or matrix with one source per entry")
+        sort = Vector(*self.shape) if len(self.shape) == 1 else Matrix(*self.shape)
         object.__setattr__(self, "sort", sort)
 
 

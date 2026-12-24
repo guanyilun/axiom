@@ -32,6 +32,7 @@ from .core import (
     Operator,
     Pointwise,
     Power,
+    Rearrange,
     Require,
     Transpose,
     Unary,
@@ -224,6 +225,14 @@ def lower(
                 emit(node.arg, scope)
                 length = n if node.arg.sort.length == "n" else node.arg.sort.length
                 return append("literal", (), policy.literal(length), Fraction(length))
+            case Rearrange():
+                # Positions in the operands' entries laid end to end.
+                starts = [0]
+                for arg in node.args:
+                    starts.append(starts[-1] + math.prod(shape(arg.sort)))
+                positions = tuple(starts[k] + i for k, i in node.entries)
+                args = [emit(a, scope) for a in node.args]
+                return append("rearrange", args, (positions, node.shape))
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

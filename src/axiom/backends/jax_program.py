@@ -155,6 +155,10 @@ def run(program: NumericalProgram, args, *, check: bool):
                     valid = valid & jnp.all((base == 0) | (value != 0))
             elif op == "index":
                 value = operands[0][step.literal]
+            elif op == "rearrange":
+                positions, shape = step.literal
+                flat = jnp.concatenate([jnp.ravel(a) for a in operands])
+                value = flat[jnp.asarray(positions)].reshape(shape)
             elif op == "transpose":
                 value = operands[0].T
             elif op == "entry":

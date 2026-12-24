@@ -1,7 +1,8 @@
 """Functions available in Axiom source programs, also usable as ordinary Python.
 
 Every function registered in ``axiom.ops`` whose path is in axiom.numpy, with
-sum, size and the operations on conditions, such as all and logical_or.
+sum, size and the operations on conditions, such as all and logical_or,
+and the rearrangements of fixed-size arrays in ``axiom.shapes``.
 """
 
 from .array_ops import (
@@ -15,8 +16,10 @@ from .array_ops import (
     sum,
 )
 from .ops import exports as _exports
+from .shapes import SHAPINGS as _SHAPINGS
 
 globals().update(_exports("numpy"))
+globals().update(_SHAPINGS)
 
 __all__ = [  # noqa: PLE0604  Names from the registry.
     "all",
@@ -27,5 +30,5 @@ __all__ = [  # noqa: PLE0604  Names from the registry.
     "logical_xor",
     "size",
     "sum",
-    *sorted(_exports("numpy")),
+    *sorted({**_exports("numpy"), **_SHAPINGS}),
 ]
