@@ -105,8 +105,11 @@ all inputs of that size that satisfy the guard, that every operation of the kern
 defined and that it equals the specification. The result holds the executable
 compiled from the same trace.
 
-This covers arithmetic, functions of entries, comparisons, reductions, running sums
-and matrix products. Indexing, loops, branches and solves are `UNSUPPORTED`. The
+This covers arithmetic, functions of entries, comparisons, reductions, running sums,
+matrix products, reading and updating at literal positions such as `x[-1]`, and rows
+of a matrix with `ax.vmap`. Nested `vmap` with an entry for each pair of rows, loops,
+branches and solves are `UNSUPPORTED`. JAX moves positions that are out of range back
+into it, so the reader requires every position to be a known number in range. The
 numbers are exact reals: rounding, XLA and the device are not covered, and a kernel
 whose constant had to be rounded, such as `0.1` in float32, is `UNKNOWN`. The reader
 itself is trusted, so it shares no code with the compiler and refuses every primitive

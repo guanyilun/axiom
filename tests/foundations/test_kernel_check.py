@@ -98,6 +98,69 @@ def difference(a, b):
     return a - b
 
 
+def some(x, c):
+    return len(x) > 0
+
+
+@ax.spec
+def last_set_spec(x: ax.Vector["n"], c: ax.Real):
+    return x.at[-1].set(c)
+
+
+@ax.implements(last_set_spec, requires=some)
+def last_set(x, c):
+    return x.at[-1].set(2 * c - c)
+
+
+@ax.spec
+def last_spec(x: ax.Vector["n"], c: ax.Real):
+    return x[-1]
+
+
+@ax.implements(last_spec, requires=some)
+def last(x, c):
+    return x[-1]
+
+
+@ax.spec
+def row_sums_spec(A: ax.Matrix["n", "n"]):
+    return anp.sum(A, axis=1)
+
+
+@ax.implements(row_sums_spec)
+def row_sums(A):
+    return ax.vmap(anp.sum)(A)
+
+
+@ax.spec
+def scaled_rows_spec(A: ax.Matrix["n", "n"], w: ax.Vector["n"]):
+    return ax.vmap(lambda a, k: a * k)(A, w)
+
+
+@ax.implements(scaled_rows_spec)
+def scaled_rows(A, w):
+    return ax.vmap(lambda a, k: k * a)(A, w)
+
+
+def all_nonzero(A, w):
+    return anp.all(w != 0)
+
+
+@ax.implements(scaled_rows_spec, requires=all_nonzero)
+def scaled_rows_by_nonzero(A, w):
+    return ax.vmap(lambda a, k: k * a)(A, w)
+
+
+@ax.spec
+def names_spec(x: ax.Vector["n"], r0: ax.Real, m0: ax.Vector["n"]):
+    return anp.sum(x)
+
+
+@ax.implements(names_spec)
+def names(x, r0, m0):
+    return anp.sum(x)
+
+
 def check(claim, kernel=None, **options):
     """Check this JAX function in place of the one Axiom compiles."""
     if kernel is None:
@@ -205,6 +268,15 @@ class Reader(unittest.TestCase):
 
         from axiom.tools import jaxpr_reader
 
+        def rows(count, f):
+            return jax.vmap(f)(jnp.arange(count))
+
+        def row(A, i):
+            return jax.lax.dynamic_slice(A, (i, 0), (1, A.shape[1]))[0]
+
+        def column(A, j):
+            return jax.lax.dynamic_slice(A, (0, j), (A.shape[0], 1))[:, 0]
+
         self.enterContext(jax.enable_x64(True))
         inputs = INPUTS[3], INPUTS[0], INPUTS[2], INPUTS[4]
         kernels = (
@@ -235,6 +307,25 @@ class Reader(unittest.TestCase):
             lambda A, x, u, c: jax.lax.round(x),
             lambda A, x, u, c: jax.vmap(jnp.sum, in_axes=1)(A),
             lambda A, x, u, c: jax.grad(lambda x: jnp.sum((A @ x - u) ** 2))(x),
+            lambda A, x, u, c: x[-1] * A[0],
+            lambda A, x, u, c: A.T[-1],
+            lambda A, x, u, c: A[-1, 0],
+            lambda A, x, u, c: x.at[-1].set(c),
+            lambda A, x, u, c: A.at[0].set(x),
+            lambda A, x, u, c: A.T.at[-1].set(c).T,
+            lambda A, x, u, c: jnp.full_like(x, c).at[0].set(1),
+            lambda A, x, u, c: jnp.broadcast_to(x, A.shape).at[0].set(2 * x),
+            lambda A, x, u, c: rows(A.shape[0], lambda i: row(A, i)),
+            lambda A, x, u, c: rows(A.shape[0], lambda i: jnp.sum(x * row(A, i))),
+            lambda A, x, u, c: rows(x.shape[0], lambda j: column(A, j)),
+            lambda A, x, u, c: rows(x.shape[0], lambda j: column(A, j)).T,
+            lambda A, x, u, c: rows(x.shape[0], lambda j: jnp.cumsum(column(A, j))),
+            lambda A, x, u, c: A - u[:, None],
+            lambda A, x, u, c: A.T * u,
+            lambda A, x, u, c: x[:, None] - u,
+            lambda A, x, u, c: A - jnp.max(A, axis=1, keepdims=True),
+            lambda A, x, u, c: jnp.broadcast_to(u, A.T.shape),
+            lambda A, x, u, c: jnp.broadcast_to(x[:, None], A.T.shape),
         )
         generator, checked = Generator(random.Random(1)), 0
         for m, n in ((2, 3), (3, 3), (1, 3), (3, 1), (1, 1)):
@@ -258,7 +349,9 @@ class Reader(unittest.TestCase):
                         for value, shape in zip((A, x, u, c), shapes, strict=True)
                     ]
                     got = np.array(evaluate(program.body, point), dtype=float)
-                    np.testing.assert_allclose(got, kernel(*args), 1e-12, 1e-12)
+                    want = kernel(*map(jnp.array, args))
+                    self.assertEqual(got.shape, want.shape)
+                    np.testing.assert_allclose(got, want, 1e-12, 1e-12)
                     checked += 1
         self.assertGreater(checked, 300)
 
@@ -293,7 +386,6 @@ class Reader(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(check(identity, kernel).status, "UNSUPPORTED")
         array = {
-            "an index": lambda x: x[0],
             "a slice past the end": lambda x: jnp.sum(lax.dynamic_slice(x, (2,), (3,))),
             "a promise": lambda x: jnp.sum(
                 x.at[jnp.array([0, 0])].get(unique_indices=True)
@@ -307,6 +399,41 @@ class Reader(unittest.TestCase):
             with self.subTest(name):
                 found = check(add_up, kernel, sizes={"n": 3})
                 self.assertEqual(found.status, "UNSUPPORTED")
+
+    def test_other_positions_are_refused(self):
+        import jax
+        import jax.numpy as jnp
+        from jax import lax
+
+        def windows(x, starts):
+            """The sum of one entry from each start, which JAX moves into range."""
+            return jnp.sum(jax.vmap(lambda i: lax.dynamic_slice(x, (i,), (1,)))(starts))
+
+        top = 2**31 - 1
+        cases = {
+            "scatter out of range": lambda x: jnp.sum(x.at[3].set(0.0)),
+            "scatter-add": lambda x: jnp.sum(x.at[0].add(1.0)),
+            "argmax": lambda x: x[jnp.argmax(x)],
+            "a part of an axis": lambda x: jnp.sum(x[1:]),
+            "a slice with steps": lambda x: jnp.sum(x[::2]),
+            # The last window, the only one, and the first one repeated.
+            "all rows in order": lambda x: windows(x, jnp.arange(3) + 1),
+            "gather of other": lambda x: windows(x, jnp.arange(1)),
+            "than all rows": lambda x: windows(x, jnp.zeros(3, "int32")),
+            # The entries on the diagonal of a square matrix.
+            "gather of other than rows": lambda x: jnp.sum(
+                jax.vmap(lambda i: lax.dynamic_slice(x * x[:, None], (i, i), (1, 1)))(
+                    jnp.arange(3)
+                )
+            ),
+            # The positions wrap around to 0, 1 and 2.
+            "may not hold": lambda x: windows(x, jnp.arange(3) + top + top + 2),
+        }
+        for reason, kernel in cases.items():
+            with self.subTest(reason):
+                found = check(add_up, kernel, sizes={"n": 3})
+                self.assertEqual(found.status, "UNSUPPORTED")
+                self.assertIn(reason, found.reason)
 
 
 @unittest.skipUnless(HAS_JAX, "requires JAX")
@@ -362,11 +489,19 @@ class Proofs(unittest.TestCase):
             "gaussian": ("n",),
             "gradient": ("n", "m"),
             "softmax": ("n",),
+            "first_twice": ("n", "m"),
+            "rows": ("n", "m"),
         }
         for name, names in cases.items():
             with self.subTest(name):
                 status = self.status(claims[name], sizes={k: sizes[k] for k in names})
                 self.assertEqual(status, ("PROVED", ""))
+
+    def test_positions_and_rows(self):
+        for n in (1, 2, 3, 2000):
+            for claim in (last, last_set, row_sums, scaled_rows):
+                with self.subTest(claim.__name__, n=n):
+                    self.assertEqual(self.status(claim, sizes={"n": n}), ("PROVED", ""))
 
     def test_rounded_constant(self):
         import jax
@@ -419,10 +554,69 @@ class BrokenCompiler(_Wrong):
             "running sum reduced": (claims["scaled_running_sum"], n, None),
             "constant changed": (claims["relu"], n, None),
             "wrong length": (claims["variance"], n, wrong_length),
+            "index shifted": (claims["first_twice"], {**n, "m": 300}, None),
         }
         for name, (claim, sizes, broken) in cases.items():
             with self.subTest(name), broken or BROKEN_KERNELS[name]():
                 self.refused(claim, sizes=sizes)
+
+
+@unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")
+class WrongPositions(_Wrong):
+    def test_entries(self):
+        cases = {
+            "the first entry": (last, lambda x, c: x[0]),
+            "the entry before": (last, lambda x, c: x[-2]),
+            "another entry set": (last_set, lambda x, c: x.at[0].set(c)),
+            "two entries set": (last_set, lambda x, c: x.at[0].set(c).at[-1].set(c)),
+            "nothing set": (last_set, lambda x, c: x),
+        }
+        for name, (claim, kernel) in cases.items():
+            with self.subTest(name):
+                self.refused(claim, kernel, sizes={"n": 3})
+
+    def test_rows(self):
+        import jax.numpy as jnp
+
+        cases = {
+            "columns summed": (row_sums, lambda A: jnp.sum(A, axis=0)),
+            "columns scaled": (scaled_rows, lambda A, w: A * w),
+            "the transpose scaled": (scaled_rows, lambda A, w: A.T * w),
+            "one row set": (scaled_rows, lambda A, w: A.at[0].set(A[0] * w[0])),
+        }
+        for name, (claim, kernel) in cases.items():
+            with self.subTest(name):
+                self.refused(claim, kernel, sizes={"n": 3})
+
+    def test_inputs_named_like_the_readers_variables(self):
+        import jax.numpy as jnp
+
+        def kernel(x, r0, m0):
+            return (jnp.sum(x), r0)[1]
+
+        def rows(x, r0, m0):
+            return jnp.sum((x[:, None] * m0)[0])
+
+        for wrong in (kernel, rows):
+            with self.subTest(wrong.__name__):
+                self.refused(names, wrong, sizes={"n": 3})
+
+    def test_right_kernels_written_differently(self):
+        import jax.numpy as jnp
+
+        cases = {
+            "the only entry": (last, {"n": 1}, lambda x, c: x[0]),
+            "columns of the transpose": (
+                scaled_rows,
+                {"n": 3},
+                lambda A, w: (A.T * w).T,
+            ),
+            "a column of factors": (scaled_rows, {"n": 3}, lambda A, w: A * w[:, None]),
+            "sums of columns": (row_sums, {"n": 3}, lambda A: jnp.sum(A.T, axis=0)),
+        }
+        for name, (claim, sizes, kernel) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(check(claim, kernel, sizes=sizes).status, "PROVED")
 
 
 @unittest.skipUnless(HAS_JAX and HAS_LEAN, "set AXIOM_LEAN=1")
@@ -442,6 +636,22 @@ class UndefinedOperations(_Wrong):
         for name, kernel in cases.items():
             with self.subTest(name):
                 self.refused(identity, kernel)
+
+    def test_rows(self):
+        def scaled(A, w):
+            return A * w[:, None]
+
+        def undefined_row(A, w):
+            return (A / w[:, None], scaled(A, w))[1]
+
+        def undefined_in_two_loops(A, w):
+            return (A / w[:, None] + w[None, :], scaled(A, w))[1]
+
+        for kernel in (undefined_row, undefined_in_two_loops):
+            with self.subTest(kernel.__name__):
+                self.refused(scaled_rows, kernel, sizes={"n": 3})
+                found = check(scaled_rows_by_nonzero, kernel, sizes={"n": 3})
+                self.assertEqual(found.status, "PROVED", found.reason)
 
     def test_guards(self):
         def cancels(x):

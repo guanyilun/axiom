@@ -1,7 +1,8 @@
 """Ordinary numerical functions, to measure how many kernels can be checked.
 
 The list was fixed before the first run. SCOPE says which ones use only what the
-check covers: arithmetic, functions of entries, reductions and matrix products.
+check covers: arithmetic, functions of entries, reductions, matrix products,
+entries and rows at literal positions, and rows of a matrix with ``ax.vmap``.
 """
 # ruff: noqa: F821  "n" names a size.
 
@@ -258,7 +259,7 @@ def both(x, c):
     return len(x) > 0
 
 
-claim(first_twice_spec, first_twice, both, OUTSIDE)
+claim(first_twice_spec, first_twice, both)
 
 
 def loop_sum_spec(x: ax.Vector["n"]):
@@ -280,7 +281,7 @@ def rows(A):
     return ax.vmap(lambda r: anp.sum(r))(A)
 
 
-claim(rows_spec, rows, into=OUTSIDE)
+claim(rows_spec, rows)
 
 
 def branch_spec(x: ax.Real):

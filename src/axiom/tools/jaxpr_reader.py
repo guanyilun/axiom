@@ -16,15 +16,22 @@ from fractions import Fraction
 from ..core import (
     BOOL,
     REAL,
+    At,
+    Below,
     Binary,
     Constant,
     Expr,
     Full,
+    Get,
+    Length,
     Let,
+    Loop,
     Mask,
     Pointwise,
     Power,
+    Put,
     Transpose,
+    Tuple,
     Unary,
     Var,
     array_of,
@@ -33,10 +40,7 @@ from ..core import (
     shape_of,
 )
 from ..program import Program
-
-
-class Unsupported(ValueError):
-    """The jaxpr contains something the reader has no rule for."""
+from .jaxpr_integers import Integers, Unsupported, evaluate, integers, parameters
 
 
 @dataclass(frozen=True)
@@ -162,46 +166,45 @@ def _is_jax(primitive) -> bool:
     from jax import lax
     from jax.extend.core import primitives
 
-    name = f"{primitive.name}_p"
+    name = f"{primitive.name.replace('-', '_')}_p"
     return any(getattr(place, name, None) is primitive for place in (primitives, lax))
 
 
-def _parameters(eqn, *known) -> tuple:
-    """The values of these parameters. Any other must be absent or None."""
-    params = dict(eqn.params)
-    values = tuple(params.pop(name) for name in known)
-    left = [name for name, value in params.items() if value is not None]
-    if left:
-        raise Unsupported(f"{eqn.primitive.name} with {', '.join(left)}")
-    return values
+def _literal(position: int, size: int) -> int:
+    """This position as a program would write it: the last one is -1."""
+    return position if 2 * position <= size else position - size
 
 
 class _Reader:
-    def __init__(self, sizes: dict[str, int], dtype: str):
+    def __init__(self, inputs, sizes: dict[str, int], dtype: str):
+        self.inputs = inputs
         self.sizes = sizes
         self.dtype = dtype
         self.bindings: list[tuple[Var, Expr]] = []
+        self.loops = 0
 
-    def constant(self, array, aval) -> Value:
+    def constant(self, array, aval) -> Value | Integers:
         """One number, by its exact value."""
         if aval.shape != ():
             raise Unsupported("an array constant")
         value, dtype = array.item(), str(aval.dtype)
+        if type(value) is int:
+            return integers(array, dtype)
         if dtype == "bool":
             return Value(Constant(bool(value), BOOL), (), (), dtype)
         if not math.isfinite(value):
             raise Unsupported(f"the constant {value}")
         return Value(Constant(Fraction(value)), (), (), dtype)
 
-    def bind(self, value: Value) -> Value:
+    def bind(self, value):
         """Evaluate once, here, whether or not the value is used."""
-        if isinstance(value.expr, Var | Constant):
+        if isinstance(value, Integers) or isinstance(value.expr, Var | Constant):
             return value
         var = Var(f"r{len(self.bindings)}", value.expr.sort)
         self.bindings.append((var, value.expr))
         return replace(value, expr=var)
 
-    def run(self, jaxpr, consts, args) -> list[Value]:
+    def run(self, jaxpr, consts, args) -> list[Value | Integers]:
         """The results of a jaxpr at these arguments."""
         import numpy as np
 
@@ -234,8 +237,7 @@ class _Reader:
                 env[var] = result if used[var] == 1 else self.bind(result)
         return [read(atom) for atom in jaxpr.outvars]
 
-    @staticmethod
-    def agree(value: Value, aval, name):
+    def agree(self, value, aval, name):
         """What JAX says about the result must be what the rule gave."""
         if 0 in aval.shape:
             # The largest of no entries, or whether all of them hold, does not
@@ -246,23 +248,37 @@ class _Reader:
                 f"{name} gives {value.dtype}{list(value.shape)}, not"
                 f" {aval.dtype}{list(aval.shape)}"
             )
+        if isinstance(value, Integers):
+            return
+        followed = {value.axes[k]: value.shape[k] for k in value.followed}
+        named = {k: self.sizes[d] for k, d in enumerate(shape_of(value.expr.sort))}
+        if len(followed) != len(value.followed) or followed != named:
+            raise Unsupported(f"{name} as an expression of shape {named}")
 
-    def equation(self, eqn, args) -> list[Value]:
+    def equation(self, eqn, args) -> list[Value | Integers]:
         name = eqn.primitive.name
         if not _is_jax(eqn.primitive):
             raise Unsupported(f"the primitive {name}, which is not JAX's own")
         if name in _CALLS:
             return self.call(eqn, args)
+        if all(isinstance(arg, Integers) for arg in args):
+            if name == "convert_element_type":
+                return [self.converted(eqn, *args)]
+            return [evaluate(eqn, args)]
+        if name in ("gather", "scatter"):
+            return [getattr(self, f"_{name}")(eqn, *args)]
+        if any(isinstance(arg, Integers) for arg in args):
+            raise Unsupported(f"{name} of integers and other numbers")
         if name in _ENTRYWISE:
-            _parameters(eqn)
+            parameters(eqn)
             self.reals(name, args)
             return [self.entrywise(_ENTRYWISE[name], args, self.dtype)]
         if name in _COMPARISONS:
-            _parameters(eqn)
+            parameters(eqn)
             self.reals(name, args)
             return [self.entrywise(lambda *x: condition(name, *x), args, "bool")]
         if name in _CONNECTIVES or name == "not":
-            _parameters(eqn)
+            parameters(eqn)
             self.kinds(name, args, "bool")
             rule = (
                 (lambda x: Unary("not", x))
@@ -315,25 +331,67 @@ class _Reader:
 
     def entrywise(self, rule, args, dtype) -> Value:
         """A function of the entries at the same place. Scalars apply everywhere."""
-        args = [self.ordered(a) for a in args]
         shapes = {a.shape for a in args if a.shape}
-        if len(shapes) > 1:
+        if len({len(shape) for shape in shapes}) > 1:
             raise Unsupported(f"operands of shapes {sorted(shapes)}")
-        shape = shapes.pop() if shapes else ()
+        shape = tuple(max(sizes) for sizes in zip(*shapes, strict=True))
+        args = [self.ordered(self.stretched(a, shape)) for a in args]
         axes = {a.axes for a in args if a.followed}
         if len(axes) > 1:
-            raise Unsupported("a vector repeated along the axis of a matrix")
+            return self.rows(rule, args, shape, dtype)
         axes = axes.pop() if axes else (None,) * len(shape)
         return Value(rule(*(a.expr for a in args)), axes, shape, dtype)
+
+    def stretched(self, value: Value, shape) -> Value:
+        """The array with its axes of size 1 repeated to this shape."""
+        for k, size in enumerate(value.shape):
+            if size != shape[k]:
+                if size != 1:
+                    raise Unsupported(f"operands of shapes {value.shape} and {shape}")
+                value = self.pick(value, k, 0)
+        return replace(value, shape=shape) if value.shape else value
+
+    def rows(self, rule, args, shape, dtype) -> Value:
+        """The matrix whose row i is the rule applied to row i of each operand."""
+        if len(shape) != 2:
+            raise Unsupported("an array with more than two axes")
+        along = [a for a in args if a.shape and a.axes[0] is not None]
+        # An operand that has the axis knows its name, which its size may not.
+        size = shape_of(along[0].expr.sort)[0] if along else self.name(shape[0])
+        index = Var(f"m{self.loops}", Below(size))
+        self.loops += 1
+        row = rule(
+            *(
+                At(a.expr, index) if any(a is one for one in along) else a.expr
+                for a in args
+            )
+        )
+        lengths = (
+            Length(var, k)
+            for var in self.inputs
+            for k, name in enumerate(shape_of(var.sort))
+            if name == size
+        )
+        loop = Loop(index, (), next(lengths), (), Tuple(()), row, each=True)
+        return Value(loop, (0, 1), shape, dtype)
 
     def whole(self, value: Value) -> Expr:
         """An expression with all the axes of the array."""
         value = self.ordered(value)
         if len(value.followed) == len(value.shape):
             return value.expr
-        if value.followed or value.expr.sort is not REAL:
-            raise Unsupported("a value repeated along one axis")
-        return Full(value.expr, array_of(tuple(map(self.name, value.shape))))
+        if value.expr.sort is REAL:
+            return Full(value.expr, array_of(tuple(map(self.name, value.shape))))
+        if value.axes == (0, None):
+            # Each row repeats one entry of the vector.
+            length = self.name(value.shape[1])
+            return self.rows(
+                lambda x: Full(x, array_of((length,))),
+                [value],
+                value.shape,
+                value.dtype,
+            ).expr
+        return self.rows(lambda x: x, [value], value.shape, value.dtype).expr
 
     def name(self, size: int) -> str:
         names = [name for name, actual in self.sizes.items() if actual == size]
@@ -342,7 +400,7 @@ class _Reader:
         return names[0]
 
     def reduction(self, eqn, op, value) -> Value:
-        (axes,) = _parameters(eqn, "axes")
+        (axes,) = parameters(eqn, "axes")
         self.reals(eqn.primitive.name, [value])
         value = self.ordered(value)
         expr = value.expr
@@ -371,7 +429,7 @@ class _Reader:
         )
 
     def _truth(self, eqn, op, value) -> Value:
-        (axes,) = _parameters(eqn, "axes")
+        (axes,) = parameters(eqn, "axes")
         self.kinds(eqn.primitive.name, [value], "bool")
         if not set(value.followed) <= set(axes):
             raise Unsupported(f"{eqn.primitive.name} along one axis")
@@ -385,7 +443,7 @@ class _Reader:
         return self._truth(eqn, "any", value)
 
     def _running(self, eqn, value) -> Value:
-        axis, backwards = _parameters(eqn, "axis", "reverse")
+        axis, backwards = parameters(eqn, "axis", "reverse")
         self.reals(eqn.primitive.name, [value])
         value = self.ordered(value)
         if backwards or value.axes[axis] is None:
@@ -396,21 +454,21 @@ class _Reader:
     _cumsum = _cumprod = _running
 
     def _integer_pow(self, eqn, value):
-        (y,) = _parameters(eqn, "y")
+        (y,) = parameters(eqn, "y")
         self.reals("integer_pow", [value])
         power = Power(value.expr, abs(y))
         # 1 / x ** k is undefined at 0, where JAX returns an infinity.
         return replace(value, expr=Binary("div", _ONE, power) if y < 0 else power)
 
     def _round(self, eqn, value):
-        (method,) = _parameters(eqn, "rounding_method")
+        (method,) = parameters(eqn, "rounding_method")
         self.reals("round", [value])
         if int(method) != 0:
             raise Unsupported("rounding halves to even")
         return self.entrywise(_function("lax_round"), [value], self.dtype)
 
     def _select_n(self, eqn, which, *cases):
-        _parameters(eqn)
+        parameters(eqn)
         self.kinds("select_n by", [which], "bool")
         self.reals("select_n", cases)
         # The cases are in the order of the values they belong to: False, True.
@@ -418,42 +476,73 @@ class _Reader:
         return self.entrywise(_function("where"), [which, yes, no], self.dtype)
 
     def _convert_element_type(self, eqn, value):
-        dtype, _ = _parameters(eqn, "new_dtype", "weak_type")
+        dtype, _ = parameters(eqn, "new_dtype", "weak_type")
         if str(dtype) == value.dtype:
             return value
-        if str(dtype) != self.dtype:
-            raise Unsupported(f"conversion of {value.dtype} to {dtype}")
-        if value.dtype == "bool":
+        if str(dtype) == self.dtype and value.dtype == "bool":
             return self.entrywise(_indicator, [value], self.dtype)
-        # Another precision or an integer: only a number that is not rounded.
-        if (
-            not isinstance(value.expr, Constant)
-            or Fraction(dtype.type(value.expr.value).item()) != value.expr.value
-        ):
+        if not isinstance(value.expr, Constant):
             raise Unsupported(f"conversion of {value.dtype} to {dtype}")
+        return self.exactly(value, value.expr.value, dtype)
+
+    def converted(self, eqn, value: Integers) -> Value | Integers:
+        """The same for known integers."""
+        dtype, _ = parameters(eqn, "new_dtype", "weak_type")
+        if str(dtype) == value.dtype:
+            return value
+        if value.dtype == "bool" or value.shape:
+            raise Unsupported(f"conversion of {value.dtype} to {dtype}")
+        number = Fraction(value.entries.item())
+        return self.exactly(Value(Constant(number), (), (), ""), number, dtype)
+
+    def exactly(self, value: Value, number: Fraction, dtype) -> Value:
+        """One number in the kernel's type, if it is not rounded there."""
+        if str(dtype) != self.dtype or Fraction(dtype.type(number).item()) != number:
+            raise Unsupported(f"{number} as {dtype}")
         return replace(value, dtype=self.dtype)
 
     def _copy(self, eqn, value):
-        _parameters(eqn)
+        parameters(eqn)
         return value
 
     def _stop_gradient(self, eqn, value):
-        _parameters(eqn)
+        parameters(eqn)
         return value
 
     def _broadcast_in_dim(self, eqn, value):
-        shape, places = _parameters(eqn, "shape", "broadcast_dimensions")
-        axes = [None] * len(shape)
-        for size, axis, place in zip(value.shape, value.axes, places, strict=True):
-            if axis is not None and size != shape[place]:
-                raise Unsupported("an array of size 1 repeated")
+        shape, places = parameters(eqn, "shape", "broadcast_dimensions")
+        axes: list[int | None] = [None] * len(shape)
+        for k, place in enumerate(places):
+            if value.shape[k] != shape[place]:
+                # Only an axis of size 1 can be repeated.
+                value = self.pick(value, k, 0)
+        for axis, place in zip(value.axes, places, strict=True):
             axes[place] = axis
         return replace(value, axes=tuple(axes), shape=tuple(shape))
 
+    def pick(self, value: Value, axis: int, position: int) -> Value:
+        """The same array with only this position of an axis, which stays, of size 1."""
+        size, followed = value.shape[axis], value.axes[axis]
+        if not 0 <= position < size:
+            raise Unsupported("a position out of range")
+        shape = tuple(1 if k == axis else s for k, s in enumerate(value.shape))
+        if followed is None:
+            return replace(value, shape=shape)
+        expr = value.expr if followed == 0 else self.transposed(value.expr)
+        axes = tuple(
+            None if a is None or k == axis else 0 for k, a in enumerate(value.axes)
+        )
+        return replace(
+            value, expr=Get(expr, _literal(position, size)), axes=axes, shape=shape
+        )
+
     def _squeeze(self, eqn, value):
-        (removed,) = _parameters(eqn, "dimensions")
-        if any(value.axes[k] is not None for k in removed):
-            raise Unsupported("squeeze of an axis with a named size")
+        (removed,) = parameters(eqn, "dimensions")
+        removed = [k % len(value.shape) for k in removed]
+        for k in removed:
+            if value.shape[k] != 1:
+                raise Unsupported("squeeze of a longer axis")
+            value = self.pick(value, k, 0)
         kept = [k for k in range(len(value.shape)) if k not in removed]
         return replace(
             value,
@@ -461,9 +550,120 @@ class _Reader:
             shape=tuple(value.shape[k] for k in kept),
         )
 
+    def _slice(self, eqn, value):
+        """All of an axis, or one position of it."""
+        first, after, steps = parameters(
+            eqn, "start_indices", "limit_indices", "strides"
+        )
+        if steps is not None and any(step != 1 for step in steps):
+            raise Unsupported("a slice with steps")
+        for k, (a, b) in enumerate(zip(first, after, strict=True)):
+            size = value.shape[k]
+            if not 0 <= a < b <= size:
+                raise Unsupported("a slice out of range")
+            if b == a + 1:
+                value = self.pick(value, k, a)
+            elif (a, b) != (0, size):
+                raise Unsupported("a part of an axis")
+        return value
+
+    def _scatter(self, eqn, value, places, new):
+        """Replace the entry of a vector, or row of a matrix, at one position.
+
+        One position is sorted and not repeated, so JAX may be promised both. It is
+        in range, so what JAX does with others does not matter.
+        """
+        if not isinstance(places, Integers) or places.shape != (1,):
+            raise Unsupported("scatter to other than one known position")
+        numbers, _, _, _, constants, function = parameters(
+            eqn,
+            "dimension_numbers",
+            "indices_are_sorted",
+            "unique_indices",
+            "mode",
+            "update_consts",
+            "update_jaxpr",
+        )
+        row = tuple(range(len(value.shape) - 1))
+        if (
+            tuple(numbers.update_window_dims) != row
+            or tuple(numbers.inserted_window_dims) != (0,)
+            or tuple(numbers.scatter_dims_to_operand_dims) != (0,)
+            or tuple(numbers.operand_batching_dims)
+            or tuple(numbers.scatter_indices_batching_dims)
+            or constants
+            or function is not None
+        ):
+            raise Unsupported("scatter of other than one entry or row")
+        for part in (value, new):
+            if isinstance(part, Integers):
+                raise Unsupported("scatter of integers")
+        self.reals("scatter", [value, new])
+        position, size = places.entries.item(), value.shape[0]
+        if new.shape != value.shape[1:] or not 0 <= position < size:
+            raise Unsupported("scatter out of range")
+        # A real fills the row.
+        entry = new.expr if new.expr.sort is REAL else self.whole(new)
+        expr = Put(self.whole(value), _literal(position, size), entry)
+        return Value(expr, tuple(range(len(value.shape))), value.shape, value.dtype)
+
+    def _gather(self, eqn, value, starts):
+        """All rows in their order, as ``vmap`` takes them: the same array.
+
+        Window b starts at ``starts[b]`` and has one position of one axis, which is
+        b, and all of every other axis. Then the windows are in range.
+        """
+        import numpy as np
+
+        if isinstance(value, Integers) or not isinstance(starts, Integers):
+            raise Unsupported("gather other than numbers at known positions")
+        numbers, sizes, _, is_sorted, unique = parameters(
+            eqn,
+            "dimension_numbers",
+            "slice_sizes",
+            "mode",
+            "indices_are_sorted",
+            "unique_indices",
+        )
+        if is_sorted or unique:
+            raise Unsupported("gather with a promise about its positions")
+        rank, started = len(value.shape), tuple(numbers.start_index_map)
+        places = tuple(numbers.offset_dims)
+        if (
+            tuple(numbers.collapsed_slice_dims)
+            or tuple(numbers.operand_batching_dims)
+            or tuple(numbers.start_indices_batching_dims)
+            or len(starts.shape) != 2
+            or starts.shape[1] != len(started)
+            or len(set(started)) != len(started)
+            or len(places) != rank
+        ):
+            raise Unsupported("gather of other than rows")
+        count = starts.shape[0]
+        rows = []
+        for k, size in enumerate(value.shape):
+            first = np.zeros(count, dtype="int64")
+            if k in started:
+                first = starts.entries[:, started.index(k)]
+            if sizes[k] == 1 and count == size and (first == np.arange(size)).all():
+                rows.append(k)
+            elif sizes[k] != size or first.any():
+                raise Unsupported("gather of other than all rows in order")
+        # Two axes give a diagonal, unless both have one position.
+        if not rows or (len(rows) > 1 and count > 1):
+            raise Unsupported("gather of other than rows")
+        axes: list[int | None] = [None] * (rank + 1)
+        shape = [count] * (rank + 1)
+        for k, place in enumerate(places):
+            axes[place] = None if k == rows[0] else value.axes[k]
+            shape[place] = sizes[k]
+        (batch,) = set(range(rank + 1)) - set(places)
+        axes[batch] = value.axes[rows[0]]
+        return replace(value, axes=tuple(axes), shape=tuple(shape))
+
     def _reshape(self, eqn, value):
         """Only adding and removing axes of size 1."""
-        (shape, _) = _parameters(eqn, "new_sizes", "dimensions")
+        (shape, _) = parameters(eqn, "new_sizes", "dimensions")
         if eqn.params["dimensions"] is not None:
             raise Unsupported("reshape with dimensions")
         if any(value.shape[k] == 1 for k in value.followed):
@@ -476,7 +676,7 @@ class _Reader:
         return replace(value, axes=axes, shape=tuple(shape))
 
     def _transpose(self, eqn, value):
-        (order,) = _parameters(eqn, "permutation")
+        (order,) = parameters(eqn, "permutation")
         return replace(
             value,
             axes=tuple(value.axes[k] for k in order),
@@ -484,7 +684,7 @@ class _Reader:
         )
 
     def _dot_general(self, eqn, left, right):
-        numbers, kind = _parameters(eqn, "dimension_numbers", "preferred_element_type")
+        numbers, kind = parameters(eqn, "dimension_numbers", "preferred_element_type")
         self.reals("dot_general", [left, right])
         (summed, batch) = numbers
         if any(batch) or [len(s) for s in summed] != [1, 1]:
@@ -520,7 +720,7 @@ def read(closed, inputs: tuple[Var, ...], sizes: dict[str, int], dtype: str) -> 
         raise Unsupported(f"kernels of {dtype}")
     if any(type(k) is not int or k <= 0 for k in sizes.values()):
         raise Unsupported("an axis without entries")
-    reader = _Reader(sizes, dtype)
+    reader = _Reader(inputs, sizes, dtype)
     args = []
     for var in inputs:
         named = shape_of(var.sort)
