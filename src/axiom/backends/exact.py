@@ -53,7 +53,6 @@ _BINARY = {
     "le": operator.le,
     "and": operator.and_,
     "or": operator.or_,
-    "implies": lambda a, b: not a or b,
 }
 
 
@@ -210,6 +209,10 @@ def evaluate(
                     return ops.get(node.name).evaluate(*args)
                 except ops.OutsideDomain as exc:
                     raise DomainError(str(exc)) from exc
+            case Binary(op="implies"):
+                # The conclusion may be undefined where the premise is false:
+                # it is the condition of a branch that is not chosen.
+                return not visit(node.left, scope) or visit(node.right, scope)
             case Binary() | Entrywise():
                 a, b = visit(node.left, scope), visit(node.right, scope)
                 if node.op == "div" and 0 in _flat(b):
@@ -236,14 +239,16 @@ def evaluate(
 
         def line(entries):
             if start is None:
-                if not entries:
-                    raise DomainError(f"{node.op} of no entries")
                 return functools.reduce(combine, entries)
             if not node.running:
                 return functools.reduce(combine, entries, start)
             found = itertools.accumulate(entries, combine, initial=start)
             return tuple(found)[1:]
 
+        sizes = shape_of(node.arg.sort)
+        if start is None and 0 in (size_of(sizes[k]) for k in node.reduced):
+            # Also where the result has no entries, as in NumPy and JAX.
+            raise DomainError(f"{node.op} of no entries")
         if node.axis is None or isinstance(node.arg.sort, Vector):
             return line(_flat(value))
         if node.axis == 1:
