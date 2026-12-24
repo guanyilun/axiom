@@ -78,8 +78,8 @@ parameters only, with no defaults, keyword-only parameters, `*args` or
 `**kwargs`. At most the declaration decorator is present. A leading docstring
 is ignored. Statements before the final return must be straight-line local
 assignments of one name, or of a tuple of names to the results of a loop, and
-definitions of functions passed to `lax.cond`, `lax.fori_loop` or `lax.scan`,
-which follow the same rules. Python's `if`, `for` and `while`, side effects,
+definitions of functions passed to `lax.cond`, `lax.fori_loop`, `lax.scan` or
+`lax.while_loop`, which follow the same rules. Python's `if`, `for` and `while`, side effects,
 exceptions and arbitrary expression statements are outside the source subset.
 
 `@ax.spec` and `@ax.implements` preserve ordinary Python calls.
@@ -182,6 +182,13 @@ entries of `x`. Its outputs form a vector and are evaluated even if the program
 drops them. A loop with literal bounds means its steps written one after the
 other. A loop invariant is part of the proof, not of the claim: it never changes
 what `PROVED` means.
+
+`lax.while_loop(p, f, s)` is the first of `s`, `f(s)`, `f(f(s))`, ... at which `p`
+fails. It is defined when `s` is, when `p` fails after some finite number of
+steps, when `p` is defined at every state up to that one and when `f` is defined
+at every state before it. Whether the loop stops is a claim about real
+arithmetic: a floating-point run can take another number of steps or not stop. A
+quantity given as `decreases` is part of the proof, not of the claim.
 
 In the separate traced operator and
 integer contract APIs use `ax.equal` for an equality predicate.

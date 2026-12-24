@@ -24,7 +24,7 @@ from .expressions import (
     Var,
     condition,
 )
-from .loops import At, Loop
+from .loops import At, Loop, While
 from .obligations import obligations
 from .operators import (
     Entry,
@@ -110,6 +110,7 @@ __all__ = [
     "Unary",
     "Var",
     "Vector",
+    "While",
     "array_of",
     "columns",
     "condition",

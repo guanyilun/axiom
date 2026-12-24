@@ -1,7 +1,7 @@
 """Loops of ``jax.lax`` in captured programs, and prefixes for their invariants."""
 
 from ..array_ops import symbolic
-from ..core import BOOL, REAL, Below, Length, Loop, Unary, Var, named
+from ..core import BOOL, REAL, Below, Length, Loop, Unary, Var, While, named
 from .tracing import _active, _Proxy, _Tape, capturing
 
 # A loop with a literal count is written out, one step after the other.
@@ -62,8 +62,9 @@ def scan(f, init, xs, length=None):
     """The final carry and the outputs of ``carry, y = f(carry, x)`` over xs.
 
     As ``jax.lax.scan``. In a captured program xs is a vector, a matrix, whose
-    rows are the steps' x, or a tuple of them. Their sizes are names. The carry is a real scalar or a tuple of them, and y is
-    None, a real scalar or a tuple of them.
+    rows are the steps' x, or a tuple of them. Their sizes are names. The carry
+    is a real scalar or a tuple of them, and y is None, a real scalar or a tuple
+    of them.
     """
     arrays = _leaves(xs)
     if not any(map(symbolic, arrays)):
@@ -100,6 +101,53 @@ def scan(f, init, xs, length=None):
     return _loop(outer, Length(outer.expression(arrays[0])), body, init)
 
 
+def while_loop(cond_fun, body_fun, init_val):
+    """The first of init_val, body_fun(init_val), ... where cond_fun fails.
+
+    As ``jax.lax.while_loop``. In a captured program the state is a real scalar
+    or a tuple of them, and the program is defined only if the loop stops.
+    """
+    outer = _active.get()
+    if outer is None or outer.closed:
+        if _runs_in_jax(init_val):
+            import jax
+
+            return jax.lax.while_loop(cond_fun, body_fun, init_val)
+        value = init_val
+        while cond_fun(value):
+            value = body_fun(value)
+        return value
+    single, starts, states = _states(outer, init_val)
+
+    def run(fn):
+        tape = _Tape(outer)
+        held = tuple(_Proxy(tape, s) for s in states)
+        token = _active.set(tape)
+        try:
+            value = fn(held[0] if single else held)
+            if fn is body_fun and isinstance(value, (tuple, list)) == single:
+                raise TypeError("a loop's step returns a state like the one it takes")
+            return tape.program(tuple(value) if isinstance(value, list) else value)
+        finally:
+            tape.closed = True
+            _active.reset(token)
+
+    condition, step = run(cond_fun), run(body_fun)
+    final = tuple(
+        outer.record(While(states, condition, starts, step, s)) for s in states
+    )
+    return final[0] if single else final
+
+
+def _states(outer, init):
+    """Whether a loop has one state, its start and the variables of its body."""
+    single = not isinstance(init, (tuple, list))
+    starts = tuple(map(outer.operand, (init,) if single else init))
+    if not starts or any(e.sort is not REAL for e in starts):
+        raise TypeError("a loop carries a real scalar or a tuple of them")
+    return single, starts, tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
+
+
 def loop_index(stop) -> Below:
     """The sort of the index of a loop to this length or enclosing index."""
     if isinstance(stop, Var):
@@ -111,13 +159,9 @@ def loop_index(stop) -> Below:
 
 def _loop(outer: _Tape, stop, body, init):
     """Record a loop of body(i, state) = (state, output per step)."""
-    single = not isinstance(init, (tuple, list))
-    starts = tuple(map(outer.operand, (init,) if single else init))
-    if not starts or any(e.sort is not REAL for e in starts):
-        raise TypeError("a loop carries a real scalar or a tuple of them")
+    single, starts, states = _states(outer, init)
     tape = _Tape(outer)
     index = Var("i", loop_index(stop))
-    states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
     held = tuple(_Proxy(tape, s) for s in states)
     token = _active.set(tape)
     try:
@@ -233,13 +277,23 @@ def prefix(tape, vector, index: slice) -> _Prefix:
     return _Prefix(tape, stop, lambda i: vector[i])
 
 
-def invariant(fn, loop: Loop, inputs: tuple[Var, ...]) -> tuple:
+def invariant(fn, loop: Loop | While, inputs: tuple[Var, ...]) -> tuple:
     """Run fn(i, state, *inputs), a condition claimed before every step.
 
     Returns the index, the states and the condition. The index is n after the
-    last step.
+    last step. A loop with a condition has no index: fn takes (state, *inputs).
     """
-    index = Var("i", loop.index.sort)
+    return _statement(fn, loop, inputs, BOOL)
+
+
+def measure(fn, loop: While, inputs: tuple[Var, ...]) -> tuple:
+    """Run fn(state, *inputs), a real number that bounds the remaining steps."""
+    _, states, value = _statement(fn, loop, inputs, REAL)
+    return states, value
+
+
+def _statement(fn, loop, inputs, sort):
+    index = Var("i", loop.index.sort) if isinstance(loop, Loop) else None
     states = tuple(Var(s.name, s.sort) for s in loop.states)
     tape = _Tape()
     tape.invariant = True
@@ -247,7 +301,7 @@ def invariant(fn, loop: Loop, inputs: tuple[Var, ...]) -> tuple:
     try:
         held = tuple(_Proxy(tape, s) for s in states)
         result = fn(
-            _Proxy(tape, index),
+            *(() if index is None else (_Proxy(tape, index),)),
             held[0] if len(held) == 1 else held,
             *(_Proxy(tape, x) for x in inputs),
         )
@@ -256,8 +310,12 @@ def invariant(fn, loop: Loop, inputs: tuple[Var, ...]) -> tuple:
         for part in parts[1:]:
             combined = combined & part
         body = tape.close(combined)
-        if body.sort is not BOOL:
-            raise TypeError("an invariant is a condition")
+        if body.sort is not sort:
+            raise TypeError(
+                "an invariant is a condition"
+                if sort is BOOL
+                else "what decreases is a real number"
+            )
     finally:
         tape.closed = True
         _active.reset(token)

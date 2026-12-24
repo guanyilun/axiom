@@ -593,6 +593,77 @@ never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
 - A program that uses several of a loop's states or outputs runs the loop once for
   the states and once for each output under `ax.jit`.
 
+## Prove a loop that stops on a condition
+
+`lax.while_loop` follows JAX. Its result exists only if the loop stops, so Axiom
+proves that too:
+
+```python
+import axiom as ax
+from axiom import lax
+
+
+@ax.spec
+def interest(base: ax.Real, rate: ax.Real):
+    return base + 10 * rate
+
+
+@ax.implements(interest)
+def accrue(base, rate):
+    def running(s):
+        return s[0] < 10
+
+    def step(s):
+        return s[0] + 1, s[1] + rate
+
+    year, total = lax.while_loop(running, step, (0, base))
+    return total
+
+
+report = ax.verify(accrue, invariant=lambda s, base, rate: s[1] == base + s[0] * rate)
+print(report.status)  # PROVED
+```
+
+The invariant takes the state and the inputs. There is no index. At the end Axiom
+knows that the invariant holds and the condition does not. It also knows that a
+state such as `s[0]`, which starts at a whole number and moves by whole numbers,
+stays whole, so here it ends at exactly 10.
+
+A loop stops if some quantity is positive while the loop runs and drops by 1 or
+more in every step. For a condition `a < b` Axiom tries `b - a` itself. For other
+loops state one with `decreases=`, a function of the state and the inputs. This
+loop halves its state, so `s` drops by more than 1/2 and `2 * s` by more than 1:
+
+```python
+@ax.spec
+def one(c: ax.Real):
+    return 1
+
+
+@ax.implements(one)
+def halve(c):
+    last = lax.while_loop(lambda s: s > 1, lambda s: s / 2, c)
+    return anp.where(last <= 1, 1, 0)
+
+
+ax.verify(halve, decreases=lambda s, c: 2 * s)  # PROVED
+```
+
+Returning 1 where a condition holds, as here, proves a property of the result
+instead of its value. Newton's method for a square root can be proved to end
+within a tolerance this way.
+
+- With several loops, `invariant=` takes a tuple with one entry per loop of either
+  kind and `decreases=` one entry per `while_loop`, in order.
+- Lean proves both hints. A wrong one makes the result `UNKNOWN`. If the condition
+  suggests no quantity and you state none, verification asks for `decreases=`.
+- The state is a real scalar or a tuple of them, and entries such as `x[s]` cannot
+  be read, since a state is not an index known to be in range.
+- A `while_loop` inside another loop is read and run, but Axiom has no way yet to
+  prove that it stops.
+- The proof is about real numbers. In floating point a loop can take more steps,
+  or never stop, for example when `s + d` rounds back to `s`.
+
 ## Rearrange fixed-size arrays
 
 `anp.reshape`, `ravel`, `concatenate`, `stack`, `hstack`, `vstack`, `flip`,
@@ -690,7 +761,8 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Tactic.FieldSimp Mathlib.Tactic.Linarith \
   Mathlib.Data.Fintype.Basic Mathlib.Data.Fintype.Card \
   Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
-  Mathlib.Algebra.BigOperators.Field \
+  Mathlib.Algebra.BigOperators.Fin Mathlib.Algebra.BigOperators.Field \
+  Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"

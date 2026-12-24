@@ -42,7 +42,7 @@ today. Partial operands are retained when cancellation would erase their checks.
 | `core/obligations.py` | Ordered checks derived from nodes, including strict lets |
 | `core/predicates.py` | Symbolic integers and named predicates of operator contracts |
 | `core/operators.py` | Linear operators on named spaces and the real entry of a 1 × 1 operator |
-| `core/loops.py` | Loops over an axis of arrays with named sizes |
+| `core/loops.py` | Loops over an axis of arrays with named sizes, and loops with a condition |
 | `core/arrays.py` | Literal indexing, rearranged entries, transposes, calls and tuples of source programs |
 | `transforms/simplify.py` | Pure, domain-preserving rewrite proposals |
 
@@ -91,6 +91,11 @@ fixed-size array from entries of its operands, all of which are evaluated.
 Predicates have sort
 `BOOL`. Python equality compares structure. Construct a mathematical equation
 with `Binary("eq", a, b)`. Never branch on a symbolic value.
+
+`While(states, condition, init, step, output)` runs `step` while `condition`
+holds and returns `output` of the first states where it fails. Its obligations
+are nodes of the same loop: `kind="stops"` states that it ends, and
+`kind="always"` that `output` holds at every states whose condition is evaluated.
 
 - Reuse the same variable object for the same binding. Two fresh objects with
   the same spelling are distinct. Types are part of the binding. The frontend

@@ -105,12 +105,17 @@ class Claims:
     POINTS = POINTS
     # Source of the loop invariant of a claim, by the claim's name.
     INVARIANTS: dict = {}  # noqa: RUF012  Constant.
+    # Source of what drops in every step of a claim's loop.
+    DECREASES: dict = {}  # noqa: RUF012  Constant.
+
+    # Names of claims about loops that do not stop.
+    ENDLESS: tuple = ()
 
     def value(self, expr, point):
         return value_at(expr, point, self.INPUTS)
 
     def test_frontends_agree(self):
-        for name, reference, implementation, guard, proved in self.CLAIMS:
+        for name, reference, implementation, guard, proved in self.runs():
             texts = [t for t in (reference, implementation, guard) if t is not None]
             programs = []
             for text in texts:
@@ -132,11 +137,15 @@ class Claims:
                         value, self.value(programs[0], point), (name, point)
                     )
 
+    def runs(self):
+        """The claims whose implementation has a value or an undefined operation."""
+        return [claim for claim in self.CLAIMS if claim[0] not in self.ENDLESS]
+
     @unittest.skipUnless(find_spec("jax") and find_spec("numpy"), "requires JAX")
     def test_kernels_match_exact_values(self):
         import numpy as np
 
-        for name, reference, implementation, guard, _ in self.CLAIMS:
+        for name, reference, implementation, guard, _ in self.runs():
             kernel = ax.jit(pair(name, reference, implementation, guard, self.INPUTS))
             computed = program(name, implementation, self.INPUTS)
             for point in self.POINTS:
@@ -149,9 +158,12 @@ class Claims:
                         np.asarray(value), np.array(expected, float), atol=1e-6
                     )
 
-    def invariant(self, name):
-        text = self.INVARIANTS.get(name)
-        return None if text is None else eval(text, {"anp": anp})
+    def hints(self, name):
+        given = {
+            "invariant": self.INVARIANTS.get(name),
+            "decreases": self.DECREASES.get(name),
+        }
+        return {k: eval(v, {"anp": anp}) for k, v in given.items() if v is not None}
 
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_claims(self):
@@ -164,7 +176,7 @@ class Claims:
                     program(name, implementation, self.INPUTS),
                     against=program(name, reference, self.INPUTS),
                     requires=program(name, guard, self.INPUTS),
-                    invariant=self.invariant(name),
+                    **self.hints(name),
                 )
                 expected = "PROVED" if proved else "UNKNOWN"
                 self.assertEqual(report.status, expected, report.diagnostics[-1500:])

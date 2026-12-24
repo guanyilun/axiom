@@ -35,6 +35,7 @@ from .core import (
     Operator,
     Pointwise,
     Power,
+    Product,
     Rearrange,
     Require,
     Transpose,
@@ -42,6 +43,7 @@ from .core import (
     Unary,
     Var,
     Vector,
+    While,
     shape_of,
     size_names,
 )
@@ -228,31 +230,54 @@ def lower(
         inner = {s: append("item", (result,), k) for k, s in enumerate(node.states)}
         return emit(node.output, {**scope, **inner})
 
+    def repeated(node, scope) -> int:
+        if node.kind != "value":
+            raise TypeError("an obligation of a loop has no numerical program")
+        init = tuple(emit(e, scope) for e in node.init)
+        inside = node.condition.free_variables | node.step.free_variables
+        outer = frozenset((id(v), scope[v]) for v in inside if v in scope)
+        key = ("while", id(node.condition), id(node.step), init, outer)
+        if key not in memo:
+            blocks = tuple(
+                block(e, node.states, scope) for e in (node.condition, node.step)
+            )
+            memo[key] = (node, append("while", init, blocks))
+        result = memo[key][1]
+        inner = {s: append("item", (result,), k) for k, s in enumerate(node.states)}
+        return emit(node.output, {**scope, **inner})
+
     def steps(node, scope) -> Block:
+        outputs = (node.output,) if node.each else ()
+        return block(node.step, (node.index, *node.states), scope, outputs)
+
+    def block(expr, bound, scope, outputs=()) -> Block:
+        """Instructions computing expr, which may be a tuple, and the outputs."""
         nonlocal memo
         start, outer = len(code), memo
         memo = dict(outer)
-        bound = (node.index, *node.states)
         inner = {**scope, **{v: append("argument", (), k) for k, v in enumerate(bound)}}
-        body = node.step
+        body = expr
         while isinstance(body, Let):
             inner[body.var] = emit(body.value, inner)
             body = body.body
         parts = body.items if isinstance(body, Tuple) else (body,)
-        if len(parts) != len(node.states):
+        if len(parts) != (
+            len(expr.sort.items) if isinstance(expr.sort, Product) else 1
+        ):
             raise TypeError("unsupported loop step")
         results = tuple(emit(e, inner) for e in parts)
-        if node.each:
-            results += (emit(node.output, inner),)
-        block = Block(tuple(code[start:]), results)
+        results += tuple(emit(e, inner) for e in outputs)
+        found = Block(tuple(code[start:]), results)
         del code[start:]
         memo = outer
-        return block
+        return found
 
     def instruction(node, scope):
         match node:
             case Loop():
                 return loop(node, scope)
+            case While():
+                return repeated(node, scope)
             case At():
                 return append("at", [emit(c, scope) for c in node.children])
             case Var():

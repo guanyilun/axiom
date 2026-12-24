@@ -47,6 +47,7 @@ jobs:
             Mathlib.Algebra.BigOperators.Group.Finset.Basic Mathlib.Algebra.BigOperators.Ring.Finset \
             Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
             Mathlib.Algebra.BigOperators.Fin Mathlib.Algebra.BigOperators.Field \
+            Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
             $FUNCTIONS
       - run: uv run --locked --extra jax python -m unittest discover -s tests
         env:
