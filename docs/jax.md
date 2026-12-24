@@ -30,7 +30,9 @@ This needs the `jax` extra. Without `verify=True` the kernel runs unproved. Pass
 symbolic inputs when compiling operator programs. See the [JAX guide](../EXAMPLES.md#compile-verified-programs-with-jax)
 for array reductions, mapmaking, precision and the limits of verification.
 
-`kernel(*args)` returns the value and works with `jax.grad` and `jax.vmap`.
+`kernel(*args)` returns the value and works with `jax.grad` and `jax.vmap`. Those
+results are not proved. To prove a claim about a whole batch, use
+[`ax.vmap`](programs.md#apply-a-function-to-every-row) in the function.
 `kernel.checked(*args)` returns `(valid, value)`, with the validity flag
 described in [Execute a scalar program with JAX](#execute-a-scalar-program-with-jax).
 Both lower the program to the same [numerical instructions](architecture.md#numerical-execution)

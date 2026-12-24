@@ -13,7 +13,7 @@ from importlib.util import find_spec
 
 import axiom as ax
 import axiom.numpy as anp
-from axiom import lax
+from axiom import lax, nn
 from axiom.backends.exact import DomainError, evaluate
 from axiom.core import REAL, Var, Vector, shape_of
 from axiom.frontends.python import from_source
@@ -54,7 +54,7 @@ def function(name, body, inputs=INPUTS):
 def load(name, source):
     path = f"<axiom-claims-{name}>"
     linecache.cache[path] = (len(source), None, source.splitlines(True), path)
-    scope = {"ax": ax, "anp": anp, "lax": lax}
+    scope = {"ax": ax, "anp": anp, "lax": lax, "nn": nn}
     exec(compile(source, path, "exec"), scope)  # noqa: S102  Trusted test text.
     return scope
 

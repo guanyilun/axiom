@@ -40,6 +40,7 @@ from .core import Operator as Expr
 from .core import sort_named as Sort
 from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
 from .exact import certify_injectivity, check_certificate, evaluate
+from .frontends.loops import vmap
 from .helpers import helper
 from .lean import Obligation, Report
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
@@ -136,6 +137,7 @@ __all__ = [
     "vector",
     "verified",
     "verify",
+    "vmap",
     "walk",
     "write_evidence",
     "zero",

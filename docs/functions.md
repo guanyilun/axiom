@@ -111,6 +111,11 @@ These are the functions above under the names of `jax.lax`: `abs`, `acos`,
 
 For a vector of any length, `anp.size(x) > 0` says that there is at least one entry.
 
+## Rows
+
+`ax.vmap(f, in_axes=0)` applies a function of one row to
+[every row](programs.md#apply-a-function-to-every-row).
+
 ## Conditions
 
 `anp.all`, `any`, `logical_and`, `logical_or`, `logical_not`, `logical_xor`,

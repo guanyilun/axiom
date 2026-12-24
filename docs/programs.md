@@ -249,6 +249,53 @@ out of range.
 - Symmetric matrices and the linear algebra of operators, such as inverses, do not
   mix with named sizes. Use operator contracts for those.
 
+## Apply a function to every row
+
+`ax.vmap(f)(X)` applies `f` to each row of `X` and stacks the results, as
+`jax.vmap` does. Use it for a function that takes one vector, such as `anp.var`,
+or for one you wrote for a single example:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.spec
+def predictions(X: ax.Matrix["m", "n"], w: ax.Vector["n"], b: ax.Real):
+    return X @ w + b
+
+
+@ax.spec
+def predict(x: ax.Vector["n"], w: ax.Vector["n"], b: ax.Real):
+    return x @ w + b
+
+
+@ax.implements(predictions)
+def one_at_a_time(X, w, b):
+    return ax.vmap(predict, in_axes=(0, None, None))(X, w, b)
+
+
+print(ax.verify(one_at_a_time).status)  # PROVED
+```
+
+The proof is for one arbitrary row, so it covers any number of rows. The function
+must be defined on every row: a mean of each row needs `anp.size(X, axis=1) > 0`.
+
+- `in_axes` is 0 for rows, or the entries of a vector; 1 for columns; `None` for an
+  argument that every call takes whole; or a tuple with one of these per argument.
+- The function is a lambda, a local function, an Axiom function such as `anp.var`,
+  another `ax.vmap(...)`, or a function with `@ax.spec` or `@ax.implements`. Axiom
+  reads the body of a decorated function again and does not use its proof.
+- It returns a real, a vector, or a tuple of them. Results are stacked as rows;
+  take `.T` for columns.
+- Call the result at once, as in `ax.vmap(f)(X)`.
+- A loop inside the function is proved when each step adds a term or multiplies by
+  a factor. A loop that needs an invariant is `UNKNOWN` here.
+
+`ax.jit` runs it with `jax.vmap`. The function also works without Axiom's kernel, on
+NumPy arrays and under `jax.jit` and `jax.grad`. To run a proved function on a batch without
+proving anything about the batch, [apply `jax.vmap` to the kernel](jax.md#jax-execution).
+
 ## Read and replace entries
 
 Arrays take literal indices, and `x.at[index]` returns an updated copy as in

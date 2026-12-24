@@ -81,6 +81,9 @@ class Loop(Expr):
     The value is ``output`` of the final states. With ``each`` it is instead
     ``output`` of the index and states at the start of every step: a vector, or
     for a predicate whether it holds at all steps.
+
+    With ``each`` a loop can have no states. Its steps are then independent, as in
+    ``vmap``, and an output can also be a vector: a row of the resulting matrix.
     """
 
     index: Var
@@ -105,17 +108,19 @@ class Loop(Expr):
         if not isinstance(size, str) or self.index.sort != Below(size):
             raise TypeError("a loop's index is below the size the loop runs to")
         sorts = tuple(s.sort for s in self.states)
-        if not sorts or any(s is not REAL and not named(s) for s in sorts):
+        if not (sorts or self.each) or any(
+            s is not REAL and not named(s) for s in sorts
+        ):
             raise TypeError("a loop carries reals and arrays with named sizes")
         if tuple(e.sort for e in self.init) != sorts:
             raise TypeError("a loop starts from one value of each state's sort")
         if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
-        if self.output.sort not in (REAL, BOOL) and (
-            self.each or not named(self.output.sort)
-        ):
+        kind = self.output.sort
+        rows = not sorts and isinstance(kind, Vector)
+        if kind not in (REAL, BOOL) and (not named(kind) or (self.each and not rows)):
             raise TypeError("a loop returns reals or, at the end, an array")
-        if self.each and self.output.sort is REAL and isinstance(self.stop, Var):
+        if self.each and kind is not BOOL and isinstance(self.stop, Var):
             raise TypeError("one value per step requires a loop over a vector")
         outside = [self.stop, *self.init] + ([] if self.each else [self.output])
         if any(self.index in e.free_variables for e in outside) or any(
@@ -125,11 +130,11 @@ class Loop(Expr):
 
     @property
     def sort(self):
-        return (
-            Vector(self.index.sort.size)
-            if self.each and self.output.sort is REAL
-            else self.output.sort
-        )
+        kind = self.output.sort
+        if not self.each or kind is BOOL:
+            return kind
+        size = self.index.sort.size
+        return Vector(size) if kind is REAL else Matrix(size, kind.length)
 
     @property
     def children(self):

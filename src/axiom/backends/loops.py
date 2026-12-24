@@ -93,8 +93,13 @@ def _fill(text: str) -> str:
     )
 
 
+def _repeats(node: Expr) -> bool:
+    """Whether steps depend on earlier ones, unlike those of vmap."""
+    return isinstance(node, While) or isinstance(node, Loop) and bool(node.states)
+
+
 def found(expr: Expr) -> bool:
-    return any(isinstance(node, Loop | While) for node in walk(expr))
+    return any(map(_repeats, walk(expr)))
 
 
 def outermost(expr: Expr, env: dict[Var, str]):
@@ -107,6 +112,9 @@ def outermost(expr: Expr, env: dict[Var, str]):
             yield from visit(node.value, env)
             value = _term(node.value, env)
             yield from visit(node.body, {**env, node.var: value})
+        elif isinstance(node, Loop) and not node.states:
+            # Loops inside depend on its index, so they are not outermost.
+            yield from visit(node.stop, env)
         elif isinstance(node, Loop | While):
             stop = (node.stop,) if isinstance(node, Loop) else ()
             for child in (*stop, *node.init):

@@ -121,11 +121,21 @@ def state_terms(states: tuple[Var, ...], name: str) -> dict[Var, str]:
     }
 
 
+class _Row(str):
+    """The index of a loop without states: it has type Fin, not ℕ."""
+
+    __slots__ = ()
+
+
 def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ...]:
     """A loop's bound, initial state, step function and state type."""
     k, s = f"k{depth}", f"s{depth}"
     inner = {**env, node.index: k, **state_terms(node.states, s)}
-    stop = env[node.stop] if isinstance(node.stop, Var) else size_text(node.stop.size)
+    stop = (
+        _term(node.stop, env)
+        if isinstance(node.stop, Var)
+        else size_text(node.stop.size)
+    )
     init = ", ".join(_term(e, env, depth) for e in node.init)
     kind = _states_sort(s.sort for s in node.states)
     step = _term(node.step, inner, depth + 1)
@@ -163,7 +173,19 @@ def _while(node: While, env, depth) -> str:
     return f"({output} (AxiomLoop.final {terms}))"
 
 
+def _rows(node: Loop, env, depth) -> str:
+    """Independent steps: a function of the index, or a condition at each."""
+    m = _Row(f"m{depth}")
+    output = _term(node.output, {**env, node.index: m}, depth + 1)
+    bound = f"{m} : Fin {size_text(node.stop.size)}"
+    return (
+        f"(∀ {bound}, {output})" if node.sort is BOOL else f"(fun {bound} => {output})"
+    )
+
+
 def _loop(node: Loop, env, depth) -> str:
+    if not node.states:
+        return _rows(node, env, depth)
     stop, init, step, kind = loop_terms(node, env, depth)
     k, s = f"k{depth}", f"s{depth}"
     inner = {**env, node.index: k, **state_terms(node.states, s)}
@@ -204,7 +226,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Var():
             if node not in env:
                 raise ValueError("unbound Lean variable")
-            return env[node]
+            term = env[node]
+            return f"({term} : ℕ)" if isinstance(term, _Row) else term
         case Constant():
             if node.sort is BOOL:
                 return "True" if node.value else "False"
@@ -226,6 +249,8 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return _loop(node, env, depth)
         case While():
             return _while(node, env, depth)
+        case At() if isinstance(env.get(node.index), _Row):
+            return f"({child(node.arg)} {env[node.index]})"
         case At():
             return f"(AxiomLoop.get {child(node.arg)} {child(node.index)})"
         case Tuple():
@@ -432,6 +457,16 @@ def _entries_of(text: str) -> str:
     return f"AxiomLoop.get, AxiomIndex.put, dite_apply, ite_apply{transposed}"
 
 
+def row_proofs(text: str, proofs: str) -> str:
+    """Equality alternatives for results of vmap: compare one row at a time."""
+    if "(fun m" not in text:
+        return ""
+    # On one line, since Lean reads the alternatives by their indentation.
+    return (
+        f" | (funext i; (try dsimp only at *); first | rfl{' '.join(proofs.split())})"
+    )
+
+
 def index_domain(text: str) -> str:
     """Definedness of terms at literal indices, such as 0 < x[0] from 0 < x i for
     every i, for each position in range."""
@@ -452,16 +487,21 @@ def domain_tactic(lemmas=(), text="") -> str:
     A condition on every entry is checked at an arbitrary entry i. The text is
     that of the programs, for terms that need rules of their own."""
     facts = ", ".join(("Pi.pow_apply", "← sq", "zero_sub", *lemmas))
+    positive = (
+        "(try apply ne_of_gt);"
+        " apply Finset.sum_pos (fun i _ => by positivity);"
+        " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
+        " ((Nat.cast_pos (α := ℝ)).mp (by assumption)))"
+    )
+    # The same for each row of vmap.
+    rows = f" | (intro _; {positive})" if "(∀ m" in text else ""
     return (
         f"((try simp (config := {{ zeta := true }}) only [{facts}] at *)"
         " <;> (repeat' apply And.intro)"
         " <;> first | assumption | positivity | (intro hz; linarith)"
         " | (apply div_pos <;> linarith) | (apply mul_pos <;> linarith)"
         # A sum of positive terms over Fin n is positive when 0 < n holds.
-        " | ((try apply ne_of_gt);"
-        " apply Finset.sum_pos (fun i _ => by positivity);"
-        " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
-        " ((Nat.cast_pos (α := ℝ)).mp (by assumption))))"
+        f" | ({positive}){rows}"
         " | (simp_all <;> grind) | grind"
         " | ((try dsimp only at *); intros;"
         f" first | positivity | {_grind(lemmas)} | nlinarith){index_domain(text)})"
