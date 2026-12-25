@@ -18,7 +18,7 @@ established, report measured errors and leave acceptance open.
 | `ax.audit(fn, cases)` | A formal check and concrete Python comparisons against the specification. |
 | `kernel.audit(cases)` on a source-backed implementation | Synchronized JAX results against the exact reference for the supplied values. |
 | `kernel.audit(cases)` on a symbolic operator implementation | Compiled output against the exact operator expression. This comparison alone cannot detect a shared modeling mistake. |
-| `ax.compare(fn, reference, cases)` | Any function, such as a compiled library routine, against a captured formula or other code. See [outside code](outside-code.md). |
+| `ax.check_against(fn, reference, cases)` | Any function, such as a compiled library routine, against a captured formula or other code. See [outside code](outside-code.md). |
 
 Select small deterministic inputs for exact calculations. Include a
 hand-computed case, typical scales, cancellation, zeros, extreme but valid

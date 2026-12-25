@@ -47,7 +47,7 @@ def fast(N, d):
 
 rng = np.random.default_rng(1)
 cases = [(matrix(n), rng.integers(-5, 6, n).astype(float)) for n in (4, 7, 8)]
-report = ax.compare(fast, solution, cases, rtol=1e-13, scale="array")
+report = ax.check_against(fast, solution, cases, rtol=1e-13, scale="array")
 print(report)  # PASSED
 ```
 

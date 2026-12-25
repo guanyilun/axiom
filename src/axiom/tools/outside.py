@@ -174,7 +174,7 @@ def _copies(args):
     return tuple(np.array(x) if isinstance(x, np.ndarray) else x for x in args)
 
 
-def compare(
+def check_against(
     fn: Callable,
     reference,
     cases,

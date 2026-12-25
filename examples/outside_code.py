@@ -55,7 +55,7 @@ if __name__ == "__main__":
     rng = np.random.default_rng(1)
     cases = [(matrix(n), rng.integers(-5, 6, n).astype(float)) for n in (4, 7, 8)]
     for code in (fast, shifted):
-        print(ax.compare(on_cases(code), solution, cases, atol=1e-14))
+        print(ax.check_against(on_cases(code), solution, cases, atol=1e-14))
 
     # At full size there is no matrix to compare with. The symmetry can be tested.
     signal = np.zeros(1_000_000)

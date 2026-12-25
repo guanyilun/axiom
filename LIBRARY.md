@@ -149,7 +149,7 @@ before applying a mathematical result to compiled code.
 | [Prove and call helpers of captured programs](docs/captured-programs.md#compose-captured-programs) | `helper` |
 | [Export evidence](docs/evidence.md) | `evidence`, `write_evidence` |
 | [Check numerical behavior](docs/numerical-audits.md) | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
-| [Test code that Axiom cannot read](docs/outside-code.md) | `compare`, `check_operator`, `Comparison`, `OperatorCheck` |
+| [Test code that Axiom cannot read](docs/outside-code.md) | `check_against`, `check_operator`, `Comparison`, `OperatorCheck` |
 
 [Functions Axiom knows](docs/functions.md) lists `axiom.numpy`, `axiom.lax`, `axiom.nn`
 and `axiom.scipy`. Other modules, such as `axiom.core` and `axiom.frontends`, are
