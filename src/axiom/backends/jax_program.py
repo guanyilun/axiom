@@ -65,13 +65,119 @@ def precision(dtype):
 
 
 def arrays(inputs, dtype):
-    """Convert real inputs to one floating dtype, by default the inputs' own."""
+    """Convert real inputs to one floating dtype, by default the inputs' own.
+
+    Functions in place of matrices stay as they are.
+    """
     _, jnp = _jax()
-    args = tuple(map(jnp.asarray, inputs))
-    if any(a.dtype.kind not in "iuf" for a in args):
+    args = tuple(a if callable(a) else jnp.asarray(a) for a in inputs)
+    real = [a for a in args if not callable(a)]
+    if any(a.dtype.kind not in "iuf" for a in real):
         raise TypeError("expected real inputs")
-    effective = precision(dtype) or jnp.result_type(*args, 1.0)
-    return tuple(jnp.asarray(a, dtype=effective) for a in args)
+    effective = precision(dtype) or jnp.result_type(*real, 1.0)
+    return tuple(a if callable(a) else jnp.asarray(a, dtype=effective) for a in args)
+
+
+def passed(args):
+    """Let functions in place of matrices pass through ``jax.jit``.
+
+    JAX compiles again for another function. A ``jax.tree_util.Partial`` can hold
+    arrays that change without that.
+    """
+    jax, _ = _jax()
+    partial = jax.tree_util.Partial
+    return tuple(
+        partial(a) if callable(a) and not isinstance(a, partial) else a for a in args
+    )
+
+
+class MatrixFunction:
+    """A matrix that is only known by a function computing its products."""
+
+    ndim = 2
+
+    def __init__(self, function, shape, dtype, transposed=None):
+        self.function, self.shape, self.dtype = function, shape, dtype
+        self.transposed = transposed
+
+    @property
+    def T(self):
+        if self.transposed is not None:
+            return self.transposed
+        jax, _ = _jax()
+        rows, cols = self.shape
+        taken = jax.ShapeDtypeStruct((cols,), self.dtype)
+
+        def back(y):
+            try:
+                return jax.linear_transpose(self.product, taken)(y)[0]
+            except Exception as exc:
+                raise TypeError(
+                    "the program multiplies by the transpose, which JAX cannot derive"
+                    " from this function: it is not linear, or runs code outside JAX"
+                ) from exc
+
+        return MatrixFunction(back, (cols, rows), self.dtype, self)
+
+    def product(self, x):
+        _, jnp = _jax()
+        return jnp.asarray(self.function(x), dtype=self.dtype)
+
+    def __matmul__(self, other):
+        jax, _ = _jax()
+        if isinstance(other, MatrixFunction):
+            return MatrixFunction(
+                lambda x: self.product(other.product(x)),
+                (self.shape[0], other.shape[1]),
+                self.dtype,
+            )
+        if other.ndim == 1:
+            return self.product(other)
+        if other.shape[1] == 1:
+            return self.product(other[:, 0])[:, None]
+        return jax.vmap(self.product, 1, 1)(other)
+
+    def __rmatmul__(self, other):
+        return self.T @ other if other.ndim == 1 else (self.T @ other.T).T
+
+
+def matrix_functions(args, axes, size, learn, dtype):
+    """Give functions among the arguments the shape of the matrix they replace.
+
+    ``axes`` names both axes of each argument. ``size`` looks up a name, giving None
+    if no array has shown its size yet, and ``learn`` records one.
+    """
+    jax, _ = _jax()
+    args = list(args)
+    waiting = [k for k, a in enumerate(args) if callable(a)]
+    for k in waiting:
+        if len(axes[k]) != 2:
+            raise TypeError("only a matrix can be replaced by a function")
+    while waiting:
+        ready = [k for k in waiting if size(axes[k][1]) is not None]
+        if not ready or dtype is None:
+            raise ValueError(
+                "no array shows the size of the vectors that a function takes"
+            )
+        for k in ready:
+            row, col = axes[k]
+            taken = jax.ShapeDtypeStruct((size(col),), dtype)
+            found = jax.eval_shape(args[k], taken)
+            shape = getattr(found, "shape", None)
+            if shape is None or len(shape) != 1 or found.dtype.kind not in "iuf":
+                raise TypeError(
+                    "a function in place of a matrix returns one real vector,"
+                    f" not {found}"
+                )
+            if size(row) is None:
+                learn(row, shape[0])
+            elif shape[0] != size(row):
+                raise ValueError(
+                    f"the function returns {shape[0]} entries, not {size(row)}"
+                )
+            args[k] = MatrixFunction(args[k], (shape[0], size(col)), dtype)
+            waiting.remove(k)
+    return tuple(args)
 
 
 def dimensions(symbols, args):
@@ -173,7 +279,20 @@ def run(program: NumericalProgram, args, *, check: bool):
         for step in block.instructions:
             operands = tuple(slots[i] for i in step.args)
             op = step.op
-            if op == "literal":
+            if any(isinstance(a, MatrixFunction) for a in operands):
+                if op not in ("matmul", "transpose"):
+                    raise TypeError(
+                        "a function can replace a matrix only in products, and this"
+                        f" program also uses it in {op!r}"
+                    )
+                value = (
+                    operands[0].T if op == "transpose" else operator.matmul(*operands)
+                )
+                if isinstance(value, MatrixFunction):
+                    slots.append(value)
+                    continue
+                # An array: checked below like any other.
+            elif op == "literal":
                 kind = jnp.bool_ if type(step.literal) is bool else dtype
                 value = jnp.asarray(step.literal, dtype=kind)
             elif op == "cond":
@@ -332,15 +451,20 @@ def run(program: NumericalProgram, args, *, check: bool):
             if check and value.dtype != jnp.bool_:
                 valid = valid & jnp.all(normal_or_zero(value))
             slots.append(value)
-        if isinstance(block.output, tuple):
-            return valid, tuple(slots[k] for k in block.output)
-        return valid, slots[block.output]
+        many = isinstance(block.output, tuple)
+        found = tuple(slots[k] for k in (block.output if many else (block.output,)))
+        if any(isinstance(x, MatrixFunction) for x in found):
+            raise TypeError(
+                "the program returns a matrix that is only known by a function"
+            )
+        return valid, found if many else found[0]
 
     valid, result = execute(program, args)
     if not check:
         return result
     for arg in args:
-        valid = valid & jnp.all(normal_or_zero(arg))
+        if not isinstance(arg, MatrixFunction):
+            valid = valid & jnp.all(normal_or_zero(arg))
     return valid, result
 
 
@@ -383,10 +507,14 @@ def build(program: NumericalProgram, *, jit: bool = True):
     return checked
 
 
-def _policy(args):
+def _dtype(args):
+    return next((a.dtype for a in args if not callable(a)), None)
+
+
+def _policy(dtype):
     from ..numerical import ScalarPolicy
 
-    return ScalarPolicy(str(args[0].dtype) if args else "float32")
+    return ScalarPolicy(str(dtype) if dtype is not None else "float32")
 
 
 def array_executor(root, programs, shapes, dtype, *, check=False):
@@ -399,7 +527,10 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
     def execute(*inputs):
         args = arrays(inputs, dtype)
         lengths = {}
+        kind = _dtype(args)
         for arg, shape in zip(args, shapes, strict=True):
+            if callable(arg):
+                continue
             dims = shape.dims
             if arg.ndim == len(dims):
                 dims = tuple(
@@ -408,13 +539,20 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
                 )
             if arg.shape != dims:
                 raise ValueError(f"input shape {arg.shape} does not match {dims}")
+        args = matrix_functions(
+            args,
+            [shape.dims for shape in shapes],
+            lambda d: lengths.get(d) if isinstance(d, str) else d,
+            lengths.__setitem__,
+            kind,
+        )
         n = lengths.pop("n", None)
-        plan = lower(program, _policy(args), n=n, programs=programs, lengths=lengths)
+        plan = lower(program, _policy(kind), n=n, programs=programs, lengths=lengths)
         result = run(plan, args, check=check)
         if check:
             valid, value = result
-            return valid, jnp.asarray(value, dtype=args[0].dtype)
-        return jnp.asarray(result, dtype=args[0].dtype)
+            return valid, jnp.asarray(value, dtype=kind)
+        return jnp.asarray(result, dtype=kind)
 
     return execute
 
@@ -427,7 +565,34 @@ def operator_executor(symbols, output, dtype, *, check=False):
 
     def execute(*inputs):
         args = arrays(inputs, dtype)
+        kind = _dtype(args)
+        if any(map(callable, args)):
+            # A sum can have a part whose size only a function shows.
+            known = [
+                k
+                for k, (s, a) in enumerate(zip(symbols, args, strict=True))
+                if not callable(a)
+                and not isinstance(s.domain, DirectSum)
+                and not isinstance(s.codomain, DirectSum)
+            ]
+            found, size_of = dimensions(
+                [symbols[k] for k in known], [args[k] for k in known]
+            )
+
+            def size(space):
+                try:
+                    return size_of(space)
+                except ValueError:
+                    return None
+
+            args = matrix_functions(
+                args,
+                [(s.codomain, s.domain) for s in symbols],
+                size,
+                found.__setitem__,
+                kind,
+            )
         sizes, _ = dimensions(symbols, args)
-        return run(lower(source, _policy(args), sizes=sizes), args, check=check)
+        return run(lower(source, _policy(kind), sizes=sizes), args, check=check)
 
     return execute

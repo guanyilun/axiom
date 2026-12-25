@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import partial
 from types import MappingProxyType
 
+from ..backends.jax_program import passed
 from ..core import Operator
 from ..equivalence import (
     _compile,
@@ -48,7 +49,11 @@ class OperatorProgram:
 
 @dataclass(frozen=True, eq=False, slots=True, weakref_slot=True)
 class Kernel:
-    """Transformable JIT function. The proof applies only to the captured math."""
+    """Transformable JIT function. The proof applies only to the captured math.
+
+    A function that JAX can trace can replace a matrix, if the program uses the
+    matrix only in products. The proof then assumes that the function is linear.
+    """
 
     ir: ArrayProgram | OperatorProgram
     proof: Report
@@ -60,16 +65,16 @@ class Kernel:
     _checked: object
 
     def __call__(self, *args):
-        return self._compiled(*args)
+        return self._compiled(*passed(args))
 
     def checked(self, *args):
         """Return ``(valid, value)``. ``valid`` is false if a represented value was
         non-finite or subnormal, a divisor was zero, a requirement failed, or a
         result was flushed to zero when its operands rule out an exact zero."""
-        return self._checked(*args)
+        return self._checked(*passed(args))
 
     def lower(self, *args):
-        return self._compiled.lower(*args)
+        return self._compiled.lower(*passed(args))
 
     def audit(self, cases, **kwargs):
         from .numerics import audit
