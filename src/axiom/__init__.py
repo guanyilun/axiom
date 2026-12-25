@@ -46,6 +46,7 @@ from .helpers import helper
 from .lean import Obligation, Report
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
+from .packages import Lemma, Package
 from .tools.compilation import Kernel, jit
 from .tools.discovery import (
     Finding,
@@ -77,11 +78,13 @@ __all__ = [
     "LeanEnvironment",
     "LeanLibrary",
     "LeanTheorem",
+    "Lemma",
     "LinearOperator",
     "Matrix",
     "NumericalReport",
     "Obligation",
     "Optimization",
+    "Package",
     "PipelineReport",
     "Predicate",
     "Program",

@@ -11,6 +11,7 @@ Examples that compile or time kernels also require [JAX](docs/jax.md#jax-executi
 | Does a faster implementation agree with my reference? | [Compare implementations](#verify-an-implementation-against-a-mathematical-reference) |
 | Can I check an algorithm without a reference implementation? | [Investigate a new algorithm](#investigate-a-new-algorithm) |
 | Can I prove a solver finds the minimum? | [Generalized least squares](#verify-a-generalized-least-squares-mapmaker) |
+| Can I add lemmas for my own field? | [Packages](docs/packages.md) |
 | What if a proof gets stuck? | [Suggest an intermediate fact](#help-lean-close-an-open-goal) or [use a library theorem](#use-a-theorem-from-your-own-library) |
 | Which assumptions does a pipeline need? | [External transforms](#reason-about-an-external-transform) and [nested calls](#verify-ordinary-nested-calls) |
 | Can I reuse a proof after editing a helper? | [Incremental verification](#reuse-a-caller-proof-after-a-solver-edit) |
@@ -301,6 +302,7 @@ minimizes a separately specified weighted residual over every competing map.
 
 ```python
 import axiom as ax
+from examples.normal_equations import least_squares
 
 M, D = ax.Space("Map"), ax.Space("Data")
 P = ax.LinearOperator("P", M, D)
@@ -316,6 +318,7 @@ def objective(x, d, P, W):
     requires=lambda d, P, W: (ax.positive_definite(W), ax.injective(P)),
     ensures=lambda d, P, W, result, m:
         objective(result, d, P, W) <= objective(m, d, P, W),
+    using=[least_squares],
 )
 def mapmaker(d, P, W):
     return ax.solve(P.T @ W @ P, P.T @ W @ d)
@@ -330,9 +333,9 @@ the sole entry of a 1 × 1 expression. The competitor `m` is universally
 quantified and passed only to the postcondition, after the result.
 
 Lean derives invertibility of \(P^T W P\) from symmetry and positive definiteness
-of \(W\) and injectivity of \(P\). It then derives the normal equations and
-residual orthogonality. The [matrix lemmas](src/axiom/MatrixProofs.lean) use
-orthogonality to establish the identity
+of \(W\) and injectivity of \(P\). It then derives the normal equations. A lemma
+of the [least-squares package](examples/normal_equations.py) uses them to
+establish the identity
 
 \[
 Q(m) = Q(\hat m) + (P(\hat m-m))^T W (P(\hat m-m)).

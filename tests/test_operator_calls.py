@@ -4,6 +4,7 @@ import unittest
 import axiom as ax
 from examples.composed_mapmaker import composed_mapmaker
 from examples.mapmaker import P, W, admissible, d, m, objective, optimal
+from examples.normal_equations import least_squares
 
 
 @ax.spec
@@ -144,7 +145,7 @@ class Linked(unittest.TestCase):
             weighted = P.T @ W
             return ax.inv(weighted @ P) @ (weighted @ d)
 
-        report = ax.verify(implementation, d, P, W, forall=(m,))
+        report = ax.verify(implementation, d, P, W, forall=(m,), using=[least_squares])
         self.assertEqual(report.status, "PROVED", report.diagnostics[:500])
         self.assertIn(" ≤ ", report.source)
 

@@ -8,7 +8,9 @@ from .contracts import Contract, Int, Predicate, contract, integer, walk
 from .core import Operator, substitute
 from .frontends.loops import loop_hints
 from .lean import Report, _proof_context, describe, run_lean, translate
+from .lemmas import Using
 from .libraries import LeanTheorem, environment
+from .packages import combined, explain, statements
 from .recording import component_calls as _calls
 
 
@@ -20,6 +22,7 @@ class Component:
     requires: object = None
     external: bool = False
     proof: LeanTheorem | None = None
+    lemmas: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -87,8 +90,12 @@ class _Call:
     output: Int
 
 
-def verified(fn=None, *, requires=None, ensures=None):
-    """Attach a contract. Calls behave normally outside a Session verification."""
+def verified(fn=None, *, requires=None, ensures=None, using=()):
+    """Attach a contract. Calls behave normally outside a Session verification.
+
+    ``using`` lists the packages whose lemmas may help to prove the contract.
+    """
+    lemmas = statements(using)
 
     def decorate(body):
         sig = signature(body)
@@ -111,7 +118,9 @@ def verified(fn=None, *, requires=None, ensures=None):
             calls.append(_Call(wrapped, tuple(bound.arguments.values()), output))
             return output
 
-        wrapped.__axiom__ = Component(body.__name__, body, ensures, requires)
+        wrapped.__axiom__ = Component(
+            body.__name__, body, ensures, requires, lemmas=lemmas
+        )
         return wrapped
 
     return decorate if fn is None else decorate(fn)
@@ -178,7 +187,8 @@ theorem pipeline {binders} :
 class Session:
     """Keep successful Lean checks in memory for the life of this session."""
 
-    def __init__(self, *, artifact_dir=None):
+    def __init__(self, *, artifact_dir=None, using=()):
+        self._lemmas = statements(using)
         self._context = None
         self._artifact_dir = artifact_dir
         self._proved = {}
@@ -217,9 +227,14 @@ class Session:
     def _verify_operators(self, proofs):
         from .artifacts import Artifacts
 
+        proofs = [
+            replace(p, lemmas=combined((*p.lemmas, *self._lemmas))) for p in proofs
+        ]
         bindings = [p.binding for p in proofs if p.binding is not None]
-        if bindings:
-            env = environment([b.library for b in bindings], [b.name for b in bindings])
+        libraries = [b.library for b in bindings]
+        libraries += [s.proof.library for p in proofs for s in p.lemmas if s.proof]
+        if libraries:
+            env = environment(libraries, [b.name for b in bindings])
             # Re-elaborate against the current transitive imports on every call.
             artifacts = Artifacts(env)
             try:
@@ -227,10 +242,12 @@ class Session:
             finally:
                 artifacts.close()
         if len(proofs) == 1:
+            target, using = proofs[0].target, Using(proofs[0].lemmas)
             step = self._check(
-                proofs[0].name, translate(proofs[0].target, with_assumptions=True)
+                proofs[0].name, translate(target, using=using, with_assumptions=True)
             )
-            return describe(proofs[0].target, replace(step.proof, reused=step.reused))
+            report = replace(step.proof, reused=step.reused)
+            return explain(describe(target, report, lemmas=using.lemmas), using)
         if self._artifacts is None:
             self._artifacts = Artifacts()
         return self._artifacts.verify(proofs)
@@ -304,6 +321,7 @@ class Session:
                 self._proved,
                 forall=forall,
                 hints=hints,
+                lemmas=self._lemmas,
             )
         if forall:
             raise TypeError("forall requires an operator contract in a session")

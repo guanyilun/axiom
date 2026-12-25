@@ -2,6 +2,7 @@
 
 import axiom as ax
 from examples.mapmaker import D, P, d, m, objective
+from examples.normal_equations import least_squares
 
 w = ax.vector("w", D)
 
@@ -14,6 +15,7 @@ def optimal(d, P, w, result, m):
 @ax.verified(
     requires=lambda d, P, w: (ax.positive_entries(w), ax.injective(P)),
     ensures=optimal,
+    using=[least_squares],
 )
 def mapmaker(d, P, w):
     W = ax.diagonal(w)

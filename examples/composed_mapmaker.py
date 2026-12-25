@@ -2,6 +2,7 @@
 
 import axiom as ax
 from examples.mapmaker import P, W, admissible, d, m, optimal
+from examples.normal_equations import least_squares
 
 
 @ax.verified(
@@ -12,7 +13,7 @@ def solve_system(A, b):
     return ax.solve(A, b)
 
 
-@ax.verified(requires=admissible, ensures=optimal)
+@ax.verified(requires=admissible, ensures=optimal, using=[least_squares])
 def composed_mapmaker(d, P, W):
     return solve_system(P.T @ W @ P, P.T @ W @ d)
 

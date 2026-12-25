@@ -6,13 +6,18 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .contracts import Contract, ExternalLaw, Int, walk
 from .core import ONE, DirectSum, Entry, Operator
+from .lemmas import Using, instances
 from .libraries import LeanEnvironment, lake_executable
 from .operator_algebra import IMPORTS, tactics
+
+# Lemmas may give the facts that other lemmas need.
+_ROUNDS = 3
 
 
 def _lean_project() -> Path:
@@ -55,7 +60,16 @@ def _proof_context(project=None):
     )
 
 
-def translate(c, *, applications=(), derived=(), hints=(), with_assumptions=False):
+def translate(
+    c,
+    *,
+    applications=(),
+    derived=(),
+    hints=(),
+    using=None,
+    binding=None,
+    with_assumptions=False,
+):
     lemmas = {}
     declarations = []
     for step in applications:
@@ -74,6 +88,8 @@ def translate(c, *, applications=(), derived=(), hints=(), with_assumptions=Fals
         derived=derived,
         hints=hints,
         premises_out=premises,
+        using=using,
+        binding=binding,
     )
     checks = "".join(f"#check @_root_.{hint}\n" for hint in hints)
     theorem = checks + "".join(declarations) + theorem
@@ -107,6 +123,7 @@ def _declaration(
     binding=None,
     hints=(),
     premises_out=None,
+    using=None,
 ):
     names = {x: f"x{i}" for i, x in enumerate(c.inputs)}
     dims = {}
@@ -265,7 +282,8 @@ def _declaration(
             or proofs
             or any(step.derived for step in replay)
             or any(
-                p.op in ("posdef", "possemidef", "injective", "positive_entries")
+                p.op
+                in ("posdef", "possemidef", "injective", "positive_entries", "≤", "<")
                 for p in (*c.requires, *c.ensures, *derived)
             )
         ):
@@ -275,18 +293,13 @@ def _declaration(
                 "Matrix.PosDef.conjTranspose_mul_mul_same",
                 "Matrix.PosDef.isHermitian",
                 "AxiomProof.diagonal_pos",
-                "AxiomProof.pythagoras",
-                "AxiomProof.residual_identity",
-                "AxiomProof.minimum",
-                "AxiomProof.orthogonal",
-                "AxiomProof.solve_eq",
             )
             search = "repeat' first | assumption" + "".join(
                 f" | apply {rule}" for rule in rules
             )
 
-        def automation(count):
-            available = [*rewrites[:count], *standard]
+        def automation(size):
+            available = [*rewrites[:size], *standard]
             tactic = (
                 "first | assumption | rfl | (solve | simp ["
                 + ", ".join(available)
@@ -294,9 +307,9 @@ def _declaration(
             )
             # Expose products named in hypotheses before global reassociation
             # changes their grouping, e.g. a left inverse applied to a vector.
-            if count:
-                local = [r for i, r in regroup if i < count]
-                local.extend(rewrites[:count])
+            if size:
+                local = [r for i, r in regroup if i < size]
+                local.extend(rewrites[:size])
                 local.extend(
                     [
                         "Matrix.one_mul",
@@ -322,7 +335,7 @@ def _declaration(
     else:
         imports = "import Std"
 
-        def automation(count):
+        def automation(size):
             return "omega"
 
     if definition:
@@ -339,29 +352,102 @@ def _declaration(
             tuple(dims),
         )
 
-    def searched(goals, known, tactic):
+    def searched(goals, facts, tactic):
         """Try the proofs found from these premises first."""
         nonlocal imports
-        facts = {p: f"h{i}" for i, p in enumerate(known)}
         direct = tactics(facts, goals, emit) if matrices else ()
         if not direct:
             return tactic
-        if not imports.startswith(IMPORTS):
+        if any("AxiomProof." in t for t in direct):
+            imports = matrix_library()
+        elif not imports.startswith(IMPORTS):
             imports = IMPORTS + imports
         return " | ".join(["first", *(f"({t})" for t in direct), f"({tactic})"])
 
-    known = (*c.requires, *derived)
-    tactic = searched(c.defined + c.ensures, known, automation(len(rewrites)))
+    declarations, stated, numbers = [], {}, count()
+
+    def apply_lemmas(goals, facts):
+        """Add uses of the lemmas as facts, until the search proves every goal.
+        Returns the lines for the uses that the proofs refer to."""
+        nonlocal imports
+        if using is None or not (using.lemmas and matrices):
+            return [], facts
+        lines = {}
+        facts = dict(facts)
+        for _ in range(_ROUNDS):
+            open_goals = [g for g in goals if not tactics(facts, [g], emit)]
+            if not open_goals:
+                break
+            before = len(lines)
+            for use in instances(using, open_goals, facts):
+                if facts.keys() >= set(use.ensures):
+                    continue
+                proofs = []
+                for p in use.requires:
+                    found = tactics(facts, [p], emit)
+                    if not found:
+                        break
+                    proofs.append(f"(by first | {' | '.join(f'({t})' for t in found)})")
+                else:
+                    label = f"use{next(numbers)}"
+                    lines[label] = use, proofs
+                    for i, p in enumerate(use.ensures):
+                        last = i == len(use.ensures) - 1
+                        facts.setdefault(p, label + ".2" * i + ("" if last else ".1"))
+            if len(lines) == before:
+                break
+        found = tactics(facts, goals, emit)
+        needed, queue = set(), [*found]
+        for text in queue:
+            for label in re.findall(r"\buse\d+\b", text):
+                if label not in needed:
+                    needed.add(label)
+                    queue.extend(lines[label][1])
+        result = []
+        for label, (use, proofs) in lines.items():
+            if label not in needed:
+                continue
+            using.used.append(use.statement)
+            if use.statement not in stated:
+                lemma = f"{using.prefix}{len(stated)}"
+                _, text, spaces = _declaration(
+                    use.statement.contract,
+                    lemma,
+                    derived=use.statement.steps,
+                    binding=use.statement.proof,
+                )
+                stated[use.statement] = lemma, spaces
+                declarations.append(text)
+            lemma, spaces = stated[use.statement]
+            args = [dims.setdefault(s, f"d{len(dims)}") for s in spaces]
+            args.extend(map(emit, use.arguments))
+            statement = " ∧ ".join(map(prop, use.ensures))
+            result.append(
+                f"  have {label} : {statement} := {' '.join([lemma, *args, *proofs])}\n"
+            )
+        if result:
+            imports = matrix_library()
+        return result, facts
+
+    def premises_before(end):
+        known = {}
+        for i, p in enumerate((*c.requires, *derived)[:end]):
+            known.setdefault(p, f"h{i}")
+        return known
+
+    conclusions = c.defined + c.ensures
+    known = premises_before(None)
+    tactic = searched(conclusions, known, automation(len(rewrites)))
     if hints:
         choices = " | ".join(
             f"(solve | apply _root_.{hint} <;> assumption)" for hint in hints
         )
         tactic = f"first | {choices} | ({tactic})"
-    links = [
-        f"  have h{i} : {statement} := by"
-        f" {searched((known[i],), known[:i], automation(count))}\n"
-        for i, statement, count in pending
-    ]
+    links = []
+    for (i, statement, size), p in zip(pending, derived, strict=True):
+        lines, facts = apply_lemmas((p,), premises_before(i))
+        proof = searched((p,), facts, automation(size))
+        links += [*lines, f"  have h{i} : {statement} := by {proof}\n"]
     instantiations = []
     equalities = []
     if abstract:
@@ -376,7 +462,9 @@ def _declaration(
             labels = []
             for j, guard in enumerate(call.guards):
                 label = f"guard{i}_{j}"
-                links.append(f"  have {label} : {prop(guard)} := by {tactic}\n")
+                lines, facts = apply_lemmas((guard,), known)
+                proof = searched((guard,), facts, tactic)
+                links += [*lines, f"  have {label} : {prop(guard)} := by {proof}\n"]
                 labels.append(label)
             args = labels[-len(target.requires) :] if target.requires else []
             links.append(f"  intro spec{i}\n")
@@ -385,8 +473,9 @@ def _declaration(
                 fields = ", ".join(f"fact{i}_{j}" for j in range(len(call.ensures)))
                 links.append(f"  obtain ⟨{fields}⟩ := fact{i}\n")
             for j, p in enumerate(call.ensures):
+                label = f"fact{i}_{j}" if len(call.ensures) > 1 else f"fact{i}"
+                known.setdefault(p, label)
                 if p.op == "=":
-                    label = f"fact{i}_{j}" if len(call.ensures) > 1 else f"fact{i}"
                     equalities.append(label)
             if equalities:
                 tactic = f"first | (solve | simp only [{', '.join(equalities)} ]) | ({base_tactic})"
@@ -404,6 +493,11 @@ def _declaration(
             if premises:
                 fact = f"(fun {premises} => {fact})"
             instantiations.extend((emit(call.actual), fact))
+    if composition is None:
+        lines, known = apply_lemmas(conclusions, known)
+        links.extend(lines)
+        if abstract or lines:
+            tactic = searched(conclusions, known, tactic)
     if composition is not None:
         args = [dims.setdefault(s, f"d{len(dims)}") for s in composition]
         args.extend(names.values())
@@ -467,6 +561,7 @@ def _declaration(
     theorem = f"""theorem {name} {binders} :
     {statement} := by
 {"".join(links)}{finish}"""
+    theorem = "".join(declarations) + theorem
     return imports, theorem, tuple(dims)
 
 
@@ -524,13 +619,15 @@ class Report:
     scope: str = "lean_statement"
     assumptions: tuple[str, ...] | None = None
     dependency_guards: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    lemmas: tuple[str, ...] = ()
+    _lemmas: tuple = field(default=(), repr=False, compare=False)
 
     @property
     def unsolved(self):
         return tuple(g for g in self.obligations if g.status != "PROVED")
 
 
-def describe(c, report, *, derived=()):
+def describe(c, report, *, derived=(), lemmas=()):
     """If the conjunction failed, check each goal under the original premises."""
     goals = [("definedness", p) for p in c.defined] + [
         ("postcondition", p) for p in c.ensures
@@ -541,18 +638,28 @@ def describe(c, report, *, derived=()):
         if status == "UNKNOWN" and len(goals) > 1:
             single = replace(c, defined=(), ensures=(goal,))
             status = _run_contract(
-                single, derived=derived, env=report.environment
+                single, derived=derived, env=report.environment, using=Using(lemmas)
             ).status
         items.append(Obligation(kind, goal, c.requires, status))
-    return replace(report, obligations=tuple(items), _contract=c, _derived=derived)
+    return replace(
+        report,
+        obligations=tuple(items),
+        _contract=c,
+        _derived=derived,
+        _lemmas=lemmas,
+    )
 
 
-def _run_contract(c, *, applications=(), derived=(), env=None):
+def _run_contract(
+    c, *, applications=(), derived=(), env=None, using=None, binding=None
+):
     source, premises = translate(
         c,
         applications=applications,
         derived=derived,
         hints=env.theorems if env else (),
+        using=using,
+        binding=binding,
         with_assumptions=True,
     )
     proof = (
@@ -563,11 +670,21 @@ def _run_contract(c, *, applications=(), derived=(), env=None):
     return replace(proof, environment=env, scope="contract", assumptions=premises)
 
 
-def check_contract(c, *, applications=(), derived=(), env=None):
+def check_contract(
+    c, *, applications=(), derived=(), env=None, using=None, binding=None
+):
     return describe(
         c,
-        _run_contract(c, applications=applications, derived=derived, env=env),
+        _run_contract(
+            c,
+            applications=applications,
+            derived=derived,
+            env=env,
+            using=using,
+            binding=binding,
+        ),
         derived=derived,
+        lemmas=using.lemmas if using else (),
     )
 
 

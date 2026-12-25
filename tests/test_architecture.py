@@ -35,7 +35,15 @@ LAYERS = {
         "transforms",
     ),
     "frontends": ("capture", "frontends"),
-    "backends": ("backends", "lean", "libraries", "numerical", "operator_algebra"),
+    "backends": (
+        "backends",
+        "lean",
+        "lemmas",
+        "libraries",
+        "numerical",
+        "operator_algebra",
+        "packages",
+    ),
     "verification": (
         "artifacts",
         "composition",

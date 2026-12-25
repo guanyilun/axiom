@@ -9,6 +9,7 @@ generated source and ask where the gap lies.
 | The generated statement has the wrong dimensions or hypotheses | Repair the model or specification and document the change. |
 | The statement is correct and automation needs an intermediate fact | Try [`ax.Proof`](discovery.md#propose-intermediate-facts). Each proposed fact must be proved. |
 | A theorem exists in mathlib or another package | Resolve its module and declaration, then choose a hint or a required binding below. |
+| The missing fact can be stated about operators | State it as a lemma in [a package](packages.md). Axiom often proves it without any Lean code. |
 | The result exists only on paper | Write a small Lean lemma in the domain project, check it, and replay it against Axiom's statement. |
 | You need to investigate the consequences of a law you cannot prove yet | Leave the law explicitly assumed and report the pipeline as conditional. |
 

@@ -6,7 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .lean import Report, _declaration, _lean_project, matrix_library, run_lean
+from .lemmas import Using
 from .modular import Step
+from .packages import combined, explain
 
 
 class Artifacts:
@@ -27,7 +29,7 @@ class Artifacts:
         if module in self.proved and (self.folder / f"{module}.olean").is_file():
             return module, replace(self.proved[module], reused=True)
         if library:
-            theorem = "AxiomProof.minimum"
+            theorem = "AxiomProof.congruence"
             source = body
         else:
             theorem = module + ".checked"
@@ -51,8 +53,11 @@ class Artifacts:
         if report.status != "PROVED":
             return report
 
+        everything = Using(combined(s for p in proofs for s in p.lemmas))
         for i, proof in enumerate(proofs):
             root = i == len(proofs) - 1
+            # Modules are linked, so their lemmas need different names.
+            using = Using(proof.lemmas, f"lemma{i}_", everything.used)
             if proof.external:
                 modules.append(None)
                 dimensions.append(())
@@ -71,7 +76,9 @@ class Artifacts:
                     dimensions,
                     proofs,
                     abstract=True,
+                    using=using,
                 )
+                everything.limited |= using.limited
                 abstract_name = f"composeProof{i}"
                 declarations.append(
                     abstract.replace("theorem checked ", f"theorem {abstract_name} ", 1)
@@ -90,7 +97,9 @@ class Artifacts:
                 composition=composition,
                 laws=proof.laws,
                 binding=proof.binding,
+                using=using,
             )
+            everything.limited |= using.limited
             dimensions.append(dims)
             display = body.replace("theorem checked ", f"theorem {label} ", 1)
             if proof.calls:
@@ -121,7 +130,7 @@ class Artifacts:
             )
         else:
             source = report.source
-        return replace(
+        report = replace(
             report,
             source=source,
             scope="operator_composition",
@@ -130,3 +139,4 @@ class Artifacts:
             dependencies=tuple(dependencies),
             external_laws=proofs[-1].laws,
         )
+        return explain(report, everything)

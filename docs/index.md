@@ -18,6 +18,7 @@
 | Reason about filters, projections and solvers | [Linear operators](operators.md) |
 | Look for a counterexample or missing conditions | [Discovery](discovery.md) |
 | Apply proved equalities | [Rewrites](rewrites.md) |
+| Add lemmas for your field | [Packages](packages.md) |
 | Use a theorem from a Lean library | [Lean libraries](lean-libraries.md) |
 | Save a proof for others to check | [Evidence](evidence.md) |
 | See complete examples | [Examples](../EXAMPLES.md) |
