@@ -60,6 +60,7 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
   Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
+  Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
 ```

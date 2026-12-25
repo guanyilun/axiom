@@ -3,9 +3,11 @@
 # ruff: noqa: F821  "n" names a size.
 
 import os
+import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from pathlib import Path
 
 import sympy as sp
 
@@ -13,6 +15,7 @@ import axiom as ax
 import axiom.numpy as anp
 from axiom import lax
 from axiom.core import ONE
+from axiom.lean import matrix_library
 from axiom.operator_algebra import Premise, combination
 
 X, Y = ax.Space("X"), ax.Space("Y")
@@ -226,6 +229,16 @@ class Search(unittest.TestCase):
             lambda r: equal(r, ax.zero(X, X)),
         )
         self.assertIn("theorem", query(claim).lean())
+
+
+class Setup(unittest.TestCase):
+    def test_modules_are_downloaded(self):
+        root = Path(__file__).parents[1]
+        used = re.findall(r"^import (Mathlib\S+)", matrix_library(), re.MULTILINE)
+        for page in ("LIBRARY.md", ".github/workflows/checks.yml"):
+            text = (root / page).read_text("utf-8")
+            command = text[text.index("lake exe cache get") :].split("ops.all")[0]
+            self.assertEqual(set(used) - set(command.split()), set(), page)
 
 
 class Scalars(unittest.TestCase):
