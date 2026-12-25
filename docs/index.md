@@ -13,6 +13,7 @@
 |---|---|
 | Try Axiom on an existing research code | [Pilot](#test-axiom-on-a-research-project), below |
 | Measure rounding errors in Python and JAX | [Numerical audits](numerical-audits.md) |
+| Test code that Axiom cannot read | [Outside code](outside-code.md) |
 | Compile a proved program | [JAX](jax.md) |
 | Prove a property of a formula, or trace a function | [Captured programs](captured-programs.md) |
 | Reason about filters, projections and solvers | [Linear operators](operators.md) |
