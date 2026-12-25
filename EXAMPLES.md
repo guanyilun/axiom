@@ -93,7 +93,7 @@ audit the compiled result. See [array rules](docs/rewrites.md#array-rewrite-rule
 ## Help Lean close an open goal
 
 Run `python -m examples.proof_proposal` to see how an intermediate
-invertibility fact lets Lean prove matrix cancellation. The
+equation lets Lean prove that an operator is positive definite. The
 [proof proposal API](docs/discovery.md#propose-intermediate-facts) accepts a typed
 predicate or a JSON object referring to terms in the original contract.
 Each accepted fact is proved again inside the final theorem.

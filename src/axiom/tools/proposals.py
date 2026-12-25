@@ -12,6 +12,7 @@ from ..contracts import (
     invertible,
     positive_definite,
     positive_entries,
+    positive_semidefinite,
 )
 from ..core import Operator, diagonal, kind_of, shape_of, solve, sort_of, walk, zero
 from ..lean import Report, check_contract
@@ -23,6 +24,7 @@ _OPERATIONS = {
     "invertible": invertible,
     "positive_definite": positive_definite,
     "positive_entries": positive_entries,
+    "positive_semidefinite": positive_semidefinite,
     "injective": injective,
     "le": operator.le,
     "lt": operator.lt,
@@ -50,6 +52,7 @@ _NAMES = {
     "=": "equal",
     "unit": "invertible",
     "posdef": "positive_definite",
+    "possemidef": "positive_semidefinite",
     "≤": "le",
     "<": "lt",
 }

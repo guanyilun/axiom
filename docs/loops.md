@@ -139,6 +139,36 @@ A comparison of arrays in an invariant holds if it holds for every entry. When e
 step only replaces entry `i`, Axiom adds that the entries from `i` on are still those
 at the start.
 
+A loop can also pass its state through a matrix. This is gradient descent for
+`A @ x = b` with a step size per iteration. The invariant says that `r`, which is
+updated in place, is still the residual:
+
+```python
+@ax.spec
+def drift(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
+    return anp.zeros_like(b)
+
+
+@ax.implements(drift)
+def descend(A, b, steps):
+    def body(i, state):
+        x, r = state
+        return x + steps[i] * r, r - steps[i] * (A @ r)
+
+    x, r = lax.fori_loop(0, steps.shape[0], body, (anp.zeros_like(b), b))
+    return r - (b - A @ x)
+
+
+def residual(i, state, A, b, steps):
+    x, r = state
+    return r == b - A @ x
+
+
+print(ax.verify(descend, invariant=residual).status)  # PROVED
+```
+
+This says nothing about convergence, and in floating point the two drift apart.
+
 - Computed indices such as `s[i - 1]` are rejected. Carry the previous value as a
   scalar, as `total` above.
 - Updates at two loop indices, `A.at[i, j]`, run but have no proof yet. Fill whole rows

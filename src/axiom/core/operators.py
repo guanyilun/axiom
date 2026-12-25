@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from fractions import Fraction
 
 from .expressions import Expr
 from .predicates import Predicate
@@ -30,6 +31,8 @@ _OPS = frozenset(
         "diagonal",
         "scale_rows",
         "scale_cols",
+        "number",
+        "scale",
     }
 )
 
@@ -45,6 +48,13 @@ class Operator(Expr):
     def __post_init__(self):
         if self.op not in _OPS:
             raise ValueError(f"unknown expression operation: {self.op}")
+        if self.op == "number" and (
+            self.args
+            or (self.domain, self.codomain) != (ONE, ONE)
+            or type(self.name) is not str
+            or self.name != str(Fraction(self.name))
+        ):
+            raise ValueError("expected an exact number in lowest terms")
 
     @property
     def sort(self) -> Linear:
@@ -69,6 +79,20 @@ class Operator(Expr):
     def __sub__(self, other):
         return _sum("sub", self, other)
 
+    def __mul__(self, other):
+        """This operator times a scalar."""
+        if isinstance(other, Entry):
+            weight = other.args[0]
+        elif type(other) is int or isinstance(other, Fraction):
+            weight = _number(other)
+        elif isinstance(other, float):
+            raise TypeError("use an integer or a Fraction as an exact scalar")
+        else:
+            return NotImplemented
+        return Operator("scale", (weight, self), self.domain, self.codomain)
+
+    __rmul__ = __mul__
+
     @property
     def T(self):
         return Operator("transpose", (self,), self.codomain, self.domain)
@@ -88,6 +112,10 @@ class Operator(Expr):
     def __str__(self):
         if self.op == "var":
             return self.name or "?"
+        if self.op == "number":
+            return self.name
+        if self.op == "scale":
+            return f"({self.args[0]} * {self.args[1]})"
         if self.op == "id":
             return f"I[{self.domain.name}]"
         if self.op == "zero":
@@ -100,6 +128,10 @@ class Operator(Expr):
             return f"({self.args[0]})ᵀ"
         symbols = {"columns": " | ", "mul": " @ ", "add": " + ", "sub": " - "}
         return "(" + symbols[self.op].join(map(str, self.args)) + ")"
+
+
+def _number(value) -> Operator:
+    return Operator("number", (), ONE, ONE, str(Fraction(value)))
 
 
 def LinearOperator(name: str, domain: Space, codomain: Space) -> Operator:
@@ -200,14 +232,26 @@ class Entry(Expr):
         raise TypeError("symbolic scalars cannot be used as booleans")
 
     def __le__(self, other):
-        if not isinstance(other, Entry):
-            return NotImplemented
-        return Predicate("≤", (self, other))
+        return _ordered("≤", self, other)
 
     def __lt__(self, other):
-        if not isinstance(other, Entry):
-            return NotImplemented
-        return Predicate("<", (self, other))
+        return _ordered("<", self, other)
+
+    def __ge__(self, other):
+        return _ordered("≤", other, self)
+
+    def __gt__(self, other):
+        return _ordered("<", other, self)
+
+
+def _ordered(op, *sides):
+    sides = tuple(
+        Entry((_number(x),)) if type(x) is int or isinstance(x, Fraction) else x
+        for x in sides
+    )
+    if not all(isinstance(x, Entry) for x in sides):
+        return NotImplemented
+    return Predicate(op, sides)
 
 
 def scalar(value: Operator) -> Entry:

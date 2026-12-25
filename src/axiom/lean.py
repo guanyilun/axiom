@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from .contracts import Contract, ExternalLaw, Int, walk
 from .core import ONE, DirectSum, Entry, Operator
 from .libraries import LeanEnvironment, lake_executable
+from .operator_algebra import IMPORTS, tactics
 
 
 def _lean_project() -> Path:
@@ -82,7 +83,8 @@ def translate(c, *, applications=(), derived=(), hints=(), with_assumptions=Fals
 
 def matrix_library():
     return (
-        "import Mathlib.Data.Matrix.ColumnRowPartitioned\n"
+        f"{IMPORTS}import Mathlib.Data.Matrix.ColumnRowPartitioned\n"
+        "import Mathlib.Algebra.Order.Star.Real\n"
         + Path(__file__).with_name("MatrixProofs.lean").read_text()
     )
 
@@ -132,6 +134,8 @@ def _declaration(
         if type(e) is int:
             return f"({e} : Int)"
         if isinstance(e, Entry):
+            if e.args[0].op == "number" and not hole:
+                return f"({e.args[0].name} : ℝ)"
             return f"({child(0)} 0 0)"
         if e in names:
             return names[e]
@@ -140,7 +144,14 @@ def _declaration(
             return f"({child(0)} {op} {child(1)})"
         if e.op in ("zero", "id"):
             return f"({int(e.op == 'id')} : {typ(e)})"
+        if e.op == "number":
+            return f"(Matrix.of (fun _ _ => {e.name}) : {typ(e)})"
         a, *rest = map(child, range(len(e.args)))
+        if e.op == "scale":
+            weight = f"({a} 0 0)"
+            if e.args[0].op == "number" and (hole is None or hole[0] != 0):
+                weight = f"({e.args[0].name} : ℝ)"
+            return f"({weight} • {rest[0]})"
         if e.op == "diagonal":
             return f"(Matrix.diagonal (fun i => {a} i 0))"
         if e.op in ("scale_rows", "scale_cols"):
@@ -163,6 +174,8 @@ def _declaration(
             return f"(∀ i, (0 : ℝ) < {a} i 0)"
         if p.op == "posdef":
             return f"Matrix.PosDef {a}"
+        if p.op == "possemidef":
+            return f"Matrix.PosSemidef {a}"
         if p.op == "injective":
             return f"Function.Injective (Matrix.mulVec {a})"
         if p.op == "unit":
@@ -252,7 +265,7 @@ def _declaration(
             or proofs
             or any(step.derived for step in replay)
             or any(
-                p.op in ("posdef", "injective", "positive_entries")
+                p.op in ("posdef", "possemidef", "injective", "positive_entries")
                 for p in (*c.requires, *c.ensures, *derived)
             )
         ):
@@ -326,14 +339,27 @@ def _declaration(
             tuple(dims),
         )
 
-    tactic = automation(len(rewrites))
+    def searched(goals, known, tactic):
+        """Try the proofs found from these premises first."""
+        nonlocal imports
+        facts = {p: f"h{i}" for i, p in enumerate(known)}
+        direct = tactics(facts, goals, emit) if matrices else ()
+        if not direct:
+            return tactic
+        if not imports.startswith(IMPORTS):
+            imports = IMPORTS + imports
+        return " | ".join(["first", *(f"({t})" for t in direct), f"({tactic})"])
+
+    known = (*c.requires, *derived)
+    tactic = searched(c.defined + c.ensures, known, automation(len(rewrites)))
     if hints:
         choices = " | ".join(
             f"(solve | apply _root_.{hint} <;> assumption)" for hint in hints
         )
         tactic = f"first | {choices} | ({tactic})"
     links = [
-        f"  have h{i} : {statement} := by {automation(count)}\n"
+        f"  have h{i} : {statement} := by"
+        f" {searched((known[i],), known[:i], automation(count))}\n"
         for i, statement, count in pending
     ]
     instantiations = []

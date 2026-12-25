@@ -223,14 +223,14 @@ uses positive definiteness of a square matrix to prove
 ```python
 import json
 import axiom as ax
-from examples.proof_proposal import A, b, recover
+from examples.proof_proposal import M, N, inverse
 
-report = ax.verify(recover, A, b)
+report = ax.verify(inverse)
 proof = ax.Proof(report)
 context = proof.context()
 print(json.dumps(context, indent=2))
 
-step = proof.propose(ax.invertible(A))
+step = proof.propose(ax.equal(N, ax.inv(M)))
 if step.status == "PROVED":
     result = proof.check()
     print(result.status, result.unsolved)
@@ -238,23 +238,23 @@ else:
     print(step.status, step.diagnostics)
 ```
 
-The initial check proves the inverse is defined but leaves the cancellation
-goal open. The proposal asks Lean to establish invertibility as a local fact
-that the cancellation tactics can use. `proof.check()` generates one theorem
+Here `M` is positive definite and `M @ N` is the identity. The initial check does
+not see that `N` is positive definite. The proposal asks Lean to prove first that
+`N` is the inverse of `M`, a local fact that the search can then use. `proof.check()` generates one theorem
 with the original assumptions and conclusions. Lean proves each local
 `have` in order before checking the original goals. A proved step alone
 does not establish the whole theorem.
 
 For a JSON client, `proof.context()` contains terms, operations, assumptions,
 accepted facts and goals with their most recent verification status. Term IDs
-refer to this captured graph. In this example `A` has ID 0, so a client can
+refer to this captured graph. In this example `M`, `N` and `inv(M)` have IDs 0, 1 and 2, so a client can
 submit the following in place of the Python predicate above.
 
 ```python
-step = proof.propose({"op": "invertible", "args": [0]})
+step = proof.propose({"op": "equal", "args": [1, 2]})
 ```
 
-The operations `invertible`, `positive_definite`, `positive_entries` and
+The operations `invertible`, `positive_definite`, `positive_semidefinite`, `positive_entries` and
 `injective` take one term ID. The operations `equal`, `le` and `lt` take two.
 Both interfaces use terms already in the contract. Axiom checks the operation,
 indices and sorts before generating Lean. The interface accepts no raw Lean

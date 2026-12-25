@@ -16,6 +16,7 @@ from .contracts import (
     invertible,
     positive_definite,
     positive_entries,
+    positive_semidefinite,
     theorem,
 )
 from .core import Expr as Term
@@ -122,6 +123,7 @@ __all__ = [
     "plan",
     "positive_definite",
     "positive_entries",
+    "positive_semidefinite",
     "primitive",
     "refine",
     "register_rewrite",

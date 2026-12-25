@@ -136,7 +136,7 @@ before applying a mathematical result to compiled code.
 | [Propose and check intermediate facts](docs/discovery.md#propose-intermediate-facts) | `Proof` |
 | [Inspect contract goals](docs/operators.md#inspect-contract-goals) | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | [Verify and reuse proofs](docs/captured-programs.md) | `verify`, `Session`, `Report`, `PipelineReport` |
-| [Write predicate contracts](EXAMPLES.md#predicate-contracts) | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
+| [Write predicate contracts](EXAMPLES.md#predicate-contracts) | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_semidefinite`, `positive_entries`, `injective` |
 | [Build linear expressions](docs/operators.md) | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | [Evaluate and check exact certificates](docs/operators.md#certify-that-a-matrix-is-injective) | `evaluate`, `certify_injectivity`, `check_certificate` |
 | [Select a measured implementation](docs/jax.md#select-a-measured-implementation) | `optimize`, `Optimization`, `Trial` |

@@ -54,6 +54,10 @@ def _interpret(expr, args, bindings, dimensions):
         out = _matrix(bindings[expr.name], f"binding {expr.name!r}")
     elif op == "id":
         out = sp.eye(n)
+    elif op == "number":
+        out = sp.Matrix([[sp.Rational(expr.name)]])
+    elif op == "scale":
+        out = args[0][0, 0] * args[1]
     elif op == "zero":
         out = sp.zeros(m, n)
     elif op == "inv":

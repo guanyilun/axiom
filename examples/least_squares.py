@@ -66,7 +66,9 @@ if __name__ == "__main__":
     ):
         report = session.verify(target)
         name = (
-            target.ensures.__name__ if isinstance(target, ax.Theorem) else target.__name__
+            target.ensures.__name__
+            if isinstance(target, ax.Theorem)
+            else target.__name__
         )
         print(name, report.status, report.dependencies)
         if report.status != "PROVED":

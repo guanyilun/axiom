@@ -81,3 +81,11 @@ theorem scaleCols_eq [Fintype D] [DecidableEq D] (A : Matrix M D ℝ) (w : Matri
   exact (Matrix.mul_diagonal (fun i => w i 0) A i j).symm
 
 end AxiomProof
+
+namespace AxiomProof
+variable {M K : Type} [Fintype M] [Fintype K]
+
+theorem congruence {A : Matrix M M ℝ} (h : A.PosSemidef) (P : Matrix M K ℝ) :
+    (Pᴴ * A * P).PosSemidef := h.conjTranspose_mul_mul_same P
+
+end AxiomProof

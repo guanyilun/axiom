@@ -30,6 +30,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
         contracts.invertible,
         contracts.injective,
         contracts.positive_definite,
+        contracts.positive_semidefinite,
         contracts.positive_entries,
     )
     names = frozenset(primitive.__name__ for primitive in primitives)
@@ -45,6 +46,8 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
                 ast.Gt: operator.gt,
                 ast.GtE: operator.ge,
             }[type(op)](left, right)
+        if type(op) is ast.Mult and isinstance(left, ir.Entry | ir.Operator):
+            return left * right
         if type(op) not in operations or not all(
             isinstance(x, ir.Operator) for x in (left, right)
         ):
@@ -82,10 +85,7 @@ def compile_operators(fn, ref, inputs, forall, *, with_reference=False):
     def require(*args):
         from .equivalence import _guard_args
 
-        guard = lower(fn.__axiom_requires__, _guard_args(fn.__axiom_requires__, args))
-        if obligations:
-            raise ValueError("preconditions must be total")
-        return guard
+        return lower(fn.__axiom_requires__, _guard_args(fn.__axiom_requires__, args))
 
     expected = None
 
