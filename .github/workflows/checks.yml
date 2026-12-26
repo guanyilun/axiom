@@ -1,5 +1,8 @@
 name: Axiom checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -26,6 +29,10 @@ jobs:
   lean:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -51,7 +58,7 @@ jobs:
             Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
             Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
             $FUNCTIONS
-      - run: uv run --locked --extra jax python -m unittest discover -s tests
+      - run: uv run --locked --extra jax python tests/run_part.py ${{ matrix.part }} 4
         env:
           AXIOM_LEAN: "1"
           JAX_PLATFORMS: cpu
