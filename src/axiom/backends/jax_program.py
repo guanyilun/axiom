@@ -227,17 +227,17 @@ def run(program: NumericalProgram, args, *, check: bool):
     def both(valid, good):
         return valid & good if check else ()
 
-    def loop(step, operands, before):
+    def loop(step, operands, before, valid):
         """Validity, the final states and, if computed, a value per step."""
         block, length = step.literal
         stop, *init = operands
 
         def advance(k, carry):
             valid, states = carry
-            good, results = execute(block, before, (k, *states))
-            return (both(valid, good), results[: len(init)]), results[len(init) :]
+            valid, results = execute(block, before, (k, *states), valid)
+            return (valid, results[: len(init)]), results[len(init) :]
 
-        start = (flag(True), tuple(init))
+        start = (valid, tuple(init))
         if length is None:
             # To the index of an enclosing loop, known only as it runs.
             valid, states = jax.lax.fori_loop(
@@ -247,35 +247,35 @@ def run(program: NumericalProgram, args, *, check: bool):
         if length == 0:
             # JAX would still trace a step, which reads an entry.
             each = [jnp.zeros(0, dtype)] * (len(block.output) - len(init))
-            return flag(True), (*init, *each)
+            return valid, (*init, *each)
         (valid, states), each = jax.lax.scan(
             lambda carry, k: advance(k, carry), start, jnp.arange(length)
         )
         return valid, (*states, *each)
 
-    def repeated(step, init, before):
+    def repeated(step, init, before, valid):
         """Validity and the states where the condition first fails."""
         condition, advance = step.literal
 
         def test(valid, states):
-            good, (running,) = execute(condition, before, states)
-            valid = both(valid, good)
+            valid, (running,) = execute(condition, before, states, valid)
             # With invalid values the condition might hold forever.
             return valid, states, running & valid if check else running
 
         def body(carry):
             valid, states, _ = carry
-            good, states = execute(advance, before, states)
-            return test(both(valid, good), states)
+            return test(*execute(advance, before, states, valid))
 
-        start = test(flag(True), tuple(init))
+        start = test(valid, tuple(init))
         valid, states, _ = jax.lax.while_loop(lambda carry: carry[2], body, start)
         return valid, states
 
-    def execute(block, before, arguments=()):
-        """Run instructions after these slots, giving (valid, output)."""
+    def execute(block, before, arguments, valid):
+        """Run instructions after these slots, giving (valid, output).
+
+        A loop must know of earlier invalid values, which might keep it running.
+        """
         slots = list(before)
-        valid = flag(True)
         for step in block.instructions:
             operands = tuple(slots[i] for i in step.args)
             op = step.op
@@ -298,15 +298,14 @@ def run(program: NumericalProgram, args, *, check: bool):
             elif op == "cond":
                 # JAX runs the selected branch only, and its flag alone counts.
                 then, orelse = step.literal
-                chosen, value = jax.lax.cond(
+                outside = tuple(slots), (), valid
+                valid, value = jax.lax.cond(
                     operands[0],
-                    lambda before=tuple(slots), block=then: execute(block, before),
-                    lambda before=tuple(slots), block=orelse: execute(block, before),
+                    lambda block=then, outside=outside: execute(block, *outside),
+                    lambda block=orelse, outside=outside: execute(block, *outside),
                 )
-                valid = both(valid, chosen)
             elif op == "loop":
-                good, value = loop(step, operands, tuple(slots))
-                valid = both(valid, good)
+                valid, value = loop(step, operands, tuple(slots), valid)
                 # Its values were checked as they were computed.
                 slots.append(value)
                 continue
@@ -317,17 +316,16 @@ def run(program: NumericalProgram, args, *, check: bool):
                     value = jnp.zeros(shape, dtype)
                 else:
                     good, (value,) = jax.vmap(
-                        lambda k, before=tuple(slots), body=body: execute(
-                            body, before, (k,)
+                        lambda k, before=tuple(slots), body=body, valid=valid: execute(
+                            body, before, (k,), valid
                         )
                     )(jnp.arange(shape[0]))
                     if check:
-                        valid = valid & jnp.all(good)
+                        valid = jnp.all(good)
                 slots.append(value)
                 continue
             elif op == "while":
-                good, value = repeated(step, operands, tuple(slots))
-                valid = both(valid, good)
+                valid, value = repeated(step, operands, tuple(slots), valid)
                 slots.append(value)
                 continue
             elif op == "argument":
@@ -459,13 +457,12 @@ def run(program: NumericalProgram, args, *, check: bool):
             )
         return valid, found if many else found[0]
 
-    valid, result = execute(program, args)
-    if not check:
-        return result
+    valid = flag(True)
     for arg in args:
-        if not isinstance(arg, MatrixFunction):
+        if check and not isinstance(arg, MatrixFunction):
             valid = valid & jnp.all(normal_or_zero(arg))
-    return valid, result
+    valid, result = execute(program, args, (), valid)
+    return (valid, result) if check else result
 
 
 def build(program: NumericalProgram, *, jit: bool = True):

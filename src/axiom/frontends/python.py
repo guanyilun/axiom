@@ -998,7 +998,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
     def loop(stop, start, body, node):
         """The final state and the outputs per step."""
         init = tuple(scalar(e, node) for e in leaves(start))
-        check_states(init, arrays=True)
+        check_states(init)
         index = Var("i", loop_index(stop))
         states = tuple(Var(f"s{k}", e.sort) for k, e in enumerate(init))
         bound, value, y = body(index, rebuilt(start, iter(states)))
@@ -1015,8 +1015,8 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         test, body, init = _loop_arguments(node, 3)
         start = evaluate(init, path + (1,))
         starts = tuple(scalar(e, node) for e in leaves(start))
-        check_states(starts, arrays=False)
-        states = tuple(Var(f"s{k}", REAL) for k in range(len(starts)))
+        check_states(starts)
+        states = tuple(Var(f"s{k}", e.sort) for k, e in enumerate(starts))
         held = rebuilt(start, iter(states))
         condition = branch(test, (held,), path + (0,))
         bound, value = apply(body, (held,), path + (2,))

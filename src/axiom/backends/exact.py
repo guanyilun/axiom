@@ -288,7 +288,7 @@ def evaluate(
             if not visit(node.condition, inner):
                 return node.kind == "always" or visit(node.output, inner)
             result = visit(node.step, inner)
-            states = result if isinstance(result, tuple) else (result,)
+            states = (result,) if len(node.states) == 1 else result
         # Whether it would stop later is unknown, so this is not a DomainError.
         raise RuntimeError(f"a loop is still running after {MOST_STEPS} steps")
 

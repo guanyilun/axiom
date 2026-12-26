@@ -14,6 +14,7 @@ Examples that compile or time kernels also require [JAX](docs/jax.md#jax-executi
 | Can I test my existing code against a proved formula? | [Outside code](docs/outside-code.md) |
 | Can I prove a claim about what my function returns? | [Claims about the result](docs/programs.md#prove-a-claim-about-the-result) |
 | Can I run a proved solver without storing its matrix? | [A function in place of a matrix](docs/jax.md#run-with-a-function-in-place-of-a-matrix) |
+| Can I prove that a solver stops at a tolerance? | [Stop at a tolerance](docs/loops.md#stop-at-a-tolerance) |
 | Can I add lemmas for my own field? | [Packages](docs/packages.md) |
 | What if a proof gets stuck? | [Suggest an intermediate fact](#help-lean-close-an-open-goal) or [use a library theorem](#use-a-theorem-from-your-own-library) |
 | Which assumptions does a pipeline need? | [External transforms](#reason-about-an-external-transform) and [nested calls](#verify-ordinary-nested-calls) |

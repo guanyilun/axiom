@@ -174,18 +174,19 @@ class While(Expr):
         if self.kind not in ("value", "stops", "always"):
             raise TypeError(f"unknown kind of loop {self.kind}")
         sorts = tuple(s.sort for s in self.states)
-        if not sorts or any(s is not REAL for s in sorts):
-            raise TypeError("a loop carries real scalars")
+        if not sorts or any(s is not REAL and not named(s) for s in sorts):
+            raise TypeError("a loop carries reals and arrays with named sizes")
         if tuple(e.sort for e in self.init) != sorts:
-            raise TypeError("a loop starts from one real scalar per state")
-        if self.step.sort != (REAL if len(sorts) == 1 else Product(sorts)):
+            raise TypeError("a loop starts from one value of each state's sort")
+        if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
         if self.condition.sort is not BOOL:
             raise TypeError("a loop continues while one truth value holds")
-        if self.output.sort is not BOOL and (
-            self.output.sort is not REAL or self.kind != "value"
+        kind = self.output.sort
+        if kind is not BOOL and (
+            self.kind != "value" or kind is not REAL and not named(kind)
         ):
-            raise TypeError("a loop returns real scalars")
+            raise TypeError("a loop returns reals or arrays with named sizes")
         if any(s in e.free_variables for e in self.init for s in self.states):
             raise TypeError("a loop's variables are bound in its body only")
 

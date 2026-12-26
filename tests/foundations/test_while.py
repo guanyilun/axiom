@@ -13,6 +13,7 @@ from axiom.core import (
     REAL,
     Binary,
     Constant,
+    Tuple,
     Var,
     While,
     free_vars,
@@ -22,6 +23,7 @@ from axiom.core import (
 from axiom.frontends.python import from_source
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
+from axiom.program import Program
 
 from .claims import INPUTS, Claims, F, load
 
@@ -36,6 +38,9 @@ def pair(condition, first, second, init):
 
 TOTAL = pair("s[0] < x.shape[0]", "s[0] + 1", "s[1] + c", "(0, 0)") + "[1]"
 SQRT = loop("s * s - c > d", "(s + c / s) / 2", "c + 1")
+TENFOLD = pair("s[0] < 10", "s[0] + 1", "s[1] + x", "(0, 0 * x)") + "[1]"
+SMALL = loop("anp.sum(s**2) > 1", "s / 2", "x")
+DIVIDED = pair("s[0] < 3", "s[0] + 1", "s[1] / c", "(0, x)") + "[1]"
 CLAIMS = (
     # Whole counts end at their bound, without any hint.
     ("count", "10", loop("s < 10", "s + 1"), None, True),
@@ -107,6 +112,14 @@ CLAIMS = (
         None,
         True,
     ),
+    # States that are arrays.
+    ("tenfold", "10 * x", TENFOLD, None, True),
+    ("tenfold_unstated", "10 * x", TENFOLD, None, False),
+    ("tenfold_wrong", "9 * x", TENFOLD, None, False),
+    ("small", "1", f"anp.where(anp.sum({SMALL} ** 2) <= 1, 1, 0)", None, True),
+    ("smaller", "1", f"anp.where(anp.sum({SMALL} ** 2) <= 1 / 2, 1, 0)", None, False),
+    ("array_step", "0 * x", f"0 * {DIVIDED}", "c != 0", True),
+    ("array_step_undefined", "0 * x", f"0 * {DIVIDED}", None, False),
     # With a loop over the entries.
     (
         "with_fori",
@@ -121,6 +134,8 @@ INVARIANTS = {
     "total": "lambda s, x, y, c, d: s[1] == s[0] * c",
     "total_wrong_hint": "lambda s, x, y, c, d: s[1] == s[0]",
     "total_wrong": "lambda s, x, y, c, d: s[1] == s[0] * c",
+    "tenfold": "lambda s, x, y, c, d: s[1] == s[0] * x",
+    "tenfold_wrong": "lambda s, x, y, c, d: s[1] == s[0] * x",
     "sqrt": "lambda s, x, y, c, d: (s > 0, s * s >= c, s <= c + 1)",
     "sqrt_unguarded": "lambda s, x, y, c, d: (s > 0, s * s >= c, s <= c + 1)",
 }
@@ -131,12 +146,21 @@ DECREASES = {
     "by_d": "lambda s, x, y, c, d: (c - s) / d",
     "by_d_unguarded": "lambda s, x, y, c, d: (c - s) / d",
     "halving": "lambda s, x, y, c, d: 2 * s",
+    # A step takes away 3/4 of the sum of squares.
+    "small": "lambda s, x, y, c, d: 4 * anp.sum(s**2) / 3",
+    "smaller": "lambda s, x, y, c, d: 4 * anp.sum(s**2) / 3",
     # A step from s to s - (s**2 - c) / (2 * s) drops by more than d / (2 * s).
     "sqrt": "lambda s, x, y, c, d: s * 2 * (c + 1) / d",
     "sqrt_unguarded": "lambda s, x, y, c, d: s * 2 * (c + 1) / d",
 }
 # Loops that never stop have no exact value.
-ENDLESS = ("stuck", "away", "shrinking", "stuck_unused", "by_d_unguarded")
+ENDLESS = (
+    "stuck",
+    "away",
+    "shrinking",
+    "stuck_unused",
+    "by_d_unguarded",
+)
 
 
 class WhileClaims(Claims, unittest.TestCase):
@@ -281,6 +305,52 @@ def implementation(c):
         )
         valid, _ = ax.jit(scope["implementation"]).checked(0.0)
         self.assertFalse(bool(valid))
+
+    @unittest.skipUnless(find_spec("jax"), "requires JAX")
+    def test_kernel_with_invalid_start(self):
+        """What a loop starts from can be invalid already, also in another loop."""
+        scope = load(
+            "invalid_start",
+            """
+@ax.spec
+def same(x: ax.Vector["n"], c: ax.Real):
+    return x
+
+@ax.implements(same)
+def once(x, c):
+    return lax.while_loop(lambda s: anp.sum(s) > 0, lambda s: s, x / c)
+
+@ax.implements(same)
+def nested(x, c):
+    def body(i, s):
+        return lax.while_loop(lambda s: anp.sum(s) > 0, lambda s: s, s / c)
+    return lax.fori_loop(0, x.shape[0], body, x)
+""",
+        )
+        for name in ("once", "nested"):
+            with self.subTest(name):
+                valid, _ = ax.jit(scope[name]).checked([1.0], 0.0)
+                self.assertFalse(bool(valid))
+
+    @unittest.skipUnless(find_spec("jax"), "requires JAX")
+    def test_loops_that_share_steps(self):
+        """The order of the states matters, also with the same condition and step."""
+        import jax.numpy as jnp
+
+        from axiom.backends.jax_program import build
+        from axiom.numerical import ScalarPolicy, lower
+
+        a, b, x, y = (Var(name, REAL) for name in "abxy")
+        more = Binary("lt", Constant(0), a)
+        step = Tuple((Binary("mul", Constant(0), a), b))
+        first = While((a, b), more, (x, y), step, a)
+        second = While((b, a), more, (x, y), step, b)
+        both = Binary("sub", first, second)
+        program = Program((x, y), both)
+        self.assertEqual(evaluate(both, {x: F(1), y: F(-1)}), -1)
+        self.assertEqual(
+            build(lower(program, ScalarPolicy()))(*jnp.float32([1, -1]))[1], -1
+        )
 
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_source_claims(self):

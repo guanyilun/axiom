@@ -141,6 +141,45 @@ theorem smul_mulVec_right (c : ℝ) (A : Fin m → Fin n → ℝ) (x : Fin n →
   funext i; simp only [mulVec, Finset.mul_sum]
   exact Finset.sum_congr rfl fun _ _ => by ring
 
+/-! Products with an entrywise product, such as P.T @ (w * (P @ x)), are linear in
+the other factor. -/
+
+theorem mulVec_mul_zero (A : Fin m → Fin n → ℝ) (w : Fin n → ℝ) :
+    mulVec A (fun i => w i * 0) = fun _ => 0 := by
+  funext i; simp [mulVec]
+
+theorem mulVec_zero_mul (A : Fin m → Fin n → ℝ) (w : Fin n → ℝ) :
+    mulVec A (fun i => 0 * w i) = fun _ => 0 := by
+  funext i; simp [mulVec]
+
+theorem mulVec_mul_add (A : Fin m → Fin n → ℝ) (w x y : Fin n → ℝ) :
+    mulVec A (fun i => w i * (x i + y i)) =
+      fun i => mulVec A (fun i => w i * x i) i + mulVec A (fun i => w i * y i) i := by
+  rw [← mulVec_add]; congr 1; funext i; ring
+
+theorem mulVec_add_mul (A : Fin m → Fin n → ℝ) (w x y : Fin n → ℝ) :
+    mulVec A (fun i => (x i + y i) * w i) =
+      fun i => mulVec A (fun i => x i * w i) i + mulVec A (fun i => y i * w i) i := by
+  rw [← mulVec_add]; congr 1; funext i; ring
+
+theorem mulVec_mul_sub (A : Fin m → Fin n → ℝ) (w x y : Fin n → ℝ) :
+    mulVec A (fun i => w i * (x i - y i)) =
+      fun i => mulVec A (fun i => w i * x i) i - mulVec A (fun i => w i * y i) i := by
+  rw [← mulVec_sub]; congr 1; funext i; ring
+
+theorem mulVec_sub_mul (A : Fin m → Fin n → ℝ) (w x y : Fin n → ℝ) :
+    mulVec A (fun i => (x i - y i) * w i) =
+      fun i => mulVec A (fun i => x i * w i) i - mulVec A (fun i => y i * w i) i := by
+  rw [← mulVec_sub]; congr 1; funext i; ring
+
+theorem mulVec_mul_smul (c : ℝ) (A : Fin m → Fin n → ℝ) (w x : Fin n → ℝ) :
+    mulVec A (fun i => w i * (c * x i)) = fun i => c * mulVec A (fun i => w i * x i) i := by
+  rw [← mulVec_smul]; congr 1; funext i; ring
+
+theorem mulVec_smul_mul (c : ℝ) (A : Fin m → Fin n → ℝ) (w x : Fin n → ℝ) :
+    mulVec A (fun i => (c * x i) * w i) = fun i => c * mulVec A (fun i => x i * w i) i := by
+  rw [← mulVec_smul]; congr 1; funext i; ring
+
 /-- Move a matrix across a dot product. -/
 theorem dot_mulVec (A : Fin m → Fin n → ℝ) (x : Fin m → ℝ) (y : Fin n → ℝ) :
     ∑ i : Fin m, x i * mulVec A y i = ∑ j : Fin n, mulVec (T A) x j * y j := by

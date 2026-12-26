@@ -11,7 +11,7 @@ import axiom as ax
 import axiom.numpy as anp
 from axiom import lax
 from axiom.source_contracts import source_contract
-from examples.matrix_free import before_each_step, conjugate_gradients
+from examples.matrix_free import before_each_step, conjugate_gradients, solved
 
 
 @ax.verified(
@@ -70,6 +70,43 @@ def postponed(A: 'ax.Matrix["n", "n"]', b: 'ax.Vector["n"]', steps: "ax.Real"):
     return A @ b, b
 
 
+def weighted_residual(s, P, w, d, tol, limit):
+    return s[2] == P.T @ (w * d) - P.T @ (w * (P @ s[1]))
+
+
+@ax.verified(
+    ensures=lambda P, w, d, tol, limit, out: (
+        (out[1] >= limit)
+        | (anp.sum((P.T @ (w * d) - P.T @ (w * (P @ out[0]))) ** 2) <= tol)
+    )
+)
+def weighted(
+    P: ax.Matrix["m", "n"],
+    w: ax.Vector["m"],
+    d: ax.Vector["m"],
+    tol: ax.Real,
+    limit: ax.Real,
+):
+    """Steepest descent for weighted least squares."""
+
+    def step(s):
+        i, x, r = s
+        q = P.T @ (w * (P @ r))
+        size = anp.where(r @ q > 0, (r @ r) / anp.where(r @ q > 0, r @ q, 1), 0)
+        return i + 1, x + size * r, r - size * q
+
+    b = P.T @ (w * d)
+    i, x, _ = lax.while_loop(
+        lambda s: (s[0] < limit) & (s[2] @ s[2] > tol), step, (0, anp.zeros_like(b), b)
+    )
+    return x, i
+
+
+@ax.verified(requires=lambda x, c: c > 0, ensures=lambda x, c, y: anp.sum(y**2) <= c)
+def shrinking(x: ax.Vector["n"], c: ax.Real):
+    return lax.while_loop(lambda s: anp.sum(s**2) > c, lambda s: s / 2, x)
+
+
 def trivial(A):
     return ax.Lemma(ax.equal(A.T.T, A))
 
@@ -92,8 +129,8 @@ CLAIMS = {
     "wrong": (wrong, {}, "UNKNOWN"),
     "solver": (
         *solver(
-            lambda A, b, steps, out: (
-                out[1] == b - A @ out[0],
+            lambda A, b, tol, limit, out: (
+                *solved(A, b, tol, limit, out),
                 anp.sum(out[1] ** 2) >= 0,
                 anp.sum(out[1] ** 2) == anp.sum((b - A @ out[0]) ** 2),
             )
@@ -101,12 +138,27 @@ CLAIMS = {
         "PROVED",
     ),
     "one wrong condition": (
-        *solver(lambda A, b, steps, out: (out[1] == b - A @ out[0], out[1] == b)),
+        *solver(lambda A, b, tol, limit, out: (out[1] == b - A @ out[0], out[1] == b)),
+        "UNKNOWN",
+    ),
+    "always solved": (
+        *solver(lambda A, b, tol, limit, out: solved(A, b, tol, limit + 1, out)[1]),
+        "UNKNOWN",
+    ),
+    "weighted": (weighted, {"invariant": weighted_residual}, "PROVED"),
+    "shrinking": (
+        shrinking,
+        {"decreases": lambda s, x, c: 4 * anp.sum(s**2) / (3 * c)},
+        "PROVED",
+    ),
+    "shrinking, too fast": (
+        shrinking,
+        {"decreases": lambda s, x, c: anp.sum(s**2) / c},
         "UNKNOWN",
     ),
     "wrong invariant": (
         conjugate_gradients,
-        {"invariant": lambda i, s, A, b, steps: s[1] == b + A @ s[0]},
+        {"invariant": lambda s, A, b, tol, limit: s[2] == b + A @ s[1]},
         "UNKNOWN",
     ),
 }
@@ -182,6 +234,16 @@ class Kernels(unittest.TestCase):
             self.assertEqual((float(total), matrix.dtype), (3, np.float32))
         self.assertTrue(kernel.checked(a, w)[0])
         self.assertFalse(ax.jit(undefined_output).checked(0.0)[0])
+        A, b = np.diag(np.float32([1, 2, 4])), np.ones(3, np.float32)
+        solve = ax.jit(conjugate_gradients)
+        for matrix in (A, lambda v: A @ v):
+            x, _, steps = solve(matrix, b, 1e-8, 50.0)
+            np.testing.assert_allclose(x, [1, 0.5, 0.25], rtol=1e-3)
+            self.assertLess(steps, 10)
+        self.assertEqual(solve(A, b, 1e-8, 2.0)[2], 2)
+        self.assertTrue(solve.checked(A, b, 1e-8, 50.0)[0])
+        # A value that is not finite ends the loop.
+        self.assertFalse(solve.checked(A, b * np.nan, 1e-8, 50.0)[0])
         gradient = jax.grad(lambda w: kernel(a, w)[1])(w)
         np.testing.assert_array_equal(gradient, [1, 1])
 
@@ -212,7 +274,7 @@ class Proofs(unittest.TestCase):
         self.assertIn("out", goal.expression)
         self.assertIn("c", goal.assumptions[0])
         record = json.loads(json.dumps(ax.evidence(reports["solver"])))
-        self.assertEqual((record["status"], len(record["steps"])), ("PROVED", 3))
+        self.assertEqual((record["status"], len(record["steps"])), ("PROVED", 4))
         self.assertTrue(all(s["replay"] for s in record["steps"]))
 
     def test_session_and_kernel(self):

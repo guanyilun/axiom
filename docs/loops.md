@@ -139,9 +139,9 @@ A comparison of arrays in an invariant holds if it holds for every entry. When e
 step only replaces entry `i`, Axiom adds that the entries from `i` on are still those
 at the start.
 
-A loop can also pass its state through a matrix. This one has a
+A loop can also pass its state through a matrix. The next one has a
 [claim about its results](programs.md#prove-a-claim-about-the-result) instead of a
-reference. This is gradient descent for
+reference. It is gradient descent for
 `A @ x = b` with a step size per iteration. The invariant says that `r`, which is
 updated in place, is still the residual:
 
@@ -178,7 +178,6 @@ applies the matrix.
   scalar, as `total` above.
 - Updates at two loop indices, `A.at[i, j]`, run but have no proof yet. Fill whole rows
   instead.
-- A `while_loop` cannot carry an array.
 
 ## Prove a loop that stops on a condition
 
@@ -240,13 +239,61 @@ Returning 1 where a condition holds, as here, proves a property of the result
 instead of its value. Newton's method for a square root can be proved to end
 within a tolerance this way.
 
+### Stop at a tolerance
+
+A solver repeats until its residual is small or the steps run out. `ensures` can say
+exactly that about the [result](programs.md#prove-a-claim-about-the-result):
+
+```python
+import axiom.numpy as anp
+
+
+def solved(A, b, tol, limit, result):
+    x, steps = result
+    return (steps >= limit) | (anp.sum((b - A @ x) ** 2) <= tol)
+
+
+@ax.verified(ensures=solved)
+def solve(A: ax.Matrix["n", "n"], b: ax.Vector["n"], tol: ax.Real, limit: ax.Real):
+    def running(state):
+        i, x, r = state
+        return (i < limit) & (r @ r > tol)
+
+    def step(state):
+        i, x, r = state
+        return i + 1, x + 0.1 * r, r - 0.1 * (A @ r)
+
+    i, x, r = lax.while_loop(running, step, (0, anp.zeros_like(b), b))
+    return x, i
+
+
+def residual(state, A, b, tol, limit):
+    i, x, r = state
+    return r == b - A @ x
+
+
+print(ax.verify(solve, invariant=residual).status)  # PROVED
+```
+
+The loop only tests `r`, which it updates in place. The invariant is what makes the
+claim about `b - A @ x`. In real numbers the step limit makes the loop
+stop for every matrix.
+
+The claim does not say that the solver converges: it can run out of steps, so look at
+`steps`. In floating point `r` drifts from `b - A @ x`, so compute that at the end if the
+tolerance matters. The [conjugate gradient example](../examples/matrix_free.py) works the
+same way.
+
+### Rules for these loops
+
 - With several loops, `invariant=` takes a tuple with one entry per loop of either
   kind and `decreases=` one entry per `while_loop`, in order.
 - Lean proves both hints. A wrong one makes the result `UNKNOWN`. If the condition
   suggests no quantity and you state none, verification asks for `decreases=`.
-- The state is a real scalar or a tuple of them, and entries such as `x[s]` cannot
-  be read, since a state is not an index known to be in range.
+- The state is a real scalar, an array with named sizes or a tuple of them. Entries
+  such as `x[s]` cannot be read, since a state is not an index known to be in range.
 - A `while_loop` inside another loop is read and run, but Axiom has no way yet to
   prove that it stops.
 - The proof is about real numbers. In floating point a loop can take more steps,
-  or never stop, for example when `s + d` rounds back to `s`.
+  or never stop, for example when `s + d` rounds back to `s`. A count in float32 stops
+  growing at 2**24, so keep step limits below that.

@@ -128,12 +128,12 @@ class Functions(unittest.TestCase):
     def test_loop(self):
         n = 6
         matrix = np.stack([neighbors(e) for e in np.eye(n, dtype=np.float32)])
-        b, steps = np.arange(n, dtype=np.float32), np.zeros(4, np.float32)
+        b, stop = np.arange(n, dtype=np.float32), (1e-6, 4.0)
         kernel = ax.jit(conjugate_gradients)
-        self.same(kernel(neighbors, b, steps), kernel(matrix, b, steps))
-        valid, value = kernel.checked(neighbors, b, steps)
+        self.same(kernel(neighbors, b, *stop), kernel(matrix, b, *stop))
+        valid, value = kernel.checked(neighbors, b, *stop)
         self.assertTrue(valid)
-        self.same(value, kernel(neighbors, b, steps))
+        self.same(value, kernel(neighbors, b, *stop))
 
     def test_transpose_and_shape(self):
         for program in (from_the_transpose, from_both_sides):
@@ -221,9 +221,9 @@ class Functions(unittest.TestCase):
 
             return jax.pure_callback(run, v, v)
 
-        b, steps = np.arange(6, dtype=np.float32), np.zeros(4, np.float32)
+        b, stop = np.arange(6, dtype=np.float32), (1e-6, 4.0)
         kernel = ax.jit(conjugate_gradients)
-        self.same(kernel(outside, b, steps), kernel(neighbors, b, steps))
+        self.same(kernel(outside, b, *stop), kernel(neighbors, b, *stop))
         # The transpose of the transpose is the function itself.
         self.same(ax.jit(times_the_transpose)(outside, b), neighbors(b))
 

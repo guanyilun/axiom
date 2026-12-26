@@ -545,6 +545,14 @@ _MATRIX_FORMS = ", ".join(
         "mulVec_smul_right",
         "smul_mulVec",
         "smul_mulVec_right",
+        "mulVec_mul_zero",
+        "mulVec_zero_mul",
+        "mulVec_mul_add",
+        "mulVec_add_mul",
+        "mulVec_mul_sub",
+        "mulVec_sub_mul",
+        "mulVec_mul_smul",
+        "mulVec_smul_mul",
     ]
 )
 _MATRIX_SUMS = (
@@ -554,15 +562,16 @@ _MATRIX_SUMS = (
 )
 
 
-def linear_steps(text: str, grind: str) -> str:
+def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
     """Alternatives for a step that changes arrays inside products: the product
-    with the new array in terms of the products the hypothesis h is about."""
+    with the new array in terms of the products that what holds before it, h, is
+    about. A start at zero makes them zero."""
     if "AxiomMatrix." not in text:
         return ""
     entries = "first | (intro i j) | (intro i) | skip"
     return (
-        f"(simp only [{_MATRIX_FORMS}] at h ⊢ <;> ({entries}) <;>"
-        f" first | linarith | {grind})"
+        f"(simp only [{_MATRIX_FORMS}] at {where} <;> ({entries}) <;>"
+        f" first | (simp <;> done) | linarith | {grind})"
     )
 
 

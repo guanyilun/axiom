@@ -194,6 +194,31 @@ def ten(c):
     return lax.while_loop(lambda s: s < 10, lambda s: s + 1, 0)
 
 
+@ax.spec
+def tenfold_spec(x: ax.Vector["n"]):
+    return 10 * x
+
+
+@ax.implements(tenfold_spec)
+def tenfold(x):
+    def step(s):
+        return s[0] + 1, s[1] + x
+
+    return lax.while_loop(lambda s: s[0] < 10, step, (0, anp.zeros_like(x)))[1]
+
+
+@ax.implements(tenfold_spec)
+def ninefold(x):
+    def step(s):
+        return s[0] + 1, s[1] + x
+
+    return lax.while_loop(lambda s: s[0] < 9, step, (0, anp.zeros_like(x)))[1]
+
+
+def linear(s, x):
+    return s[1] == s[0] * x
+
+
 @ax.implements(row_sums_spec)
 def sum_of_rows(A):
     def total(row):
@@ -889,6 +914,11 @@ class Proofs(unittest.TestCase):
         ):
             with self.subTest(claim.__name__, sizes=sizes):
                 self.assertEqual(self.status(claim, sizes=sizes), ("PROVED", ""))
+
+    def test_arrays_in_a_loop_with_a_condition(self):
+        options = {"sizes": {"n": 3}, "invariant": linear}
+        self.assertEqual(self.status(tenfold, **options), ("PROVED", ""))
+        self.assertEqual(check(tenfold, ax.jit(ninefold), **options).status, "UNKNOWN")
 
     def test_branches(self):
         for claim, sizes in (
