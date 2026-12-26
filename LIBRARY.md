@@ -15,6 +15,7 @@ Then go to the page for your task:
 | Write functions Axiom can read | [Programs](docs/programs.md), [functions](docs/functions.md), [loops](docs/loops.md) |
 | Find out why a check did not pass | [Troubleshooting](docs/troubleshooting.md) |
 | Measure rounding errors | [Numerical audits](docs/numerical-audits.md) |
+| Test code that Axiom cannot read | [Outside code](docs/outside-code.md) |
 | Run a proved program fast | [JAX](docs/jax.md) |
 | Prove a property, or trace a function | [Captured programs](docs/captured-programs.md) |
 | Reason about matrices of any dimension, inverses and solves | [Linear operators](docs/operators.md) |
@@ -148,6 +149,7 @@ before applying a mathematical result to compiled code.
 | [Prove and call helpers of captured programs](docs/captured-programs.md#compose-captured-programs) | `helper` |
 | [Export evidence](docs/evidence.md) | `evidence`, `write_evidence` |
 | [Check numerical behavior](docs/numerical-audits.md) | `check_numerics`, `audit`, `NumericalReport`, `Audit` |
+| [Test code that Axiom cannot read](docs/outside-code.md) | `check_against`, `check_operator`, `Comparison`, `OperatorCheck` |
 
 [Functions Axiom knows](docs/functions.md) lists `axiom.numpy`, `axiom.lax`, `axiom.nn`
 and `axiom.scipy`. Other modules, such as `axiom.core` and `axiom.frontends`, are

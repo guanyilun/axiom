@@ -145,19 +145,14 @@ def _compare(args, expected, computed, rel, abs_tol):
     return NumericalReport("PASSED", args)
 
 
-def _prepare(fn, rtol, atol):
+def _reference(fn, ref, guard):
+    """The exact values of a specification, or why it does not apply to the inputs."""
     import numpy as np
 
-    if not hasattr(fn, "__axiom_impl__"):
-        raise TypeError("expected an @ax.implements function")
-    ref = fn.__axiom_impl__
     _compile(fn, ref, (), {}, set())
     _, shapes = _shapes(ref)
-    rel, abs_tol = map(_rational, (rtol, atol))
-    if min(rel, abs_tol) < 0:
-        raise ValueError("tolerances must be nonnegative")
 
-    def check(args):
+    def value(args):
         exact = []
         length = None
         for arg, shape in zip(args, shapes, strict=True):
@@ -180,19 +175,32 @@ def _prepare(fn, rtol, atol):
                 if arr.ndim
                 else _rational(arr.item())
             )
-        guard = fn.__axiom_requires__
         try:
             if guard and not _exact(guard, _guard_args(guard, exact), True):
-                return NumericalReport(
-                    "OUT_OF_DOMAIN", args, detail="Precondition is false"
-                )
-            expected = np.asarray(_exact(ref, exact), dtype=object)
+                return None, "Precondition is false"
+            return np.asarray(_exact(ref, exact), dtype=object), ""
         except ZeroDivisionError:
-            return NumericalReport(
-                "OUT_OF_DOMAIN", args, detail="Reference divides by zero"
-            )
+            return None, "Reference divides by zero"
         except OutsideDomain as exc:
-            return NumericalReport("OUT_OF_DOMAIN", args, detail=str(exc))
+            return None, str(exc)
+
+    return value
+
+
+def _prepare(fn, rtol, atol):
+    import numpy as np
+
+    if not hasattr(fn, "__axiom_impl__"):
+        raise TypeError("expected an @ax.implements function")
+    value = _reference(fn, fn.__axiom_impl__, fn.__axiom_requires__)
+    rel, abs_tol = map(_rational, (rtol, atol))
+    if min(rel, abs_tol) < 0:
+        raise ValueError("tolerances must be nonnegative")
+
+    def check(args):
+        expected, detail = value(args)
+        if expected is None:
+            return NumericalReport("OUT_OF_DOMAIN", args, detail=detail)
         try:
             with np.errstate(all="ignore"):
                 computed = np.asarray(fn(*args))

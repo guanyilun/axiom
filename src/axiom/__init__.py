@@ -58,6 +58,7 @@ from .tools.discovery import (
 from .tools.evidence import evidence, write_evidence
 from .tools.numerics import Audit, NumericalReport, audit, check_numerics
 from .tools.optimization import Optimization, Trial, optimize
+from .tools.outside import Comparison, OperatorCheck, check_against, check_operator
 from .tools.proposals import Proof
 from .tools.rewrites import register_rewrite
 from .tools.transformations import plan
@@ -68,6 +69,7 @@ __version__ = _version("axiom-prototype")
 
 __all__ = [
     "Audit",
+    "Comparison",
     "Component",
     "Contract",
     "Expr",
@@ -83,6 +85,7 @@ __all__ = [
     "Matrix",
     "NumericalReport",
     "Obligation",
+    "OperatorCheck",
     "Optimization",
     "Package",
     "PipelineReport",
@@ -103,8 +106,10 @@ __all__ = [
     "audit",
     "capture",
     "certify_injectivity",
+    "check_against",
     "check_certificate",
     "check_numerics",
+    "check_operator",
     "columns",
     "conjectures",
     "contract",
