@@ -12,6 +12,7 @@ import operator
 from .. import ops
 from ..core import ONE, DirectSum
 from ..numerical import NumericalProgram
+from ..ops.hartley import transform
 
 _OPERATORS = {
     "add": operator.add,
@@ -406,6 +407,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = flat[jnp.asarray(positions)].reshape(shape)
             elif op == "transpose":
                 value = operands[0].T
+            elif op == "hartley":
+                value = transform(operands[0], jnp)
             elif op == "entry":
                 value = operands[0][0, 0]
             elif op == "eye":

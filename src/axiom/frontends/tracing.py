@@ -16,6 +16,7 @@ from ..core import (
     Expr,
     Full,
     Get,
+    Hartley,
     Length,
     Let,
     Mask,
@@ -233,6 +234,9 @@ class _Proxy:
             reduction.op, self._recorder.operand(self), axis, reduction.running
         )
         return self._recorder.record(node)
+
+    def _axiom_hartley(self):
+        return self._recorder.record(Hartley(self._recorder.operand(self)))
 
     def _axiom_size(self, axis):
         axes = len(shape_of(self._var.sort))

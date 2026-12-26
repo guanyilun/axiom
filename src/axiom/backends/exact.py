@@ -19,6 +19,7 @@ from ..core import (
     Expr,
     Full,
     Get,
+    Hartley,
     Length,
     Let,
     Loop,
@@ -164,6 +165,10 @@ def evaluate(
             case Length():
                 visit(node.arg, scope)
                 return Fraction(size_of(node.size))
+            case Hartley():
+                value = visit(node.arg, scope)
+                rows = isinstance(node.sort, Matrix)
+                return tuple(map(hartley, value)) if rows else hartley(value)
             case Transpose():
                 return transpose(visit(node.arg, scope), node.arg.sort)
             case Binary(op="matmul"):
@@ -263,6 +268,22 @@ def evaluate(
         if not isinstance(sort, Matrix):
             return value
         return tuple(tuple(row[j] for row in value) for j in range(size_of(sort.cols)))
+
+    def hartley(x):
+        import sympy as sp
+
+        n = len(x)
+
+        def weight(turns):
+            angle = 2 * sp.pi * sp.Rational(turns, n)
+            return (sp.cos(angle) + sp.sin(angle)) / sp.sqrt(n)
+
+        # Angles that differ by whole turns have the same weight.
+        weights = [weight(k) for k in range(n)]
+        return tuple(
+            sum(sp.sympify(v) * weights[j * k % n] for j, v in enumerate(x))
+            for k in range(n)
+        )
 
     def product(node, scope):
         a, b = visit(node.left, scope), visit(node.right, scope)

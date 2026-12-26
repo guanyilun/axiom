@@ -46,6 +46,7 @@ from .helpers import helper
 from .lean import Obligation, Report
 from .libraries import LeanEnvironment, LeanLibrary, LeanTheorem
 from .modular import Component, PipelineReport, Session, primitive, verified
+from .ops.hartley import hartley
 from .packages import Lemma, Package
 from .tools.compilation import Kernel, jit
 from .tools.discovery import (
@@ -120,6 +121,7 @@ __all__ = [
     "evidence",
     "find_counterexample",
     "fold",
+    "hartley",
     "helper",
     "identity",
     "implements",

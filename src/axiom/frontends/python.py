@@ -25,6 +25,7 @@ from ..core import (
     Expr,
     Full,
     Get,
+    Hartley,
     Index,
     Length,
     Let,
@@ -187,6 +188,11 @@ class _Recorded:
         if reduction.running and axis is None and isinstance(array.sort, Matrix):
             raise TypeError(f"{reduction.name} of a matrix needs an axis")
         return self._wrap(reduce(reduction.op, array, axis, reduction.running))
+
+    def _axiom_hartley(self):
+        if not isinstance(self.pair, Expr):
+            raise TypeError("hartley expects an array with named sizes")
+        return self._wrap(Hartley(self.pair))
 
     @property
     def T(self):

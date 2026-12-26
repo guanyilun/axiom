@@ -131,9 +131,49 @@ For a vector of any length, `anp.size(x) > 0` says that there is at least one en
   `tile`, `pad`, `diag`, `diagonal`, `tril`, `triu`, `trace`, `outer`, `kron`,
   `diff`, `ediff1d`, `trapezoid`, `convolve`, `correlate`.
 
+## Fourier transforms
+
+`ax.hartley(x)` is the discrete Hartley transform of a vector, or of each row of a
+matrix, for named sizes:
+
+```text
+y[k] = sum over j of x[j] * (cos(2 pi j k / n) + sin(2 pi j k / n)) / sqrt(n)
+```
+
+It is the real part of `fft(x)` minus the imaginary part, over `sqrt(n)`, so it holds what
+the Fourier transform of real data holds, without complex numbers. It runs as an FFT.
+
+Lean proves that it is linear, symmetric and its own inverse, for every length. A filter
+multiplies by weights between two transforms:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(
+    requires=lambda x, y, w: anp.all(w > 0),
+    ensures=lambda x, y, w, out: (out[0] == out[1], out[2] >= 0, out[3] == x),
+)
+def filters(x: ax.Vector["n"], y: ax.Vector["n"], w: ax.Vector["n"]):
+    smooth = ax.hartley(w * ax.hartley(x))
+    other = ax.hartley(w * ax.hartley(y))
+    undone = ax.hartley(ax.hartley(smooth) / w)
+    return y @ smooth, other @ x, x @ smooth, undone
+
+
+print(ax.verify(filters).status)  # PROVED
+```
+
+Entries `k` and `n - k` belong to the same frequency. Give them the same weight if the
+filter should treat all positions alike.
+
+The proof is about the formula. That the FFT of JAX computes it is assumed, as for `sin`
+and `@`. In float32 it differs from the formula by rounding errors that are spread over all
+entries.
+
 ## Linear algebra
 
 `@` and `.T` work on all matrices. Inverses and solves are available for
 [symbolic linear operators](operators.md) only, as `ax.inv` and `ax.solve`.
-Eigenvalues, decompositions, Fourier transforms and random numbers are not
-available.
+Eigenvalues, decompositions, complex numbers and random numbers are not available.

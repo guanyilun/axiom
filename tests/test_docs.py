@@ -88,6 +88,9 @@ class Documentation(unittest.TestCase):
         self.assertEqual(known - listed, set(), "missing from docs/functions.md")
         other = {
             "axiom",
+            "hartley",
+            "fft",
+            "k",
             "inv",
             "logpdf",
             "pdf",

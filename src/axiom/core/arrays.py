@@ -260,6 +260,35 @@ class Transpose(Expr):
 
 
 @dataclass(frozen=True)
+class Hartley(Expr):
+    """The orthonormal discrete Hartley transform of a vector or of each row.
+
+    Entry k is the sum over j of x[j] * (cos(t) + sin(t)) / sqrt(n) for
+    t = 2 pi j k / n: the real part of the Fourier transform minus the imaginary
+    one. The transform is its own inverse.
+    """
+
+    arg: Expr
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    @property
+    def size(self) -> int | str:
+        return shape_of(self.arg.sort)[-1]
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        a = self.arg.sort
+        if not isinstance(a, Vector | Matrix) or not named(a):
+            raise TypeError(f"hartley expects an array with named sizes, not {a}")
+        sort = a if isinstance(a, Vector) else Matrix(a.rows, a.cols)
+        object.__setattr__(self, "sort", sort)
+
+
+@dataclass(frozen=True)
 class Apply(Expr):
     """A call to a Python function, interpreted by the verifier that resolves it.
 

@@ -2,7 +2,18 @@
 
 from dataclasses import replace
 
-from .arrays import Full, Get, Index, Length, Put, Rearrange, Reduce, Transpose, Tuple
+from .arrays import (
+    Full,
+    Get,
+    Hartley,
+    Index,
+    Length,
+    Put,
+    Rearrange,
+    Reduce,
+    Transpose,
+    Tuple,
+)
 from .bindings import Let, Quantifier, rebuild
 from .elementwise import function
 from .expressions import (
@@ -99,7 +110,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
             return children[0]
         lengths = (Length(expr.arg, k) for k in expr.reduced)
         return (*children[0], *(Binary("lt", Constant(0), n) for n in lengths))
-    if isinstance(expr, Power | Length | Transpose):
+    if isinstance(expr, Power | Length | Transpose | Hartley):
         return children[0]
     if isinstance(expr, Unary):
         if expr.op == "expect":

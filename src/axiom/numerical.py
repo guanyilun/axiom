@@ -27,6 +27,7 @@ from .core import (
     Expr,
     Full,
     Get,
+    Hartley,
     Index,
     Length,
     Let,
@@ -350,6 +351,8 @@ def lower(
             case Reduce():
                 how = (node.op, node.axis, node.running)
                 return append("reduce", (emit(node.arg, scope),), how)
+            case Hartley():
+                return append("hartley", (emit(node.arg, scope),))
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

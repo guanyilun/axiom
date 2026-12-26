@@ -17,6 +17,7 @@ from ..core import (
     Expr,
     Full,
     Get,
+    Hartley,
     Length,
     Let,
     Loop,
@@ -261,6 +262,14 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({child(node.base)} ^ {node.exponent})"
         case Length():
             return f"({size_text(node.size)} : ℝ)"
+        case Hartley():
+            # Symmetric, but T keeps entry k of a row the sum over x j * h j k.
+            matrix = f"(AxiomFourier.hartley {size_text(node.size)})"
+            if isinstance(node.sort, Vector):
+                return (
+                    f"(AxiomMatrix.mulVec (AxiomMatrix.T {matrix}) {child(node.arg)})"
+                )
+            return f"(AxiomMatrix.mul {child(node.arg)} {matrix})"
         case Transpose():
             return (
                 child(node.arg)
@@ -569,6 +578,11 @@ _MATRIX_FORMS = ", ".join(
 )
 # Entries that are zero, such as those of W * 0.
 _MATRIX_FORMS += ", MulZeroClass.mul_zero, MulZeroClass.zero_mul"
+# The transform is symmetric and its own inverse.
+_FOURIER_FORMS = (
+    "AxiomFourier.T_hartley, AxiomFourier.mulVec_cancel,"
+    " AxiomFourier.mul_cancel_left, AxiomFourier.mul_cancel_right"
+)
 _MATRIX_SUMS = (
     "AxiomMatrix.mul, AxiomMatrix.mulVec, AxiomMatrix.T, Finset.sum_mul,"
     " Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_sub_distrib,"
@@ -583,6 +597,11 @@ _NONNEGATIVE = (
 )
 
 
+def matrix_forms(text: str) -> str:
+    """The normal forms of products in this text."""
+    return _MATRIX_FORMS + (f", {_FOURIER_FORMS}" if "AxiomFourier." in text else "")
+
+
 def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
     """Alternatives for a step that changes arrays inside products: the product
     with the new array in terms of the products that what holds before it, h, is
@@ -591,7 +610,7 @@ def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
         return ""
     entries = "first | (intro i j) | (intro i) | skip"
     return (
-        f"(simp only [{_MATRIX_FORMS}] at {where} <;> ({entries}) <;>"
+        f"(simp only [{matrix_forms(text)}] at {where} <;> ({entries}) <;>"
         f" first | (simp <;> done) | linarith | {grind})"
     )
 
@@ -620,15 +639,20 @@ def matrix_proofs(text: str) -> str:
     )
     proofs = ""
     if "AxiomMatrix." in text:
+        products = matrix_forms(text)
+        # Last, since the rules for sums look for transposes.
+        turned = ""
+        if "AxiomFourier." in text:
+            turned = " (try simp only [AxiomFourier.T_hartley]);"
         across = (
-            "AxiomMatrix.dot_mulVec, _root_.mul_add, _root_.mul_sub, _root_.add_mul,"
+            "AxiomMatrix.dot_mulVec, AxiomMatrix.sum_mul, _root_.mul_add, _root_.mul_sub, _root_.add_mul,"
             " _root_.sub_mul, Finset.sum_add_distrib, Finset.sum_sub_distrib"
         )
         without = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
         for forms in (
-            _MATRIX_FORMS,
-            f"{_MATRIX_FORMS}, {without}",
-            f"{_MATRIX_FORMS}, {across}",
+            products,
+            f"{products}, {without}",
+            f"{products}, {across}",
         ):
             proofs += (
                 f" | ({start}; (simp only [{forms}]) <;> ({entries}) <;>"
@@ -637,9 +661,16 @@ def matrix_proofs(text: str) -> str:
             )
         # A condition that products return an array, such as F.T @ F @ x == x.
         proofs += (
-            f" | ({start}; (simp only [{_MATRIX_FORMS}] at *); ({entries});"
+            f" | ({start}; (simp only [{products}] at *); ({entries});"
             " first | (simp only [*] <;> done) | grind)"
         )
+        if "AxiomFourier." in text and "/" in text:
+            # Weights divided out between a transform and its inverse.
+            proofs += (
+                f" | ({start}; (simp (disch := grind) only [{products},"
+                f" mul_div_cancel_left₀, mul_div_cancel_right₀]) <;> ({entries}) <;>"
+                " first | trivial | rfl | ring1)"
+            )
         # Sums over the entries of a product with weights: symmetry and signs.
         nonnegative = (
             "(refine Finset.sum_nonneg fun i _ => Finset.sum_nonneg fun j _ => ?_;"
@@ -648,8 +679,8 @@ def matrix_proofs(text: str) -> str:
         proofs += (
             f" | ({start}; (try simp only [AxiomMatrix.T_T, AxiomMatrix.sum_mul_weight,"
             f" {without}, AxiomMatrix.sum_mul_weight_left]);"
-            " (try simp only [AxiomMatrix.T_T, AxiomMatrix.sum_weight_mul,"
-            " AxiomMatrix.sum_weight_mul_left]);"
+            f" (try simp only [AxiomMatrix.T_T, AxiomMatrix.sum_weight_mul,"
+            f" AxiomMatrix.sum_weight_mul_left]);{turned}"
             f" ({match} | {SUM_ALGEBRA} | {nonnegative}))"
         )
     proofs += (
@@ -789,6 +820,9 @@ REDUCTION_IMPORTS = (
 )
 
 
+FOURIER_IMPORTS = ("Mathlib.RingTheory.RootsOfUnity.Complex",)
+
+
 def imports_for(parameters):
     imports = IMPORTS
     if any(isinstance(p, Var) and named(p.sort) for p in parameters):
@@ -819,6 +853,8 @@ def with_function_imports(source: str) -> str:
         wanted.append("loops")
     if "AxiomMatrix." in source and "namespace AxiomMatrix" not in source:
         wanted.append("matrices")
+    if "AxiomFourier." in source and "namespace AxiomFourier" not in source:
+        wanted.append("fourier")
     if "AxiomReduce." in source and "namespace AxiomReduce" not in source:
         wanted.append("reductions")
     if "AxiomIndex." in source and "namespace AxiomIndex" not in source:
@@ -834,6 +870,7 @@ def with_function_imports(source: str) -> str:
         for module in (
             *LIBRARY_IMPORTS,
             *REDUCTION_IMPORTS * (name in ("reductions", "indexing")),
+            *FOURIER_IMPORTS * (name == "fourier"),
         ):
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"

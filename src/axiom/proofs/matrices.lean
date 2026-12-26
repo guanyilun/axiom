@@ -255,18 +255,24 @@ theorem T_dot (A : Fin m → Fin n → ℝ) (x : Fin n → ℝ) (y : Fin m → �
     ∑ i : Fin n, mulVec (T A) y i * x i = ∑ j : Fin m, mulVec A x j * y j := by
   rw [← dot_T]; exact Finset.sum_congr rfl fun _ _ => mul_comm _ _
 
-/-! Move a matrix across the sum over all entries of X * Y, away from a product with
+/-- Move a matrix across the sum over all entries of X * Y. -/
+theorem sum_mul (X : Fin m → Fin p → ℝ) (Y : Fin m → Fin n → ℝ) (B : Fin n → Fin p → ℝ) :
+    ∑ i : Fin m, ∑ j : Fin p, X i j * mul Y B i j =
+      ∑ i : Fin m, ∑ k : Fin n, mul X (T B) i k * Y i k := by
+  refine Finset.sum_congr rfl fun i _ => ?_
+  simp only [mul, T, Finset.sum_mul, Finset.mul_sum]
+  rw [Finset.sum_comm]
+  exact Finset.sum_congr rfl fun _ _ => Finset.sum_congr rfl fun _ _ => by ring
+
+/-! The same away from a product with
 weights: both ∑ Y * (((X @ F.T) * W) @ F) and ∑ (((Y @ F.T) * W) @ F) * X become a
 sum over the entries of Y @ F.T, W and X @ F.T. -/
 
 theorem sum_mul_weight (X : Fin m → Fin p → ℝ) (V W : Fin m → Fin n → ℝ)
     (B : Fin n → Fin p → ℝ) :
     ∑ i : Fin m, ∑ j : Fin p, X i j * mul (fun i k => V i k * W i k) B i j =
-      ∑ i : Fin m, ∑ k : Fin n, mul X (T B) i k * (V i k * W i k) := by
-  refine Finset.sum_congr rfl fun i _ => ?_
-  simp only [mul, T, Finset.sum_mul, Finset.mul_sum]
-  rw [Finset.sum_comm]
-  exact Finset.sum_congr rfl fun _ _ => Finset.sum_congr rfl fun _ _ => by ring
+      ∑ i : Fin m, ∑ k : Fin n, mul X (T B) i k * (V i k * W i k) :=
+  sum_mul X _ B
 
 theorem sum_mul_weight_left (X : Fin m → Fin p → ℝ) (A : Fin m → Fin n → ℝ)
     (V W : Fin n → Fin p → ℝ) :

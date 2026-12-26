@@ -156,6 +156,8 @@ class Composite:
     # Names of literal keyword arguments, such as axis, which every frontend
     # passes to the definition.
     options: tuple = ()
+    # Where users find it, relative to axiom, if neither the name nor numpy.<name>.
+    path: str | None = None
 
     def __call__(self, *args, **options):
         extra = args[self.arity :]
@@ -288,8 +290,8 @@ def public(name: str):
     if path(name) is None:
         return None
     parts = path(name).split(".")
-    for k in range(len(parts) - 1, 0, -1):
-        module = "axiom." + ".".join(parts[:k])
+    for k in range(len(parts) - 1, -1, -1):
+        module = ".".join(["axiom", *parts[:k]])
         if module not in PUBLIC_MODULES:
             continue
         obj = importlib.import_module(module)

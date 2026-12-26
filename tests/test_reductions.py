@@ -1240,6 +1240,20 @@ REDUCTIONS = {
             ("anp.var(x)", "anp.var(x + c)", None, {"UNKNOWN"}),
         ],
     },
+    "hartley": {
+        "call": "anp.sum(ax.hartley(x))",
+        "points": [
+            ((F(1), F(2)), F(0), sp.sqrt(2)),
+            ((F(3),), F(0), 3),
+            ((), F(0), 0),
+        ],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.sum(x**2)", "anp.sum(ax.hartley(x) ** 2)", None, {"PROVED"}),
+            ("ax.hartley(x) @ x", "x @ ax.hartley(x)", None, {"PROVED"}),
+            ("x @ x", "ax.hartley(x) @ x", None, {"UNKNOWN"}),
+        ],
+    },
     "std": {
         "call": "anp.std(x)",
         "points": [
