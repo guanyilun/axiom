@@ -655,6 +655,11 @@ def from_source(fn, parameters: tuple[Var, ...]) -> Program:
     return Program(parameters, lower(fn, parameters))
 
 
+def outputs_from_source(fn, parameters: tuple[Var, ...]) -> Program:
+    """As from_source, for a function that can also return a tuple of values."""
+    return Program(parameters, _read(fn, parameters, None, several=True).expr)
+
+
 def lower(fn, parameters: tuple[Var, ...]) -> Expr:
     """Translate positional real arguments, preserving strict evaluation order."""
     return lower_with_spans(fn, parameters).expr
@@ -688,7 +693,7 @@ def lower_calls(fn, parameters, on_call) -> Expr:
     return _read(fn, parameters, on_call).expr
 
 
-def _read(fn, parameters, on_call) -> SourceTree:
+def _read(fn, parameters, on_call, several=False) -> SourceTree:
     source, names, body = _parse(fn)
     if any(
         not isinstance(p, Var)
@@ -1263,7 +1268,13 @@ def _read(fn, parameters, on_call) -> SourceTree:
         path += assign(stmt, bindings, path)
     if body[-1].value is None:
         raise ValueError("expected a return value")
-    result = read(body[-1].value, path)
+    result = evaluate(body[-1].value, path) if several else read(body[-1].value, path)
+    if several:
+        parts = result if isinstance(result, tuple) else (result,)
+        if not parts or any(p is None or isinstance(p, tuple) for p in parts):
+            raise ValueError("expected one result or a tuple of them")
+        parts = tuple(scalar(p, body[-1]) for p in parts)
+        result = Tuple(parts) if isinstance(result, tuple) else parts[0]
     for var, value in reversed(bindings):
         result = Let(var, value, result)
     return SourceTree(result, tuple(spans))

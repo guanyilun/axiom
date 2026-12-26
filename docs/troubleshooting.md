@@ -170,6 +170,7 @@ function. The second, "As a captured program", usually names the line.
 | `part of an array with a named size has no name for its size` | A slice such as `x[1:]` | A fixed size such as `ax.Vector[4]`, or a loop |
 | `unsupported index …: s[i - 1]` | A computed index | Carry the previous value in the loop's state |
 | `could not get source code` | The function was typed in a prompt or made by `exec` | Save it in a file |
+| `annotate the input … too` | An `@ax.verified` function with some inputs annotated | Annotate all of them |
 | `annotate spec inputs with …` | A missing annotation on the `@ax.spec` | `x: ax.Real`, `x: ax.Vector["n"]` |
 
 [Write programs Axiom can read](programs.md) has the rules.

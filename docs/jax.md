@@ -60,22 +60,22 @@ import numpy as np
 from axiom import lax
 
 
-@ax.spec
-def drift(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
-    return anp.zeros_like(b)
+def true_residual(A, b, steps, result):
+    x, r = result
+    return r == b - A @ x
 
 
-@ax.implements(drift)
-def descend(A, b, steps):
+@ax.verified(ensures=true_residual)
+def descend(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
     def body(i, state):
         x, r = state
         return x + steps[i] * r, r - steps[i] * (A @ r)
 
     x, r = lax.fori_loop(0, steps.shape[0], body, (anp.zeros_like(b), b))
-    return r - (b - A @ x)
+    return x, r
 
 
-def residual(i, state, A, b, steps):
+def before_each_step(i, state, A, b, steps):
     x, r = state
     return r == b - A @ x
 
@@ -84,11 +84,12 @@ def neighbors(v):
     return 4 * v - jnp.roll(v, 1) - jnp.roll(v, -1)
 
 
-kernel = ax.jit(descend, verify=True, invariant=residual)
+kernel = ax.jit(descend, verify=True, invariant=before_each_step)
 b = np.ones(100_000, dtype=np.float32)
 steps = np.full(20, 0.2, dtype=np.float32)
 print(ax.check_operator(neighbors, b, symmetric=True, rtol=1e-5).status)  # PASSED
-print(float(jnp.max(jnp.abs(kernel(neighbors, b, steps)))) < 1e-5)  # True
+x, r = kernel(neighbors, b, steps)
+print(float(jnp.max(jnp.abs(r - (b - neighbors(x))))) < 1e-5)  # True
 ```
 
 The proof is about a matrix `A`, so it covers the function only if the function is

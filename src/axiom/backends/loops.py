@@ -400,7 +400,7 @@ def certificate(step, hints=NO_HINTS) -> str:
                 conditional.append(
                     (loop, scope, claims, measures.get(loop.states), known)
                 )
-            attempt = _attempt(over, text, conditional)
+            attempt = _attempt(over, text, conditional, _tests(step))
             attempts += f"\n  | {_indent(attempt, 4).lstrip()}"
     parts.append(f"""
 theorem programCorrect {params} (hg : G0.result{args}) :
@@ -430,7 +430,20 @@ def _measures(loops, decreases, inputs) -> dict:
     }
 
 
-def _attempt(chosen, text, conditional=()) -> str:
+def _tests(step) -> bool:
+    """Whether the claim is that a condition holds: that 1 where it does is 1."""
+    found = step.source.expression
+    while isinstance(found, Let):
+        found = found.body
+    return (
+        isinstance(found, Pointwise)
+        and found.name == "where"
+        and found.args[1:] == (Constant(1), Constant(0))
+        and step.target.expression == Constant(1)
+    )
+
+
+def _attempt(chosen, text, conditional=(), tests=False) -> str:
     """A proof that uses these invariants and these loops with a condition."""
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
     names = [f"inv{i}" for i in range(len(chosen))]
@@ -534,7 +547,9 @@ def _attempt(chosen, text, conditional=()) -> str:
         " (repeat' apply And.intro) <;> first | trivial | assumption"
         f"{each} | (intros; first | positivity | {grind}) | {domain})"
     )
-    value = f"(first{last} | ({entries} <;> first | {closers}))"
+    # Some conditions hold whatever the loops compute, such as x @ x >= 0.
+    holds = " | ((try simp only [← sq]); exact if_pos (by positivity))" if tests else ""
+    value = f"(first{holds}{last} | ({entries} <;> first | {closers}))"
     lines = ["try dsimp only at *", *stated]
     lines += ["try dsimp only at *"] if ends else []
     lines.append("refine ⟨?_, ?_, ?_⟩")

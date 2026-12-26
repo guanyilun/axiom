@@ -52,6 +52,7 @@ LAYERS = {
         "operator_calls",
         "operator_source",
         "real_proofs",
+        "source_contracts",
         "verification",
     ),
     "tools": ("tools",),

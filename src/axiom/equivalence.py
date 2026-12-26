@@ -103,6 +103,18 @@ def _annotation(value):
     )
 
 
+def input_shapes(fn):
+    """The names of a function's inputs and the shape annotating each, or None."""
+    labels = tuple(inspect.signature(fn).parameters)
+    found = []
+    for label in labels:
+        try:
+            found.append(_annotation(fn.__annotations__.get(label)))
+        except (TypeError, ValueError, SyntaxError):
+            found.append(None)
+    return labels, tuple(found)
+
+
 def _guard_args(guard, values):
     arity = len(_program(guard)[0])
     if arity > len(values):

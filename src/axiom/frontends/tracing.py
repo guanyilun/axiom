@@ -30,6 +30,7 @@ from ..core import (
     Var,
     condition,
     named,
+    obligations,
     reduce,
     shape_of,
 )
@@ -347,6 +348,50 @@ def cond(pred, true_fun, false_fun, *operands):
             _active.reset(token)
 
     return outer.record(Cond(chosen, branch(true_fun), branch(false_fun)))
+
+
+def capture_conditions(fn, inputs: tuple[Var, ...], result=()) -> tuple[Expr, ...]:
+    """Run fn on the inputs, and on a result if given, for one or more conditions.
+
+    ``result`` is one variable or a tuple of them. A comparison of whole arrays is
+    one condition: that it holds for every entry.
+    """
+    tape = _Tape()
+    token = _active.set(tape)
+    try:
+        args = [_Proxy(tape, x) for x in inputs]
+        if isinstance(result, Var):
+            args.append(_Proxy(tape, result))
+        elif result:
+            args.append(tuple(_Proxy(tape, x) for x in result))
+        found = fn(*args)
+        found = tuple(found) if isinstance(found, (tuple, list)) else (found,)
+        if not found or any(
+            not symbolic(p)
+            or p._var.sort is not BOOL
+            and not isinstance(p._var.sort, Mask)
+            for p in found
+        ):
+            raise TypeError("expected a condition, such as a comparison, or several")
+        return tuple(
+            _needed(tape.program(p)) for p in [p._axiom_quantify("all") for p in found]
+        )
+    finally:
+        tape.closed = True
+        _active.reset(token)
+
+
+def _needed(expr: Expr) -> Expr:
+    """The expression without unused bindings that are defined everywhere.
+
+    The others stay: Python computes them too, and they can be undefined.
+    """
+    if not isinstance(expr, Let):
+        return expr
+    body = _needed(expr.body)
+    if expr.var in body.free_variables or obligations(expr.value):
+        return Let(expr.var, expr.value, body)
+    return body
 
 
 def capture(fn, inputs: tuple[Var, ...]) -> Program:

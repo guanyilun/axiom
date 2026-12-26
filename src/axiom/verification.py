@@ -10,6 +10,7 @@ from .libraries import environment
 from .modular import Session
 from .packages import Package, prove, statements
 from .program import Program as ScientificProgram
+from .source_contracts import is_source_contract
 
 
 def verify(
@@ -57,8 +58,12 @@ def verify(
             "use lemma hints on a direct contract or bind a primitive with proof="
         )
     hinted = invariant is not None or decreases is not None
-    if hinted and against is None and not hasattr(fn, "__axiom_impl__"):
-        raise TypeError("a hint for loops needs a program or @ax.implements")
+    arrays = is_source_contract(fn, inputs)
+    if hinted and against is None and not hasattr(fn, "__axiom_impl__") and not arrays:
+        raise TypeError(
+            "a hint for loops needs a program, @ax.implements or @ax.verified with"
+            " annotated arrays"
+        )
     if using and not (
         isinstance(fn, (Program, Contract, Theorem))
         or any(isinstance(x, Operator) for x in inputs)
@@ -106,7 +111,13 @@ def verify(
     if hasattr(fn, "__axiom__"):
         with Session(using=using) as session:
             return session.verify(
-                fn, *inputs, requires=requires, ensures=ensures, forall=forall
+                fn,
+                *inputs,
+                requires=requires,
+                ensures=ensures,
+                forall=forall,
+                invariant=invariant,
+                decreases=decreases,
             )
     if ensures is None:
         raise TypeError("supply a postcondition")

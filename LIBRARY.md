@@ -130,6 +130,7 @@ before applying a mathematical result to compiled code.
 |---|---|
 | Identify the installed package | `__version__` |
 | [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`, `vmap` |
+| [Prove a claim about a result](docs/programs.md#prove-a-claim-about-the-result) | `verified` |
 | [Capture and query a program](docs/operators.md#capture-a-program) | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
 | [Discover and refine properties](docs/discovery.md) | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |
 | [Add lemmas for your field](docs/packages.md) | `Package`, `Lemma`, `Report.lemmas` |

@@ -139,35 +139,38 @@ A comparison of arrays in an invariant holds if it holds for every entry. When e
 step only replaces entry `i`, Axiom adds that the entries from `i` on are still those
 at the start.
 
-A loop can also pass its state through a matrix. This is gradient descent for
+A loop can also pass its state through a matrix. This one has a
+[claim about its results](programs.md#prove-a-claim-about-the-result) instead of a
+reference. This is gradient descent for
 `A @ x = b` with a step size per iteration. The invariant says that `r`, which is
 updated in place, is still the residual:
 
 ```python
-@ax.spec
-def drift(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
-    return anp.zeros_like(b)
+def true_residual(A, b, steps, result):
+    x, r = result
+    return r == b - A @ x
 
 
-@ax.implements(drift)
-def descend(A, b, steps):
+@ax.verified(ensures=true_residual)
+def descend(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
     def body(i, state):
         x, r = state
         return x + steps[i] * r, r - steps[i] * (A @ r)
 
     x, r = lax.fori_loop(0, steps.shape[0], body, (anp.zeros_like(b), b))
-    return r - (b - A @ x)
+    return x, r
 
 
-def residual(i, state, A, b, steps):
+def before_each_step(i, state, A, b, steps):
     x, r = state
     return r == b - A @ x
 
 
-print(ax.verify(descend, invariant=residual).status)  # PROVED
+print(ax.verify(descend, invariant=before_each_step).status)  # PROVED
 ```
 
-This says nothing about convergence, and in floating point the two drift apart. To run
+This says nothing about convergence. In floating point the two drift apart, and `r` can
+be much smaller than `b - A @ x`. Compute `b - A @ x` at the end if you report it. To run
 it, `A` can also be [a function](jax.md#run-with-a-function-in-place-of-a-matrix) that
 applies the matrix.
 
