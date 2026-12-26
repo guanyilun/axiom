@@ -4,6 +4,7 @@ import ast
 import inspect
 import math
 import textwrap
+from collections import ChainMap
 from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
@@ -210,7 +211,11 @@ class _Recorded:
     def _axiom_full(self, value):
         """An array like this one whose every entry is a real."""
         if isinstance(self.pair, Expr):
-            return self._wrap(Full(self._lift(value), self.pair.sort))
+            full = Full(self._lift(value), self.pair.sort)
+            # Python computes the array too, which can be undefined.
+            unused = Var("unused", self.pair.sort)
+            kept = full if isinstance(self.pair, Var) else Let(unused, self.pair, full)
+            return self._wrap(kept)
         value = self._wrap(self._lift(value))
         return record(
             lambda x, v: nested((v,) * len(flatten(x)), dims(x)), (self, value)
@@ -432,12 +437,47 @@ def _assigned(stmt):
     return [n.id for t in stmt.targets for n in ast.walk(t) if isinstance(n, ast.Name)]
 
 
+def _check_bound(names, body):
+    """Reject a name that a function reads before assigning it: Python makes such
+    a name local everywhere in that function, also when an outer scope has it."""
+    pending = {name for stmt in body for name in _assigned(stmt)}.difference(names)
+    for stmt in body:
+        for use in _loads(stmt):
+            if use.id in pending:
+                raise ValueError(f"unbound local {use.id} at line {use.lineno}")
+        pending.difference_update(_assigned(stmt))
+
+
+@dataclass(frozen=True, eq=False)
+class _Closure:
+    """A local function with the scope that defines it, where Python looks up
+    the names it does not bind, at the time of the call."""
+
+    node: ast.AST
+    scope: ChainMap
+
+
+def _function(node, env):
+    """The function an expression stands for, with the scope of its free names."""
+    if isinstance(node, ast.Name) and isinstance(env.get(node.id), _Closure):
+        return env[node.id]
+    return _Closure(node, env)
+
+
 def _local(node):
     """Parameters, assignments and result of a lambda or a nested function."""
     a = node.args
     if a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
         raise ValueError(f"function at line {node.lineno} takes positional inputs only")
     names = [p.arg for p in (*a.posonlyargs, *a.args)]
+    # Python can evaluate the annotations when it defines the function.
+    plain = ast.Name, ast.Attribute, ast.Constant, ast.Load
+    for note in (
+        *(p.annotation for p in (*a.posonlyargs, *a.args)),
+        getattr(node, "returns", None),
+    ):
+        if note and not all(isinstance(x, plain) for x in ast.walk(note)):
+            raise ValueError(f"unsupported annotation at line {node.lineno}")
     if isinstance(node, ast.Lambda):
         return names, [], node.body
     body = node.body[1:] if ast.get_docstring(node) is not None else node.body
@@ -445,7 +485,18 @@ def _local(node):
         raise ValueError(f"function at line {node.lineno} must end in a return")
     if body[-1].value is None:
         raise ValueError("expected a return value")
+    _check_bound(names, body)
     return names, body[:-1], body[-1].value
+
+
+def _length_call(node, env, target):
+    """The argument of a call of the builtin len, and None for other expressions."""
+    match node:
+        case ast.Call(func=ast.Name(id="len") as func, args=[array], keywords=[]) if (
+            "len" not in env and target(func) is None
+        ):
+            return array
+    return None
 
 
 def _integer(node, known):
@@ -554,17 +605,15 @@ def _parse(fn):
     if not body or not isinstance(body[-1], ast.Return):
         raise ValueError("expected a final return")
     names = [a.arg for a in args.posonlyargs + args.args]
+    for n in ast.walk(node):
+        # Python renames such a name in a class, which the source does not show.
+        name = n.id if isinstance(n, ast.Name) else getattr(n, "attr", "")
+        if name.startswith("__") and not name.endswith("__"):
+            raise ValueError(f"unsupported private name {name} at line {n.lineno}")
     # Python scopes assignments across the entire function. In particular,
     # getclosurevars on 3.11 can report a global via an unrelated attribute
     # of the same name, even though the call itself uses an unbound local.
-    pending = {name for stmt in body for name in _assigned(stmt)}.difference(names)
-    for stmt in body:
-        if not pending:
-            break
-        for use in _loads(stmt):
-            if use.id in pending:
-                raise ValueError(f"unbound local {use.id} at line {use.lineno}")
-        pending.difference_update(_assigned(stmt))
+    _check_bound(names, body)
     return source, names, body
 
 
@@ -649,7 +698,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
         raise TypeError("unsupported parameter sort")
     if len(set(parameters)) != len(parameters):
         raise ValueError("parameters must have distinct identities")
-    env = dict(zip(names, parameters, strict=True))
+    env = ChainMap(dict(zip(names, parameters, strict=True)))
     source_id = sha256(source.encode()).hexdigest()
     spans = []
 
@@ -708,10 +757,10 @@ def _read(fn, parameters, on_call) -> SourceTree:
 
     def apply(node, operands, path, decorated=False):
         """Assignments and result of a function given to cond or a loop."""
-        saved = dict(env)
+        nonlocal env
         statements = []
-        if isinstance(node, ast.Name) and isinstance(env.get(node.id), ast.FunctionDef):
-            node = env[node.id]
+        function = _function(node, env)
+        node = function.node
         if isinstance(node, ast.Lambda | ast.FunctionDef):
             names, statements, body = _local(node)
         elif decorated and _declared(target(node)):
@@ -733,15 +782,14 @@ def _read(fn, parameters, on_call) -> SourceTree:
             raise ValueError(
                 f"branch at line {node.lineno} expects {len(names)} operands"
             )
-        env.update(zip(names, operands, strict=True))
+        saved, env = env, function.scope.new_child(dict(zip(names, operands)))
         try:
             bound = []
             for stmt in statements:
                 path += assign(stmt, bound, path)
             return bound, evaluate(body, path)
         finally:
-            env.clear()
-            env.update(saved)
+            env = saved
 
     def scalar(value, node):
         """One value, where a loop index is a real number."""
@@ -796,6 +844,9 @@ def _read(fn, parameters, on_call) -> SourceTree:
                         if rest and not chosen:
                             raise ValueError(f"no value at line {node.lineno}")
                         # The other results are computed too.
+                        rest = [e for e in rest if type(e) is not int]
+                        if rest:
+                            chosen[0] = scalar(chosen[0], node)
                         for other in reversed(rest):
                             chosen[0] = Let(Var("unused", other.sort), other, chosen[0])
                         return rebuilt(whole[k], iter(chosen))
@@ -842,9 +893,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 return Length(read(arg, path), axis)
             case ast.Call(func=func, args=[arg], keywords=[]) if (
                 target(func) is vector_size
-                or isinstance(func, ast.Name)
-                and func.id == "len"
-                and target(func) is None
+                or _length_call(node, env, target) is not None
             ):
                 array = read(arg, path)
                 if target(func) is vector_size and isinstance(array.sort, Matrix):
@@ -867,6 +916,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
             for i in steps:
                 more, state = apply(body, (i, held(state, bound, body)), path + (2,))
                 bound += more
+            if bound and not leaves(state):
+                raise ValueError(f"the loop at line {node.lineno} carries no value")
             fresh = (closed(bound, scalar(e, body)) for e in leaves(state))
             return rebuilt(state, fresh)
         if _integer(lower, integer) != 0:
@@ -975,7 +1026,7 @@ def _read(fn, parameters, on_call) -> SourceTree:
         """Bind one statement's values, giving the path to what follows."""
         if isinstance(stmt, ast.FunctionDef) and on_call is None:
             _local(stmt)
-            env[stmt.name] = stmt
+            env[stmt.name] = _Closure(stmt, env)
             return ()
         if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
             raise ValueError(f"expected a local assignment at line {stmt.lineno}")
@@ -1065,8 +1116,8 @@ def _read(fn, parameters, on_call) -> SourceTree:
                 on_call is None and is_sum(func)
             ):
                 return Unary("sum", read(arg, path + (0,)))
-            case ast.Call(func=ast.Name(id="len") as func, args=[arg], keywords=[]) if (
-                on_call is None and target(func) is None and "len" not in env
+            case ast.Call(args=[arg]) if (
+                on_call is None and _length_call(node, env, target) is not None
             ):
                 return Length(read(arg, path + (0,)))
             case ast.Call(func=func, args=[arg], keywords=[]) if (
@@ -1254,13 +1305,13 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             Var(name, value_sort(v)) for name, v in zip(params, values, strict=True)
         )
     )
-    env = (
+    env = ChainMap(
         dict.fromkeys(params, (None, None))
         if dry
         else {p: (x, v) for p, x, v in zip(params, inputs, values, strict=True)}
     )
-    scope = inspect.getclosurevars(fn)
-    bindings = {**scope.globals, **scope.nonlocals}
+    # getclosurevars omits globals used only inside a local function.
+    bindings = {**fn.__globals__, **inspect.getclosurevars(fn).nonlocals}
     statements = []
     from .. import ops
 
@@ -1357,55 +1408,56 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute):
             if n.value.attr == "shape":
                 array, axis = n.value.value, _integer(n.slice, integer)
-        elif isinstance(n, ast.Call) and len(n.args) == 1:
-            named = isinstance(n.func, ast.Name) and n.func.id == "len"
-            if (named and resolve(n.func) is None) or resolve(n.func) is vector_size:
-                array, axis = n.args[0], 0
+        elif _length_call(n, env, resolve) is not None:
+            array, axis = n.args[0], 0
+        elif isinstance(n, ast.Call) and resolve(n.func) is vector_size:
+            args, options = _options(vector_size, n) or (n.args, {})
+            if len(args) == 1:
+                array, axis = args[0], options.get("axis")
         if array is None:
             return None
         node, _ = emit(array)
         if dry:
             return 1
         shape = shape_of(node.sort)
-        if not 0 <= axis < len(shape) or type(shape[axis]) is not int:
+        if axis is None and all(type(d) is int for d in shape):
+            return math.prod(shape)
+        if (
+            type(axis) is not int
+            or not 0 <= axis < len(shape)
+            or type(shape[axis]) is not int
+        ):
             raise ValueError("a loop here needs a literal count")
         return shape[axis]
 
-    def function_of(n):
-        if isinstance(n, ast.Name) and isinstance(env.get(n.id), ast.FunctionDef):
-            n = env[n.id]
-        if not isinstance(n, ast.Lambda | ast.FunctionDef):
-            raise TypeError("a loop's body is a lambda or a local function")
-        return _local(n)
-
     def apply(n, operands):
-        names, assignments, result = function_of(n)
+        nonlocal env
+        function = _function(n, env)
+        if not isinstance(function.node, ast.Lambda | ast.FunctionDef):
+            raise TypeError("a loop's body is a lambda or a local function")
+        names, assignments, result = _local(function.node)
         if len(names) != len(operands):
             raise ValueError(f"the loop's body takes {len(names)} arguments")
-        saved = dict(env)
-        env.update(zip(names, operands, strict=True))
+        saved, env = env, function.scope.new_child(dict(zip(names, operands)))
         try:
             for stmt in assignments:
                 assign(stmt)
             return evaluate(result)
         finally:
-            env.clear()
-            env.update(saved)
+            env = saved
 
     def apply_any(n, operands):
         """As apply, also for a function called by its name."""
-        local = isinstance(n, ast.Name) and isinstance(env.get(n.id), ast.FunctionDef)
-        if local or isinstance(n, ast.Lambda | ast.FunctionDef):
+        nonlocal env
+        if isinstance(_function(n, env).node, ast.Lambda | ast.FunctionDef):
             return apply(n, operands)
         names = [f"operand {k}" for k in range(len(operands))]
         call = ast.Call(n, [ast.Name(x, ast.Load()) for x in names], [])
-        saved = dict(env)
-        env.update(zip(names, operands, strict=True))
+        saved, env = env, env.new_child(dict(zip(names, operands)))
         try:
             return emit(ast.fix_missing_locations(ast.copy_location(call, n)))
         finally:
-            env.clear()
-            env.update(saved)
+            env = saved
 
     def evaluate(n):
         """A value, or nested _Parts of them from loops and displays."""
@@ -1515,7 +1567,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     def assign(stmt):
         if isinstance(stmt, ast.FunctionDef) and not operators:
             _local(stmt)
-            env[stmt.name] = stmt
+            env[stmt.name] = _Closure(stmt, env)
             return
         if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
             raise ValueError("expected straight-line local assignments")
@@ -1600,14 +1652,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return build(Tuple, {}, [emit(x) for x in n.elts])
         if isinstance(n, ast.Attribute) and n.attr == "T":
             return build(Transpose, {}, [emit(n.value)])
-        if (
-            isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Name)
-            and n.func.id == "len"
-            and resolve(n.func) is None
-            and len(n.args) == 1
-            and not operators
-        ):
+        if _length_call(n, env, resolve) is not None and not operators:
             return build(Length, {}, [emit(n.args[0])])
         if not operators and _update_call(n) is not None:
             array, index, name, new = _update_call(n)
