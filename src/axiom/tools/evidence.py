@@ -10,6 +10,7 @@ from pathlib import Path
 from ..lean import Report
 from ..modular import PipelineReport, Step
 from .numerics import Audit, NumericalReport
+from .outside import Comparison, OperatorCheck
 
 
 def _value(x):
@@ -150,6 +151,19 @@ def _collect(report, sources):
             "executions": [asdict(x) for x in report.executions],
             "rewrite": _formal(report.rewrite, sources) if report.rewrite else None,
             "last_case": _numerical(report.numerical),
+        }
+    if isinstance(report, (Comparison, OperatorCheck)):
+        compared = isinstance(report, Comparison)
+        record = dict(vars(report))
+        if compared:
+            record["failure"] = _numerical(report.failure) if report.failure else None
+        else:
+            record["properties"] = [asdict(p) for p in report.properties]
+        return {
+            "kind": "comparison" if compared else "operator_check",
+            **record,
+            "trusted": ["Reference", "Concrete Python and NumPy execution"],
+            "unchecked": ["Other inputs"],
         }
     if isinstance(report, PipelineReport):
         return {

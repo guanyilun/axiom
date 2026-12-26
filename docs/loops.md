@@ -167,7 +167,9 @@ def residual(i, state, A, b, steps):
 print(ax.verify(descend, invariant=residual).status)  # PROVED
 ```
 
-This says nothing about convergence, and in floating point the two drift apart.
+This says nothing about convergence, and in floating point the two drift apart. To run
+it, `A` can also be [a function](jax.md#run-with-a-function-in-place-of-a-matrix) that
+applies the matrix.
 
 - Computed indices such as `s[i - 1]` are rejected. Carry the previous value as a
   scalar, as `total` above.

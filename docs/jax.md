@@ -46,6 +46,71 @@ Use `ax.positive_entries(w)` to require strictly positive weights.
 Inspect `kernel.plan.rules` and `kernel.rewrite_proof` or see the
 [diagonal example](../examples/diagonal_mapmaker.py).
 
+## Run with a function in place of a matrix
+
+A program can use a matrix that is too large to store. Write it for a matrix and
+prove it. Then call the kernel with a function that applies the matrix to a vector.
+Nothing in the program changes:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+import jax.numpy as jnp
+import numpy as np
+from axiom import lax
+
+
+@ax.spec
+def drift(A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]):
+    return anp.zeros_like(b)
+
+
+@ax.implements(drift)
+def descend(A, b, steps):
+    def body(i, state):
+        x, r = state
+        return x + steps[i] * r, r - steps[i] * (A @ r)
+
+    x, r = lax.fori_loop(0, steps.shape[0], body, (anp.zeros_like(b), b))
+    return r - (b - A @ x)
+
+
+def residual(i, state, A, b, steps):
+    x, r = state
+    return r == b - A @ x
+
+
+def neighbors(v):
+    return 4 * v - jnp.roll(v, 1) - jnp.roll(v, -1)
+
+
+kernel = ax.jit(descend, verify=True, invariant=residual)
+b = np.ones(100_000, dtype=np.float32)
+steps = np.full(20, 0.2, dtype=np.float32)
+print(ax.check_operator(neighbors, b, symmetric=True, rtol=1e-5).status)  # PASSED
+print(float(jnp.max(jnp.abs(kernel(neighbors, b, steps)))) < 1e-5)  # True
+```
+
+The proof is about a matrix `A`, so it covers the function only if the function is
+linear, and has whatever else `requires=` says about `A`. Axiom does not prove that.
+[Test it](outside-code.md#test-an-operator-at-full-size) with `ax.check_operator`.
+
+- The function takes and returns one vector. This works for a matrix that the program
+  uses only in products, such as `A @ x`, `x @ A` or `A.T @ x`.
+- JAX derives products with `A.T` from the function.
+- Wrap code that JAX cannot trace, such as a compiled library, in
+  `jax.pure_callback`. JAX cannot derive `A.T` or a gradient from such code. For a
+  product with another matrix, `A @ B`, or `jax.vmap`, give `pure_callback` a
+  `vmap_method`.
+- JAX compiles the kernel again for a new function, as it does for new shapes. Define
+  the function once, not in each call. If it uses arrays that change, or large ones,
+  pass `jax.tree_util.Partial(function, arrays)`, where `function` takes the arrays
+  first.
+- The number of entries that the function takes must follow from the other inputs.
+
+The [conjugate gradient example](../examples/matrix_free.py) runs this way with
+1,000,000 unknowns.
+
 ## Execute a scalar program with JAX
 
 Install the `jax` extra, or run this example with `uv run --extra jax`.
