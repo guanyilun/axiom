@@ -284,6 +284,47 @@ The claim does not say that the solver converges: it can run out of steps, so lo
 tolerance matters. The [conjugate gradient example](../examples/matrix_free.py) works the
 same way.
 
+### Solve many systems at once
+
+The state can be a matrix with one system in each row. Here each row of `B` has its own
+weights in `W`, applied after a transform `F`:
+
+```python
+def fitted(F, W, B, tol, limit, result):
+    X, steps = result
+    return (steps >= limit) | (anp.sum((B - ((X @ F.T) * W) @ F) ** 2) <= tol)
+
+
+@ax.verified(ensures=fitted)
+def fit(
+    F: ax.Matrix["f", "t"],
+    W: ax.Matrix["d", "f"],
+    B: ax.Matrix["d", "t"],
+    tol: ax.Real,
+    limit: ax.Real,
+):
+    def running(state):
+        i, X, R = state
+        return (i < limit) & (anp.sum(R**2) > tol)
+
+    def step(state):
+        i, X, R = state
+        return i + 1, X + 0.1 * R, R - 0.1 * (((R @ F.T) * W) @ F)
+
+    i, X, R = lax.while_loop(running, step, (0, anp.zeros_like(B), B))
+    return X, i
+
+
+def remaining(state, F, W, B, tol, limit):
+    i, X, R = state
+    return R == B - ((X @ F.T) * W) @ F
+
+
+print(ax.verify(fit, invariant=remaining).status)  # PROVED
+```
+
+The loop stops when the squared residuals of all rows together are small.
+
 ### Rules for these loops
 
 - With several loops, `invariant=` takes a tuple with one entry per loop of either

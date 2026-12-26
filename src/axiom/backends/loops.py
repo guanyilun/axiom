@@ -544,12 +544,12 @@ def _attempt(chosen, text, conditional=(), tests=False) -> str:
     for name, (loop, *_) in zip(ends, conditional, strict=True):
         if any(map(while_loops.is_array, loop.states)):
             # What an array is at the end, entry by entry, also inside sums.
-            last += (
+            last = (
                 f" | (obtain ⟨⟨held, _⟩, past⟩ := {name}_end; (try dsimp only at *);"
                 " (try casesm* _ ∧ _);"
                 " (try simp only [sq] at past ⊢); (try simp only [sq, *] at past ⊢);"
-                f" first | (simp_all <;> done) | {grind})"
-            )
+                f" first | {grind} | (simp_all <;> done))"
+            ) + last
     domain = domain_tactic(ops.lemmas_for(text), text)
     defined = (
         f"((try dsimp only at *) <;> {fill}(try {_FORMS} at *) <;>"

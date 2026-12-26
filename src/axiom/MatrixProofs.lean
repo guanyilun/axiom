@@ -64,4 +64,8 @@ variable {M K : Type} [Fintype M] [Fintype K]
 theorem congruence {A : Matrix M M ℝ} (h : A.PosSemidef) (P : Matrix M K ℝ) :
     (Pᴴ * A * P).PosSemidef := h.conjTranspose_mul_mul_same P
 
+theorem injective_of_left_inverse [DecidableEq K] {G : Matrix K M ℝ} {P : Matrix M K ℝ}
+    (h : G * P = 1) : Function.Injective P.mulVec := fun x y hxy => by
+  simpa only [Matrix.mulVec_mulVec, h, Matrix.one_mulVec] using congrArg G.mulVec hxy
+
 end AxiomProof

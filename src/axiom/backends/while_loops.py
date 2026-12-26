@@ -189,7 +189,7 @@ def statement(name, loop: While, env, claims, measure, earlier, text) -> str:
     else:
         measures = [measure]
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
-    linear = ""
+    linear, products = "", ""
     if any(map(is_array, loop.states)):
         # Norms of a scaled array, then products with the next array.
         linear = """
@@ -197,10 +197,10 @@ def statement(name, loop: While, env, claims, measure, earlier, text) -> str:
           (try simp only [← Finset.sum_mul, ← Finset.mul_sum] at *) <;>
           first | linarith | (field_simp <;> linarith))"""
         if steps := linear_steps(text, grind, "*"):
-            linear += f"\n      | {steps}"
+            products = f"\n      | {steps}"
     close = f"""first
       | trivial
-      | assumption
+      | assumption{products}
       | linarith
       | positivity
       | {grind}
