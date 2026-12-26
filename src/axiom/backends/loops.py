@@ -48,6 +48,7 @@ from .lean import (
     function_proofs,
     imports_for,
     index_proofs,
+    linear_steps,
     loop_terms,
     matrix_proofs,
     reduction_proofs,
@@ -249,6 +250,15 @@ def _over_arrays(name, loop, env, claim, text) -> str:
         f"first | {close} | (simp (disch := ({side})) only [Finset.sum_range,"
         f" Finset.prod_range, AxiomLoop.get_lt, ← sq] at h ⊢ <;> {close})"
     )
+    linear = linear_steps(text, grind)
+    start = (
+        f"""
+    | (simp only [AxiomLoop.run_zero, AxiomMatrix.mulVec_zero] <;>
+        first | (intro i; simp) | {grind})"""
+        if linear
+        else ""
+    )
+    linear = f"\n    | {linear}" if linear else ""
     return f"""have {name} := AxiomLoop.run_induct (fun (k : ℕ) (s : {kind}) => {claim})
   {stop} {init} {step}
   (by
@@ -258,12 +268,12 @@ def _over_arrays(name, loop, env, claim, text) -> str:
     | (intro j _; rfl)
     | (simp [AxiomLoop.run_zero] <;> done)
     | (simp only [AxiomLoop.run_zero, Nat.cast_zero] <;> first | positivity | {grind})
-    | (simp_all [AxiomLoop.run_zero] <;> done))
+    | (simp_all [AxiomLoop.run_zero] <;> done){start})
   (by
     intro k hk s h
     try dsimp only at *
     try simp (disch := (intros; ring1)) only [{sums}, {_SUMS}] at h ⊢
-    (repeat' apply And.intro) <;> first
+    (repeat' apply And.intro) <;> first{linear}
     | (intro j hj
        have hjn : j < {stop} := by omega
        rcases Nat.lt_or_ge j k with hjk | hjk

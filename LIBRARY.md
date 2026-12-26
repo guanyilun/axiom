@@ -60,6 +60,7 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
   Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
+  Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
 ```
@@ -136,7 +137,7 @@ before applying a mathematical result to compiled code.
 | [Propose and check intermediate facts](docs/discovery.md#propose-intermediate-facts) | `Proof` |
 | [Inspect contract goals](docs/operators.md#inspect-contract-goals) | `Obligation`, `Report.obligations`, `Report.unsolved` |
 | [Verify and reuse proofs](docs/captured-programs.md) | `verify`, `Session`, `Report`, `PipelineReport` |
-| [Write predicate contracts](EXAMPLES.md#predicate-contracts) | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_entries`, `injective` |
+| [Write predicate contracts](EXAMPLES.md#predicate-contracts) | `Int`, `contract`, `verified`, `Component`, `equal`, `invertible`, `positive_definite`, `positive_semidefinite`, `positive_entries`, `injective` |
 | [Build linear expressions](docs/operators.md) | `Expr`, `Space`, `LinearOperator`, `vector`, `scalar`, `trace`, `identity`, `zero`, `diagonal`, `columns`, `inv`, `solve` |
 | [Evaluate and check exact certificates](docs/operators.md#certify-that-a-matrix-is-injective) | `evaluate`, `certify_injectivity`, `check_certificate` |
 | [Select a measured implementation](docs/jax.md#select-a-measured-implementation) | `optimize`, `Optimization`, `Trial` |

@@ -5,6 +5,7 @@ from functools import partial
 from itertools import product
 
 from .core import ONE, Entry, Int, Operator, Predicate, integer, substitute, walk
+from .core.operators import _partial_operations
 from .exact import evaluate
 
 
@@ -31,6 +32,13 @@ def positive_definite(a):
     return Predicate("posdef", (a,))
 
 
+def positive_semidefinite(a):
+    """Require a real symmetric square operator with x.T @ a @ x >= 0 for every x."""
+    if not isinstance(a, Operator) or a.domain != a.codomain:
+        raise TypeError("positive semidefiniteness requires a square operator")
+    return Predicate("possemidef", (a,))
+
+
 def positive_entries(weights):
     """Require each entry of a real column vector to be strictly positive."""
     if not isinstance(weights, Operator) or weights.domain != ONE:
@@ -43,6 +51,44 @@ def injective(a):
     if not isinstance(a, Operator):
         raise TypeError("injectivity requires an operator")
     return Predicate("injective", (a,))
+
+
+def _preconditions(requires, inputs):
+    """Preconditions whose inverses exist: an earlier one has to say so. Inverses
+    that are computed but do not occur in a condition need one that says so too."""
+    computed = []
+    outer = _partial_operations.get()
+    token = _partial_operations.set(computed)
+    try:
+        found = predicates(requires(*inputs))
+    finally:
+        _partial_operations.reset(token)
+    if outer is not None:
+        outer.extend(computed)
+    known = _total(found)
+    for p in computed:
+        if p.args[0] not in known:
+            raise _undefined(p.args[0])
+    return found
+
+
+def _undefined(operator):
+    return ValueError(
+        "preconditions must be total: state ax.invertible or"
+        f" ax.positive_definite of {operator} before its inverse"
+    )
+
+
+def _total(requires):
+    known = set()
+    for p in requires:
+        for x in walk(p):
+            inverts = isinstance(x, Operator) and x.op in ("inv", "solve")
+            if inverts and x.args[0] not in known:
+                raise _undefined(x.args[0])
+        if p.op in ("unit", "posdef"):
+            known.add(p.args[0])
+    return known
 
 
 def predicates(value):
@@ -91,10 +137,12 @@ class Contract:
                 return val(p.args[0]).det() != 0
             if p.op == "positive_entries":
                 return all(x > 0 for x in val(p.args[0]))
-            if p.op in ("posdef", "injective"):
+            if p.op in ("posdef", "possemidef", "injective"):
                 a = val(p.args[0])
                 if p.op == "injective":
                     return a.rank() == a.cols
+                if p.op == "possemidef":
+                    return a == a.T and a.is_positive_semidefinite is True
                 return a == a.T and a.is_positive_definite is True
             a, b = map(val, p.args)
             if p.op == "=":
@@ -136,7 +184,7 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
         raise TypeError("pass symbolic input variables")
     if len({x.name for x in variables}) != len(variables):
         raise ValueError("duplicate input name")
-    pre = () if requires is None else predicates(requires(*inputs))
+    pre = () if requires is None else _preconditions(requires, inputs)
     output = fn(*inputs)
     if not isinstance(output, (Operator, Entry)):
         integer(output)
@@ -152,14 +200,6 @@ def contract(fn, *inputs, ensures, requires=None, forall=()):
                 and x.op == "var"
             ) and x not in scope:
                 raise ValueError(f"undeclared input {x.name}")
-        if (
-            isinstance(root, Predicate)
-            and root in pre
-            and any(
-                isinstance(x, Operator) and x.op in ("inv", "solve") for x in walk(root)
-            )
-        ):
-            raise ValueError("preconditions must be total; inverse in precondition")
         for e in root.args if isinstance(root, Predicate) else (root,):
             if isinstance(e, Entry):
                 e = e.args[0]

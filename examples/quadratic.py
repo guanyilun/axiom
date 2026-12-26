@@ -1,6 +1,5 @@
 """Compare a quadratic form with its expansion under symmetry."""
 
-
 import axiom as ax
 
 

@@ -305,6 +305,10 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = jnp.diag(operands[0][:, 0])
             elif op == "scale_rows":
                 value = operands[0] * operands[1]
+            elif op == "scale":
+                value = operands[0][0, 0] * operands[1]
+            elif op == "number":
+                value = jnp.full((1, 1), step.literal, dtype=dtype)
             elif op == "scale_cols":
                 value = operands[0] * operands[1].T
             elif ops.get(op) is not None:

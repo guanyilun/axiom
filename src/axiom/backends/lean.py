@@ -534,6 +534,7 @@ _MATRIX_FORMS = ", ".join(
         "mul_smul_right",
         "smul_mul",
         "smul_mul_right",
+        "mulVec_zero",
         "mulVec_add",
         "mulVec_sub",
         "add_mulVec",
@@ -551,6 +552,18 @@ _MATRIX_SUMS = (
     " Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_sub_distrib,"
     " Finset.sum_neg_distrib"
 )
+
+
+def linear_steps(text: str, grind: str) -> str:
+    """Alternatives for a step that changes arrays inside products: the product
+    with the new array in terms of the products the hypothesis h is about."""
+    if "AxiomMatrix." not in text:
+        return ""
+    entries = "first | (intro i j) | (intro i) | skip"
+    return (
+        f"(simp only [{_MATRIX_FORMS}] at h ⊢ <;> ({entries}) <;>"
+        f" first | linarith | {grind})"
+    )
 
 
 def matrix_proofs(text: str) -> str:

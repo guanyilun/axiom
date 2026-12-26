@@ -77,7 +77,15 @@ For a symbolically sized real vector, use `ax.vector("x", space)`. The result
 is a linear expression with a fixed one-dimensional domain. For a quadratic
 form, `ax.scalar(x.T @ W @ x)` extracts a real value for comparison.
 `ax.positive_definite(W)` includes symmetry. `ax.injective(P)` requires full
-column rank. Both predicates support exact rational checks and Lean translation.
+column rank. `ax.positive_semidefinite(H)` allows `x.T @ H @ x` to be zero. These
+predicates support exact rational checks and Lean translation.
+
+A scalar times an operator is `2 * A`, `Fraction(1, 10) * A` or `ax.scalar(c) * A`.
+Floats are rejected, since `0.1` is not exactly one tenth. Compare a scalar with
+another or with an exact number, as in `ax.scalar(x.T @ H @ x) >= 0`.
+
+A precondition can use an inverse if an earlier one states `ax.invertible` or
+`ax.positive_definite` of the same operator.
 
 Use `ax.verify(fn, *inputs, forall=(competitor,))` with a decorated operator
 contract or an explicit postcondition. The postcondition receives the inputs,
@@ -100,6 +108,48 @@ for a source-backed `@ax.implements` comparison. Use an unannotated reference
 and source-backed named predicate functions. This path supports calls to
 other specifications. Calls to decorated implementations inside an operator
 source comparison are currently unsupported.
+
+### What Axiom proves by itself
+
+- **Equations.** Axiom expands products over sums and searches for a combination of
+  the premises that gives the claim. The premises can be equations, symmetry and
+  the defining equations of inverses.
+- **Definite operators and inverses.** Sums, positive multiples, inverses and
+  products `P.T @ M @ P` keep an operator definite or semidefinite, and a definite
+  operator has an inverse.
+- **Signs.** Quadratic forms of semidefinite operators are at least 0.
+
+```python
+import axiom as ax
+
+X, Y = ax.Space("X"), ax.Space("Y")
+P = ax.LinearOperator("P", X, Y)
+W = ax.LinearOperator("W", Y, Y)
+K = ax.LinearOperator("K", X, X)
+r = ax.vector("r", X)
+
+
+def form(P, W, K, r):
+    return ax.scalar(r.T @ ax.solve(P.T @ W @ P + K, r))
+
+
+report = ax.verify(
+    form,
+    P,
+    W,
+    K,
+    r,
+    requires=lambda P, W, K, r: (
+        ax.positive_semidefinite(W),
+        ax.positive_definite(K),
+    ),
+    ensures=lambda P, W, K, r, result: result >= 0,
+)
+print(report.status)  # PROVED
+```
+
+The search is bounded, so a claim that follows can still be `UNKNOWN`. Then prove
+it as a lemma in [your own library](lean-libraries.md).
 
 ### External operator contracts
 

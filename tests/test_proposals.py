@@ -5,7 +5,16 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import axiom as ax
-from examples.proof_proposal import A, b, recover
+from examples.proof_proposal import M, N, inverse
+
+X = ax.Space("X")
+A = ax.LinearOperator("A", X, X)
+b = ax.vector("b", X)
+
+
+@ax.theorem(requires=lambda A, b: ax.positive_definite(A))
+def recover(A, b):
+    return ax.equal(ax.inv(A) @ (A @ b), b)
 
 
 class Protocol(unittest.TestCase):
@@ -56,8 +65,7 @@ class Protocol(unittest.TestCase):
 class ProposalChecks(unittest.TestCase):
     def test_close_and_reuse(self):
         report = ax.verify(recover, A, b)
-        self.assertEqual(report.status, "UNKNOWN")
-        self.assertEqual([g.kind for g in report.unsolved], ["postcondition"])
+        self.assertEqual(report.status, "PROVED", report.diagnostics)
         proof = ax.Proof(report)
         wrong = proof.propose(ax.equal(A @ b, b))
         self.assertEqual(wrong.status, "UNKNOWN")
@@ -86,6 +94,16 @@ class ProposalChecks(unittest.TestCase):
         checked = selected.verify()
         self.assertEqual(checked.status, "PROVED", checked.diagnostics)
         self.assertIn("have h1 : IsUnit x0 := by", checked.source)
+
+    def test_needed_fact(self):
+        report = ax.verify(inverse)
+        self.assertEqual(report.status, "UNKNOWN")
+        self.assertEqual([g.kind for g in report.unsolved], ["postcondition"])
+        proof = ax.Proof(report)
+        step = proof.propose(ax.equal(N, ax.inv(M)))
+        self.assertEqual(step.status, "PROVED", step.diagnostics)
+        final = proof.check()
+        self.assertEqual(final.status, "PROVED", final.diagnostics)
 
     def test_forged_fact_and_partial_goal(self):
         i = ax.Int("i")

@@ -136,6 +136,7 @@ _OPERATORS = {
     "diagonal": "diagonal",
     "scale_rows": "scale_rows",
     "scale_cols": "scale_cols",
+    "scale": "scale",
 }
 
 
@@ -350,6 +351,9 @@ def lower(
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():
                 return append("entry", (emit(node.args[0], scope),))
+            case Operator(op="number"):
+                exact = Fraction(node.name)
+                return append("number", (), policy.literal(exact), exact)
             case Operator(op="id"):
                 return append("eye", (), size(node.domain))
             case Operator(op="zero"):

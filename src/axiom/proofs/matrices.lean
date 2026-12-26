@@ -93,6 +93,10 @@ theorem smul_mul_right (c : ℝ) (A : Fin m → Fin n → ℝ) (B : Fin n → Fi
   funext i j; simp only [mul, Finset.mul_sum]
   exact Finset.sum_congr rfl fun _ _ => by ring
 
+theorem mulVec_zero (A : Fin m → Fin n → ℝ) :
+    mulVec A (fun _ => 0) = fun _ => 0 := by
+  funext i; simp only [mulVec, MulZeroClass.mul_zero, Finset.sum_const_zero]
+
 theorem mulVec_add (A : Fin m → Fin n → ℝ) (x y : Fin n → ℝ) :
     mulVec A (fun i => x i + y i) = fun i => mulVec A x i + mulVec A y i := by
   funext i; simp only [mulVec, _root_.mul_add, Finset.sum_add_distrib]
