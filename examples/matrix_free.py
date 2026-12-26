@@ -9,32 +9,38 @@ import axiom.numpy as anp
 from axiom import lax
 
 
-def true_residual(A, b, steps, result):
-    x, r = result
-    return r == b - A @ x
+def solved(A, b, tol, limit, result):
+    """r is the residual, which is small unless the steps ran out."""
+    x, r, steps = result
+    small = anp.sum((b - A @ x) ** 2) <= tol * anp.sum(b**2)
+    return r == b - A @ x, (steps >= limit) | small
 
 
-@ax.verified(ensures=true_residual)
+@ax.verified(ensures=solved)
 def conjugate_gradients(
-    A: ax.Matrix["n", "n"], b: ax.Vector["n"], steps: ax.Vector["k"]
+    A: ax.Matrix["n", "n"], b: ax.Vector["n"], tol: ax.Real, limit: ax.Real
 ):
-    """The solution after one step per entry of steps, and its residual."""
+    """The solution, its residual and the number of steps."""
 
-    def body(i, state):
-        x, r, p = state
+    def running(state):
+        i, _, r, _ = state
+        return (i < limit) & (r @ r > tol * (b @ b))
+
+    def step(state):
+        i, x, r, p = state
         q = A @ p
         curvature, old = p @ q, r @ r
         size = anp.where(curvature > 0, old / anp.where(curvature > 0, curvature, 1), 0)
         after = r - size * q
         ratio = anp.where(old > 0, (after @ after) / anp.where(old > 0, old, 1), 0)
-        return x + size * p, after, after + ratio * p
+        return i + 1, x + size * p, after, after + ratio * p
 
-    x, r, _ = lax.fori_loop(0, steps.shape[0], body, (anp.zeros_like(b), b, b))
-    return x, r
+    i, x, r, _ = lax.while_loop(running, step, (0, anp.zeros_like(b), b, b))
+    return x, r, i
 
 
-def before_each_step(i, state, A, b, steps):
-    x, r, _ = state
+def before_each_step(state, A, b, tol, limit):
+    _, x, r, _ = state
     return r == b - A @ x
 
 
@@ -49,13 +55,13 @@ def main():
     import numpy as np
 
     kernel = ax.jit(conjugate_gradients, verify=True, invariant=before_each_step)
-    print("r = b - A x", kernel.proof.status)
+    print("Solved or out of steps:", kernel.proof.status)
 
     b = np.random.default_rng(0).standard_normal(1_000_000).astype(np.float32)
     print(ax.check_operator(neighbors, b, symmetric=True, semidefinite=True, rtol=1e-5))
-    x, r = kernel(neighbors, b, np.zeros(20, np.float32))
+    x, r, steps = kernel(neighbors, b, 1e-10, 100.0)
     # Equal in real numbers. Rounding makes r look smaller than the true residual.
-    print(f"Unknowns: {len(b)}")
+    print(f"Unknowns: {len(b)}, steps: {int(steps)}")
     print(f"Largest entry of r: {np.abs(r).max():.1e}")
     print(f"Largest entry of b - A x: {np.abs(b - neighbors(x)).max():.1e}")
 

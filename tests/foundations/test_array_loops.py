@@ -251,7 +251,7 @@ class ArrayLoops(Claims, unittest.TestCase):
             # The state must keep its shape.
             fill("s[0]", "x"),
             fill("s + 1", "0") + "[0]",
-            "lax.while_loop(lambda s: anp.sum(s) < 1, lambda s: s + 1, x)",
+            "lax.while_loop(lambda s: anp.sum(s) < 1, lambda s: anp.sum(s), x)",
             "lax.scan(lambda s, a: (s, x), 0, x)[1]",
             "anp.zeros_like(c)",
         ):

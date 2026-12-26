@@ -247,8 +247,9 @@ def _map_rows(fun, args, axes):
 def while_loop(cond_fun, body_fun, init_val):
     """The first of init_val, body_fun(init_val), ... where cond_fun fails.
 
-    As ``jax.lax.while_loop``. In a captured program the state is a real scalar
-    or a tuple of them, and the program is defined only if the loop stops.
+    As ``jax.lax.while_loop``. In a captured program the state is a real scalar,
+    an array with named sizes or a tuple of them, and the program is defined only
+    if the loop stops.
     """
     outer = _active.get()
     if outer is None or outer.closed:
@@ -282,23 +283,19 @@ def while_loop(cond_fun, body_fun, init_val):
     return final[0] if single else final
 
 
-def _states(outer, init, arrays=False):
+def _states(outer, init):
     """Whether a loop has one state, its start and the variables of its body."""
     single = not isinstance(init, (tuple, list))
     starts = tuple(map(outer.operand, (init,) if single else init))
-    check_states(starts, arrays)
+    check_states(starts)
     return single, starts, tuple(Var(f"s{k}", e.sort) for k, e in enumerate(starts))
 
 
-def check_states(starts, arrays):
-    """What a loop can carry: arrays only if it has an index."""
-    if not starts or any(
-        e.sort is not REAL and not (arrays and named(e.sort)) for e in starts
-    ):
+def check_states(starts):
+    """What a loop can carry."""
+    if not starts or any(e.sort is not REAL and not named(e.sort) for e in starts):
         raise TypeError(
             "a loop carries a real scalar, an array with named sizes or a tuple of them"
-            if arrays
-            else "a while_loop carries a real scalar or a tuple of them"
         )
 
 
@@ -313,7 +310,7 @@ def loop_index(stop) -> Below:
 
 def _loop(outer: _Tape, stop, body, init):
     """Record a loop of body(i, state) = (state, output per step)."""
-    single, starts, states = _states(outer, init, arrays=True)
+    single, starts, states = _states(outer, init)
     tape = _Tape(outer)
     index = Var("i", loop_index(stop))
     held = tuple(_Proxy(tape, s) for s in states)

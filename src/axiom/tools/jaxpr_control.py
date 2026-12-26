@@ -5,9 +5,10 @@
 index.
 """
 
+from dataclasses import replace
+
 from ..core import (
     BOOL,
-    REAL,
     Below,
     Cond,
     Constant,
@@ -191,11 +192,14 @@ def read_while(reader, eqn, args) -> list[Value]:
     if not isinstance(running, Value) or running.dtype != "bool":
         raise Unsupported("a loop whose last state is not a condition")
     init, states = _states(reader, carry)
-    if any(expr.sort is not REAL for expr in init):
-        raise Unsupported("a loop with a condition whose states are arrays")
     flag = Value(Var("running", running.expr.sort), (), (), "bool")
     (*after, again), bindings = _scope(reader, body, [*args[:constants], *states, flag])
     step = _step(reader, after)
+    # Each next state as the whole array, which its variable stands for.
+    after = [
+        replace(value, expr=reader.whole(value), axes=tuple(range(len(value.shape))))
+        for value in after
+    ]
     variables = [state.expr for state in states]
     condition = _condition(variables, after, again, bindings)
     # What JAX computes must be this predicate, of the first and of the next states.
@@ -208,13 +212,11 @@ def read_while(reader, eqn, args) -> list[Value]:
         raise Unsupported("a loop whose step uses its condition")
     return [
         *(
-            Value(
-                While(tuple(variables), condition, tuple(init), step, state),
-                (),
-                (),
-                reader.dtype,
+            replace(
+                state,
+                expr=While(tuple(variables), condition, tuple(init), step, state.expr),
             )
-            for state in variables
+            for state in states
         ),
         # Where the loop has stopped its condition is false.
         Value(Constant(False, BOOL), (), (), "bool"),

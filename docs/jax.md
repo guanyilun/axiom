@@ -110,7 +110,7 @@ linear, and has whatever else `requires=` says about `A`. Axiom does not prove t
 - The number of entries that the function takes must follow from the other inputs.
 
 The [conjugate gradient example](../examples/matrix_free.py) runs this way with
-1,000,000 unknowns.
+1,000,000 unknowns. It stops when the residual is small or the steps run out.
 
 ## Execute a scalar program with JAX
 

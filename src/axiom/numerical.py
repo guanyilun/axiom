@@ -235,7 +235,8 @@ def lower(
         inside = node.step.free_variables | node.output.free_variables
         outer = frozenset((id(v), scope[v]) for v in inside if v in scope)
         each = id(node.output) if node.each else None
-        key = ("steps", id(node.step), each, stop, init, outer)
+        bound = tuple(map(id, (node.index, *node.states)))
+        key = ("steps", id(node.step), bound, each, stop, init, outer)
         if key not in memo:
             count = actual[node.stop.size] if isinstance(node.stop, Length) else None
             literal = (steps(node, scope), count)
@@ -253,7 +254,8 @@ def lower(
         init = tuple(emit(e, scope) for e in node.init)
         inside = node.condition.free_variables | node.step.free_variables
         outer = frozenset((id(v), scope[v]) for v in inside if v in scope)
-        key = ("while", id(node.condition), id(node.step), init, outer)
+        bound = tuple(map(id, node.states))
+        key = ("while", id(node.condition), id(node.step), bound, init, outer)
         if key not in memo:
             blocks = tuple(
                 block(e, node.states, scope) for e in (node.condition, node.step)

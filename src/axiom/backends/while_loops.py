@@ -11,6 +11,7 @@ from fractions import Fraction
 
 from .. import ops
 from ..core import (
+    REAL,
     Binary,
     Cond,
     Constant,
@@ -25,7 +26,7 @@ from ..core import (
     rebuild,
     substitute,
 )
-from .lean import _grind, _term, state_terms, while_terms
+from .lean import _grind, _term, linear_steps, state_terms, while_terms
 
 _INTEGER = "AxiomLoop.IsInt"
 
@@ -188,6 +189,15 @@ def statement(name, loop: While, env, claims, measure, earlier, text) -> str:
     else:
         measures = [measure]
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
+    linear = ""
+    if any(map(is_array, loop.states)):
+        # Norms of a scaled array, then products with the next array.
+        linear = """
+      | ((try ring_nf at *) <;>
+          (try simp only [← Finset.sum_mul, ← Finset.mul_sum] at *) <;>
+          first | linarith | (field_simp <;> linarith))"""
+        if steps := linear_steps(text, grind, "*"):
+            linear += f"\n      | {steps}"
     close = f"""first
       | trivial
       | assumption
@@ -198,7 +208,7 @@ def statement(name, loop: While, env, claims, measure, earlier, text) -> str:
       | (field_simp at * <;> first | linarith | nlinarith)
       | nlinarith
       | (split_ifs at * <;> first | linarith | nlinarith)
-      | (simp_all <;> done)"""
+      | (simp_all <;> done){linear}"""
     stops = "".join(
         f"""
   | refine AxiomLoop.stops_measure (fun (s : {kind}) => {on_states(*m)}) {name} ?_
@@ -224,6 +234,10 @@ have {name}_stops : AxiomLoop.Stops {condition} {init} {step} := by
   first{stops}
 have {name}_end := AxiomLoop.final_spec {name}_stops {name}{ends}
 have {name}_skip := AxiomLoop.final_init (c := {condition}) (init := {init}) (f := {step})"""
+
+
+def is_array(state: Var) -> bool:
+    return state.sort is not REAL
 
 
 def _tuple(proofs) -> str:
