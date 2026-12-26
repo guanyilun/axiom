@@ -7,6 +7,7 @@ import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 
 import sympy as sp
@@ -16,7 +17,7 @@ import axiom.numpy as anp
 from axiom import lax
 from axiom.core import ONE
 from axiom.lean import matrix_library
-from axiom.operator_algebra import Premise, combination
+from axiom.operator_algebra import Premise, combination, tactics
 
 X, Y = ax.Space("X"), ax.Space("Y")
 A, B, H, K = (ax.LinearOperator(n, X, X) for n in ("A", "B", "H", "K"))
@@ -92,6 +93,26 @@ TRUE = {
         (semidefinite(H), definite(K)),
         lambda r: r >= 0,
     ),
+    "gap": (
+        ax.scalar(x.T @ y),
+        (equal(ax.scalar(x.T @ y), ax.scalar(x.T @ z + y.T @ K @ y)), definite(K)),
+        lambda r: ax.scalar(x.T @ z) <= r,
+    ),
+    "equal_entries": (
+        x @ (y.T @ z),
+        (equal(ax.scalar(y.T @ z), ax.scalar(y.T @ x)),),
+        lambda r: equal(r, x @ (y.T @ x)),
+    ),
+    "gap_in_goal": (
+        ax.scalar(x.T @ y + x.T @ H @ x),
+        (semidefinite(H),),
+        lambda r: r >= ax.scalar(y.T @ x),
+    ),
+    "transitive": (
+        ax.scalar(x.T @ y),
+        (ax.scalar(x.T @ y) <= ax.scalar(x.T @ z), ax.scalar(z.T @ x) < 1),
+        lambda r: r <= 1,
+    ),
     "transposed_number": (
         ax.scalar(x.T @ A @ y),
         (),
@@ -136,6 +157,16 @@ FALSE = {
         definite,
     ),
     "negative_scale": (-1 * A, (definite(A),), semidefinite),
+    "gap_sign": (
+        ax.scalar(x.T @ y),
+        (equal(ax.scalar(x.T @ y), ax.scalar(x.T @ z + y.T @ K @ y)), definite(K)),
+        lambda r: r <= ax.scalar(x.T @ z),
+    ),
+    "unordered": (
+        ax.scalar(x.T @ y),
+        (ax.scalar(x.T @ y) <= ax.scalar(x.T @ z), ax.scalar(y.T @ z) <= 1),
+        lambda r: r <= 1,
+    ),
     "negative": (
         ax.scalar(x.T @ (H - K) @ x),
         (semidefinite(H), definite(K)),
@@ -211,6 +242,17 @@ class Search(unittest.TestCase):
         # A @ H @ A = H @ A @ H has no finite completion of short products.
         premises = [Premise(A @ H @ A, H @ A @ H, "")]
         self.assertIsNone(combination(A @ H, B, premises))
+
+    def test_long_proofs(self):
+        # Each sum doubles the proof. The comparison needs none of them.
+        sums = [ax.LinearOperator(f"S{i}", X, X) for i in range(41)]
+        facts = [semidefinite(sums[0])]
+        facts += [equal(b, a + a) for a, b in pairwise(sums)]
+        facts += [ax.scalar(x.T @ y) <= ax.scalar(x.T @ z)]
+        names = {p: f"h{i}" for i, p in enumerate(facts)}
+        self.assertEqual(tactics(names, [semidefinite(sums[-1])], str), [])
+        goal = ax.scalar(y.T @ x) <= ax.scalar(x.T @ z)
+        self.assertEqual(len(tactics(names, [goal], str)), 1)
 
     def test_large_expressions(self):
         sums, products = A, A + H

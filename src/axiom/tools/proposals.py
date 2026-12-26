@@ -15,8 +15,9 @@ from ..contracts import (
     positive_semidefinite,
 )
 from ..core import Operator, diagonal, kind_of, shape_of, solve, sort_of, walk, zero
-from ..lean import Report, check_contract
+from ..lean import Report
 from ..libraries import LeanLibrary, environment
+from ..packages import prove
 
 # The protocol accepts data only. Argument indices refer to the captured graph.
 _OPERATIONS = {
@@ -188,6 +189,9 @@ class Proof(_PredicateContext):
         lib = LeanLibrary(previous.project, previous.imports)
         return environment([lib], previous.theorems)
 
+    def _prove(self, claim):
+        return prove(claim, self._report._lemmas, self._environment(), self._facts)
+
     def propose(self, proposal) -> Report:
         """Check one fact. Failed attempts leave the accepted facts unchanged."""
         try:
@@ -200,7 +204,7 @@ class Proof(_PredicateContext):
         except (TypeError, ValueError) as exc:
             return Report("UNSUPPORTED", "", str(exc))
         step = replace(step, requires=self._target.requires)
-        result = check_contract(step, derived=self._facts, env=self._environment())
+        result = self._prove(step)
         if result.status == "PROVED":
             additions = [p for p in step.defined if p not in step.requires]
             self._facts = tuple(dict.fromkeys((*self._facts, *additions, claim)))
@@ -208,9 +212,7 @@ class Proof(_PredicateContext):
 
     def check(self) -> Report:
         """Reprove all accepted facts and the target in a single Lean theorem."""
-        self._report = check_contract(
-            self._target, derived=self._facts, env=self._environment()
-        )
+        self._report = self._prove(self._target)
         return self._report
 
     def register_rewrite(self, name, *, direction="forward"):

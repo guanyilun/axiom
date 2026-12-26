@@ -14,8 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import combinations, islice
 
-from .core import INT, ONE, Entry, Operator, Predicate, identity, walk
+from .core import INT, ONE, Entry, Operator, Predicate, identity, walk, zero
 
 # Bounds on the search. Completion need not end for products that do not commute.
 _RULES = 80
@@ -23,6 +24,8 @@ _LENGTH = 12
 _STEPS = 4000
 _TERMS = 2000
 _BITS = 4000
+_GAPS = 40
+_PROOF = 100_000
 
 # A factor is an operator that is no sum or product, and whether it is transposed.
 # A monomial is the scalars and the factors of one product.
@@ -83,7 +86,8 @@ def polynomial(expr: Operator) -> dict:
         inverse = Operator("inv", (a,), a.codomain, a.domain)
         return _product({((), ((inverse, False),)): Fraction(1)}, polynomial(b))
     if op == "number":
-        return {((), ()): Fraction(expr.name)}
+        value = Fraction(expr.name)
+        return {((), ()): value} if value else {}
     if op == "scale":
         weight, a = expr.args
         if weight.op == "number":
@@ -239,18 +243,33 @@ def _merged(proof):
 
 def combination(left: Operator, right: Operator, premises) -> list[Multiple] | None:
     """Multiples of the premises that add up to left = right, if found."""
+    found = first_combination([(left, right)], premises)
+    return found and found[1]
+
+
+def first_combination(equations, premises) -> tuple[int, list[Multiple]] | None:
+    """The first of several equations that follows from the premises, and how."""
     found = None
 
     def proved():
         nonlocal found
-        rest, proof = search.reduce(goal)
-        found = None if rest else _scaled(proof, -1)
-        return found is not None
+        for i, goal in goals.items():
+            rest, proof = search.reduce(goal)
+            if not rest:
+                found = i, _scaled(proof, -1)
+                return True
+        return False
 
+    goals = {}
+    for i, (left, right) in enumerate(equations):
+        try:
+            goal = polynomial(left)
+            for key, value in polynomial(right).items():
+                _add(goal, key, -value)
+            goals[i] = goal
+        except _TooLong:
+            continue
     try:
-        goal = polynomial(left)
-        for key, value in polynomial(right).items():
-            _add(goal, key, -value)
         search = _Search(premises)
         search.complete(proved)
     except _TooLong:
@@ -258,7 +277,7 @@ def combination(left: Operator, right: Operator, premises) -> list[Multiple] | N
     if found and any(
         max(abs(m.coefficient.numerator), m.coefficient.denominator).bit_length()
         > _BITS
-        for m in found
+        for m in found[1]
     ):
         return None
     return found
@@ -316,7 +335,10 @@ class Signs:
         if key not in self.found:
             # An equation can lead back to the same operator.
             self.found[key] = None
-            self.found[key] = rule(expr) or self.through_equations(rule, expr)
+            proof = rule(expr) or self.through_equations(rule, expr)
+            # Proofs that repeat their parts can double in size with every step.
+            if proof and len(proof) <= _PROOF:
+                self.found[key] = proof
         return self.found[key]
 
     def through_equations(self, rule, expr):
@@ -455,13 +477,17 @@ _EXPAND = (
 IMPORTS = "import Mathlib.Tactic.LinearCombination\nimport Mathlib.Tactic.Module\n"
 
 
-def _equations(facts, signs, roots):
+def _equations(facts, signs, roots, emit):
     """The premises that are equations, also those about inverses and symmetry,
     with their transposes."""
     found = []
     for p, proof in facts.items():
         if p.op == "=" and all(isinstance(a, Operator) for a in p.args):
             found.append(Premise(*p.args, proof))
+        if p.op == "=" and all(isinstance(a, Entry) for a in p.args):
+            left, right = (a.args[0] for a in p.args)
+            sides = f"(A := {emit(left)}) (B := {emit(right)})"
+            found.append(Premise(left, right, f"(AxiomProof.of_entry {sides} {proof})"))
         if p.op in ("posdef", "possemidef"):
             a = p.args[0]
             found.append(
@@ -507,16 +533,20 @@ def tactics(facts: dict, goals, emit) -> list[str]:
     signs = Signs(facts, emit)
     found = []
     for goal in goals:
-        proof = None
+        proof = facts.get(goal)
         match goal.op:
+            case _ if proof:
+                pass
             case "unit":
                 proof = signs.unit(goal.args[0])
             case "posdef":
                 proof = signs.definite(goal.args[0])
             case "possemidef":
                 proof = signs.semidefinite(goal.args[0])
-            case "≤" if goal.args[0] == _ZERO:
-                proof = signs.nonnegative(goal.args[1].args[0])
+            case "≤" if all(isinstance(a, Entry) for a in goal.args):
+                if goal.args[0] == _ZERO:
+                    proof = signs.nonnegative(goal.args[1].args[0])
+                proof = proof or _order(goal, facts, signs, emit)
             case "=" if not any(type(a) is int or a.sort == INT for a in goal.args):
                 found += _equation(goal, facts, signs, emit)
         if proof:
@@ -531,11 +561,16 @@ def _equation(goal, facts, signs, emit):
         # Equal 1 by 1 operators have equal entries.
         left, right = left.args[0], right.args[0]
         lead = "refine congrArg (fun Z : Matrix (Fin 1) (Fin 1) ℝ => Z 0 0) ?_; "
-    premises = _equations(facts, signs, (goal, *facts))
+    premises = _equations(facts, signs, (goal, *facts), emit)
     premises += _numbers((left, right), emit)
     found = combination(left, right, premises)
     if found is None:
         return []
+    return [f"({lead}{_combined(found, premises, emit)})"]
+
+
+def _combined(found, premises, emit):
+    """The tactic that adds up the multiples."""
     terms = []
     for m in found:
         proof = premises[m.premise].proof
@@ -551,5 +586,57 @@ def _equation(goal, facts, signs, emit):
         terms.append(f"({weight}) • {proof}")
     expand = f"(try simp only [{_EXPAND}]) <;> module"
     if not terms:
-        return [f"({lead}({expand}))"]
-    return [f"({lead}linear_combination (norm := ({expand})) {' + '.join(terms)})"]
+        return f"({expand})"
+    return f"linear_combination (norm := ({expand})) {' + '.join(terms)}"
+
+
+def _order(goal, facts, signs, emit) -> str | None:
+    """a ≤ b, when b = a + gap for a gap that is at least 0."""
+    small, large = (a.args[0] for a in goal.args)
+    gaps = _gaps(goal, facts, signs, emit)
+    premises = _equations(facts, signs, (goal, *facts), emit)
+    premises += _numbers((small, large, *gaps), emit)
+    sums = [(large, small + gap) for gap in gaps]
+    found = first_combination(sums, premises)
+    if found is None:
+        return None
+    i, multiples = found
+    gap, sign = list(gaps.items())[i]
+    sides = f"(A := {emit(small)}) (B := {emit(large)}) (G := {emit(gap)})"
+    equation = f"(by {_combined(multiples, premises, emit)})"
+    return f"(AxiomProof.le_of_gap {sides} {equation} {sign})"
+
+
+def _gaps(goal, facts, signs, emit) -> dict:
+    """Scalars that are at least 0, with proofs: parts of the sums in the goal and
+    in the known equations, and the gaps in known inequalities."""
+    found = {zero(ONE, ONE): "le_rfl"}
+    known = {}
+    for p, proof in ((goal, None), *facts.items()):
+        if p.op not in ("=", "≤", "<") or not all(
+            isinstance(a, (Entry, Operator)) for a in p.args
+        ):
+            continue
+        sides = [a.args[0] if isinstance(a, Entry) else a for a in p.args]
+        if any((e.domain, e.codomain) != (ONE, ONE) for e in sides):
+            continue
+        for part in dict.fromkeys(x for e in sides for x in _parts(e)):
+            if part not in found and (sign := signs.nonnegative(part)):
+                found[part] = sign
+        if proof and p.op != "=":
+            a, b = sides
+            rule = "gap_nonneg" if p.op == "≤" else "gap_pos_nonneg"
+            types = f"(A := {emit(a)}) (B := {emit(b)})"
+            known[b - a] = f"(AxiomProof.{rule} {types} {proof})"
+    found.update(known)
+    for (a, p), (b, q) in islice(combinations(known.items(), 2), _GAPS):
+        found[a + b] = f"(add_nonneg {p} {q})"
+    return found
+
+
+def _parts(expr):
+    """A sum and the parts it is a sum of."""
+    yield expr
+    if expr.op in ("add", "sub"):
+        for a in expr.args:
+            yield from _parts(a)

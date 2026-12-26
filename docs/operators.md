@@ -8,6 +8,7 @@ inverses and solves, which array programs do not have.
 |---|---|
 | Find a counterexample, or conditions under which a claim holds | [Search for properties](discovery.md) |
 | Rewrite an expression with a proved equality | [Rewrites](rewrites.md) |
+| Add lemmas for your field | [Packages](packages.md) |
 | Use a theorem from mathlib or your own library | [Lean libraries](lean-libraries.md) |
 
 ## Capture a program
@@ -118,6 +119,8 @@ source comparison are currently unsupported.
   products `P.T @ M @ P` keep an operator definite or semidefinite, and a definite
   operator has an inverse.
 - **Signs.** Quadratic forms of semidefinite operators are at least 0.
+- **Comparisons.** `a <= b` holds if `b` is `a` plus something that is at least 0.
+  Axiom looks for it among the parts of the claim and the assumptions.
 
 ```python
 import axiom as ax
@@ -148,8 +151,8 @@ report = ax.verify(
 print(report.status)  # PROVED
 ```
 
-The search is bounded, so a claim that follows can still be `UNKNOWN`. Then prove
-it as a lemma in [your own library](lean-libraries.md).
+The search is bounded, so a claim that follows can still be `UNKNOWN`. Then state
+the missing fact as a lemma in [a package](packages.md).
 
 ### External operator contracts
 

@@ -20,6 +20,7 @@ Then go to the page for your task:
 | Reason about matrices of any dimension, inverses and solves | [Linear operators](docs/operators.md) |
 | Search for counterexamples and conditions | [Discovery](docs/discovery.md) |
 | Rewrite programs with proved equalities | [Rewrites](docs/rewrites.md) |
+| Add lemmas for your field | [Packages](docs/packages.md) |
 | Use theorems from mathlib or your own library | [Lean libraries](docs/lean-libraries.md) |
 | Save a proof so that others can check it | [Evidence](docs/evidence.md) |
 
@@ -130,6 +131,7 @@ before applying a mathematical result to compiled code.
 | [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`, `vmap` |
 | [Capture and query a program](docs/operators.md#capture-a-program) | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
 | [Discover and refine properties](docs/discovery.md) | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |
+| [Add lemmas for your field](docs/packages.md) | `Package`, `Lemma`, `Report.lemmas` |
 | [Import and bind Lean theorems](docs/lean-libraries.md) | `LeanLibrary`, `LeanTheorem`, `LeanEnvironment`, `Report.environment` |
 | [Declare external operator contracts](docs/operators.md#external-operator-contracts) | `primitive`, `ExternalLaw`, `Report.external_laws` |
 | [Inspect expressions](docs/rewrites.md#interpret-an-expression-graph) | `Term`, `Sort`, `sort_of`, `walk`, `fold`, `substitute` |

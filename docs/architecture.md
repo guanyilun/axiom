@@ -52,6 +52,9 @@ A new node belongs in the core only if it cannot be built from existing nodes
 and is needed to say what a program means, what is claimed about it, or how
 programs combine. For example, `zeros_like` is a composite, not a node.
 
+The same holds for facts. Axiom keeps those that can be stated without naming a
+method or a use. Others belong in a [package](packages.md) outside it.
+
 ## What passes between modules
 
 | Interface | Responsibility |

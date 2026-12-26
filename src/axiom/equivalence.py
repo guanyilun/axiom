@@ -13,6 +13,8 @@ from .helpers import helper
 from .hints import NO_HINTS
 from .interpret import Context, conditions, evaluate
 from .lean import Obligation, Report, describe, run_lean
+from .libraries import environment
+from .packages import prove
 from .program import Program
 from .series import Series
 
@@ -467,7 +469,9 @@ def source_claim(fn, ref, inputs=()) -> SourceClaim:
     return claim
 
 
-def verify_equivalence(fn, inputs, ref, cache=None, *, forall=(), hints=NO_HINTS):
+def verify_equivalence(
+    fn, inputs, ref, cache=None, *, forall=(), hints=NO_HINTS, lemmas=()
+):
     if not getattr(ref, "__axiom_spec__", False):
         raise TypeError("against must reference an @ax.spec function")
     if hints:
@@ -484,6 +488,9 @@ def verify_equivalence(fn, inputs, ref, cache=None, *, forall=(), hints=NO_HINTS
             source = c.lean()
         except (ValueError, TypeError, OSError, SyntaxError) as e:
             return Report("UNSUPPORTED", "", str(e), scope="source_equivalence")
+        if lemmas:
+            env = environment([s.proof.library for s in lemmas if s.proof], ())
+            return prove(c, lemmas, env)
         if cache is not None and source in cache:
             return describe(c, replace(cache[source], reused=True))
         proof = run_lean(source, "program")

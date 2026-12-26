@@ -31,6 +31,7 @@ class Proof:
     external: bool
     laws: tuple[ExternalLaw, ...]
     binding: LeanTheorem | None
+    lemmas: tuple = ()
 
 
 def trace_graph(root, inputs, requires, ensures, forall, context):
@@ -194,6 +195,7 @@ def trace_graph(root, inputs, requires, ensures, forall, context):
                 component.external and component.proof is None,
                 tuple(laws),
                 component.proof,
+                component.lemmas,
             )
         )
         return len(proofs) - 1

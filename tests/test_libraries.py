@@ -152,6 +152,68 @@ class Bindings(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             ax.verify(program, ensures=orthogonal, libraries=[self.library])
 
+    def test_package(self):
+        self.compile_module(
+            "import Mathlib.LinearAlgebra.Matrix.PosDef\n"
+            "import Mathlib.Algebra.Order.Star.Real\nopen Matrix\n"
+            "theorem TransformLaws.vanishes {m n : ℕ} (A : Matrix (Fin m) (Fin n) ℝ)\n"
+            "    (h : Aᴴ * A = 0) : A = 0 := Matrix.conjTranspose_mul_self_eq_zero.mp h\n"
+        )
+        package = ax.Package("norms")
+
+        @package.lemma(S, proof=self.library.theorem("TransformLaws.vanishes"))
+        def vanishes(S):
+            return ax.Lemma(
+                requires=ax.equal(S.T @ S, ax.zero(S.domain, S.domain)),
+                ensures=ax.equal(S, ax.zero(S.domain, S.codomain)),
+            )
+
+        self.assertEqual(package.verify()["vanishes"].status, "PROVED")
+
+        def square_is_zero(S, B, c):
+            A = S @ B
+            return ax.equal(A.T @ A, ax.zero(B.domain, B.domain))
+
+        def is_zero(S, B, c, result):
+            return ax.equal(result, ax.zero(result.domain, result.codomain))
+
+        def value(S, B, c):
+            return S @ (B @ c)
+
+        claim = {"requires": square_is_zero, "ensures": is_zero}
+        for fn in (value, ax.verified(value)):
+            self.assertEqual(ax.verify(fn, S, B, c, **claim).status, "UNKNOWN")
+            report = ax.verify(fn, S, B, c, using=[package], **claim)
+            self.assertEqual(report.status, "PROVED", report.diagnostics[:600])
+            self.assertEqual(report.lemmas, ("norms.vanishes",))
+            self.assertEqual(report.environment.imports, (MODULE,))
+
+        # The lemma also proves the condition of a call, and a proposed fact.
+        @ax.verified(
+            requires=lambda A: ax.equal(A, ax.zero(A.domain, A.codomain)),
+            ensures=lambda A, result: ax.equal(result, A),
+        )
+        def only_zero(A):
+            return A
+
+        @ax.verified(
+            requires=lambda S: ax.equal(S.T @ S, ax.zero(S.domain, S.domain)),
+            ensures=lambda S, result: ax.equal(result, S),
+        )
+        def caller(S):
+            return only_zero(S)
+
+        self.assertEqual(ax.verify(caller, S).status, "UNKNOWN")
+        report = ax.verify(caller, S, using=[package])
+        self.assertEqual(report.status, "PROVED", report.diagnostics[:600])
+
+        # The named theorem has to prove the lemma, even an obvious one.
+        obvious = ax.Package("obvious")
+        proof = self.library.theorem("TransformLaws.vanishes")
+        obvious.lemma(S, proof=proof)(lambda S: ax.Lemma(ensures=ax.equal(S, S)))
+        (report,) = obvious.verify().values()
+        self.assertEqual(report.status, "UNKNOWN")
+
     def test_hint_and_witness(self):
         self.compile_module(SOURCE.read_text())
         with patch.dict(

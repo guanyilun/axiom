@@ -1,6 +1,7 @@
 """Weighted least squares map maker with an exact optimality contract."""
 
 import axiom as ax
+from examples.normal_equations import least_squares
 
 M = ax.Space("Map")
 D = ax.Space("Data")
@@ -24,7 +25,7 @@ def optimal(d, P, W, result, m):
     return objective(result, d, P, W) <= objective(m, d, P, W)
 
 
-@ax.verified(requires=admissible, ensures=optimal)
+@ax.verified(requires=admissible, ensures=optimal, using=[least_squares])
 def mapmaker(d, P, W):
     return ax.solve(P.T @ W @ P, P.T @ W @ d)
 
