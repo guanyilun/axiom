@@ -1,12 +1,13 @@
 """Render scalar and vector terms and their exact domains without assuming any proof goals."""
 
 import re
-from fractions import Fraction
 from importlib.resources import files
 
 from .. import ops
 from ..core import (
     BOOL,
+    COMPLEX,
+    NUMBERS,
     REAL,
     At,
     Below,
@@ -62,6 +63,21 @@ def size_text(size: int | str) -> str:
     return size if size == "n" else f"n_{size}" if isinstance(size, str) else str(size)
 
 
+_NUMBER = {REAL: "ℝ", COMPLEX: "ℂ"}
+# One complex number, or each entry of an array of them.
+_PARTS = {
+    "complex": "(Complex.ofReal {})",
+    "conj": "(starRingEnd ℂ {})",
+    "real_part": "(Complex.re {})",
+    "imag_part": "(Complex.im {})",
+}
+
+
+def _literal(value, number: str) -> str:
+    text = f"({value.numerator} : {number})"
+    return text if value.denominator == 1 else f"({text} / {value.denominator})"
+
+
 def _is_array(sort) -> bool:
     return named(sort) or (
         isinstance(sort, Mask) and all(isinstance(d, str) for d in shape_of(sort))
@@ -69,13 +85,13 @@ def _is_array(sort) -> bool:
 
 
 def _sort(sort):
-    if sort is REAL:
-        return "ℝ"
+    if sort in NUMBERS:
+        return _NUMBER[sort]
     if sort is BOOL:
         return "Prop"
     if _is_array(sort):
         axes = " → ".join(f"Fin {size_text(d)}" for d in shape_of(sort))
-        return f"{axes} → {'Prop' if isinstance(sort, Mask) else 'ℝ'}"
+        return f"{axes} → {'Prop' if isinstance(sort, Mask) else _NUMBER[sort.entry]}"
     if isinstance(sort, Below):
         return "ℕ"
     if isinstance(sort, Product):
@@ -217,9 +233,9 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         return f"(({child(arg)}) {'i j'[: 2 * len(shape_of(arg.sort)) - 1]})"
 
     def new_row(node):
-        """What an update stores: a real stored in a row is each of its entries."""
+        """What an update stores: a number stored in a row is each of its entries."""
         new = child(node.value)
-        row = isinstance(node.arg.sort, Matrix) and node.value.sort is REAL
+        row = isinstance(node.arg.sort, Matrix) and node.value.sort in NUMBERS
         return f"(fun _ => {new})" if row else new
 
     match node:
@@ -231,9 +247,13 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Constant():
             if node.sort is BOOL:
                 return "True" if node.value else "False"
-            q = Fraction(node.value)
-            literal = f"({q.numerator} : ℝ)"
-            return literal if q.denominator == 1 else f"({literal} / {q.denominator})"
+            if node.sort is REAL:
+                return _literal(node.value, "ℝ")
+            real, imaginary = (_literal(part, "ℂ") for part in node.value)
+            if not node.value[1]:
+                return real
+            unit = f"({imaginary} * Complex.I)"
+            return f"({real} + {unit})" if node.value[0] else unit
         case Let():
             name = f"v{depth}"
             value = child(node.value)
@@ -257,6 +277,9 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({', '.join(map(child, node.items))})"
         case Unary(op="real"):
             return f"({child(node.arg)} : ℝ)"
+        case Unary(op=op) if op in _PARTS:
+            part = _PARTS[op].format(entry(node.arg))
+            return _entries(node.sort, part) if named(node.sort) else part
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
         case Length():
@@ -296,7 +319,7 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return _entries(node.sort, f"¬ {entry(node.arg)}")
         case Unary(op="not"):
             return f"(¬ {child(node.arg)})"
-        case Pointwise() if node.sort is REAL:
+        case Pointwise() if node.sort in NUMBERS:
             return ops.get(node.name).lean_text(*map(child, node.args))
         case Pointwise() if named(node.sort):
             text = ops.get(node.name).lean_text(*map(entry, node.args))
@@ -372,10 +395,10 @@ def binders(parameters):
 def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Generate a pair of definitions for use inside a caller-owned Lean namespace."""
     if any(
-        not isinstance(p, Var) or (p.sort is not REAL and not named(p.sort))
+        not isinstance(p, Var) or (p.sort not in NUMBERS and not named(p.sort))
         for p in parameters
     ):
-        raise TypeError("expected real scalar or vector parameters")
+        raise TypeError("expected numbers or arrays as parameters")
     env = {p: f"x{i}" for i, p in enumerate(parameters)}
     if len(env) != len(parameters):
         raise ValueError("parameters must have distinct identities")
@@ -493,6 +516,14 @@ def domain_tactic(lemmas=(), text="") -> str:
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
         " ((Nat.cast_pos (α := ℝ)).mp (by assumption)))"
     )
+    # A complex number is not zero if one of its parts is not.
+    nonzero = (
+        " | (intros; intro hz; have hre := congrArg Complex.re hz;"
+        f" have him := congrArg Complex.im hz; simp only [{_COMPLEX_FORMS}] at hre him;"
+        " first | linarith | nlinarith | grind)"
+        if "ℂ" in text
+        else ""
+    )
     # The same for each row of vmap.
     rows = f" | (intro _; {positive})" if "(∀ m" in text else ""
     return (
@@ -503,6 +534,7 @@ def domain_tactic(lemmas=(), text="") -> str:
         # A sum of positive terms over Fin n is positive when 0 < n holds.
         f" | ({positive}){rows}"
         " | (simp_all <;> grind) | grind"
+        f"{nonzero}"
         " | ((try dsimp only at *); intros;"
         f" first | positivity | {_grind(lemmas)} | nlinarith){index_domain(text)})"
     )
@@ -565,10 +597,19 @@ _MATRIX_FORMS = ", ".join(
         "sub_weight_mul",
         "weight_smul_mul",
         "smul_weight_mul",
+        "mulVec_add_div",
+        "mul_add_div",
+        "add_div_mul",
+        "mulVec_sub_div",
+        "mul_sub_div",
+        "sub_div_mul",
+        "mulVec_smul_div",
+        "mul_smul_div",
+        "smul_div_mul",
     ]
 )
 # Entries that are zero, such as those of W * 0.
-_MATRIX_FORMS += ", MulZeroClass.mul_zero, MulZeroClass.zero_mul"
+_MATRIX_FORMS += ", MulZeroClass.mul_zero, MulZeroClass.zero_mul, zero_div"
 _MATRIX_SUMS = (
     "AxiomMatrix.mul, AxiomMatrix.mulVec, AxiomMatrix.T, Finset.sum_mul,"
     " Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_sub_distrib,"
@@ -583,6 +624,126 @@ _NONNEGATIVE = (
 )
 
 
+# Conversions to complex numbers and conjugates move to the entries of the inputs,
+# and real and imaginary parts become real expressions of the parts.
+_COMPLEX_FORMS = ", ".join(
+    [
+        *(
+            f"Complex.{name}"
+            for name in [
+                "ofReal_zero",
+                "ofReal_one",
+                "ofReal_ofNat",
+                "ofReal_natCast",
+                "ofReal_add",
+                "ofReal_sub",
+                "ofReal_neg",
+                "ofReal_mul",
+                "ofReal_div",
+                "ofReal_pow",
+                "ofReal_sum",
+                "conj_ofReal",
+                "conj_I",
+                "conj_natCast",
+                "conj_ofNat",
+                *(
+                    f"{name}_{part}"
+                    for part in ("re", "im")
+                    for name in [
+                        "zero",
+                        "one",
+                        "natCast",
+                        "add",
+                        "sub",
+                        "neg",
+                        "conj",
+                        "ofReal",
+                        "I",
+                    ]
+                ),
+                "re_ofNat",
+                "im_ofNat",
+                "re_sum",
+                "im_sum",
+                "re_ofReal_mul",
+                "im_ofReal_mul",
+                "mul_re",
+                "mul_im",
+                "div_ofReal_re",
+                "div_ofReal_im",
+            ]
+        ),
+        *(
+            f"AxiomComplex.{name}"
+            for name in [
+                *(f"T_{f}" for f in ("ofReal", "conj", "re", "im")),
+                *(
+                    f"{f}_{product}"
+                    for f in ("ofReal", "conj", "re", "im")
+                    for product in ("mulVec", "mul")
+                ),
+            ]
+        ),
+        *(
+            f"map_{name}"
+            for name in [
+                "zero",
+                "one",
+                "add",
+                "sub",
+                "neg",
+                "mul",
+                "div₀",
+                "pow",
+                "sum",
+            ]
+        ),
+        "RingHomCompTriple.comp_apply",
+        "RingHom.id_apply",
+        "MulZeroClass.mul_zero",
+        "MulZeroClass.zero_mul",
+        "add_zero",
+        "zero_add",
+        "sub_zero",
+        "zero_sub",
+    ]
+)
+
+
+def matrix_forms(text: str) -> str:
+    """The rules for products of the arrays in a program."""
+    return _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if "ℂ" in text else "")
+
+
+def complex_entries(text: str) -> str:
+    """Moves conversions and conjugates to the entries of arrays."""
+    if "ℂ" not in text:
+        return "skip"
+    return f"((try simp only [{_COMPLEX_FORMS}] at *); (try eta_reduce at *))"
+
+
+def complex_proofs(text: str, proofs: str) -> str:
+    """Equality alternatives for complex numbers: these proofs after moving
+    conversions and conjugates to the entries, and equal parts."""
+    if "ℂ" not in text:
+        return ""
+    entries = "first | (funext i j) | (intro i j) | (funext i) | (intro i) | skip"
+    ready = "(try dsimp only at *); (try refine if_pos ?_)"
+    push = complex_entries(text)
+    rest = " ".join(proofs.split())
+    return (
+        f" | ({ready}; ({entries}); {push}; first | done | rfl | ring1 | assumption"
+        f" | (field_simp <;> ring1) | positivity | {SUM_ALGEBRA}"
+        " | (refine Finset.sum_eq_zero fun i _ => ?_; ring1)"
+        " | (refine Finset.sum_nonneg fun i _ => ?_; (try ring_nf);"
+        f" (repeat' apply add_nonneg) <;> ({_NONNEGATIVE})))"
+        f" | ({ready}; ({entries}); split_ifs <;> {push} <;> first | done | ring1)"
+        f" | ({ready}; ({entries}); refine Complex.ext ?_ ?_ <;>"
+        f" (simp only [{_COMPLEX_FORMS}] <;> first | done | ring1 | linarith))"
+        f" | ({push}; first | done | rfl{rest})"
+    )
+
+
 def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
     """Alternatives for a step that changes arrays inside products: the product
     with the new array in terms of the products that what holds before it, h, is
@@ -590,8 +751,10 @@ def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
     if "AxiomMatrix." not in text:
         return ""
     entries = "first | (intro i j) | (intro i) | skip"
+    # A conversion inside a product leaves fun i => f i in place of f.
+    reduced = "(try eta_reduce at *) <;> " if "ℂ" in text else ""
     return (
-        f"(simp only [{_MATRIX_FORMS}] at {where} <;> ({entries}) <;>"
+        f"(simp only [{matrix_forms(text)}] at {where} <;> {reduced}({entries}) <;>"
         f" first | (simp <;> done) | linarith | {grind})"
     )
 
@@ -625,19 +788,17 @@ def matrix_proofs(text: str) -> str:
             " _root_.sub_mul, Finset.sum_add_distrib, Finset.sum_sub_distrib"
         )
         without = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
-        for forms in (
-            _MATRIX_FORMS,
-            f"{_MATRIX_FORMS}, {without}",
-            f"{_MATRIX_FORMS}, {across}",
-        ):
+        rules = matrix_forms(text)
+        reduced = "(try eta_reduce at *) <;> " if "ℂ" in text else ""
+        for forms in (rules, f"{rules}, {without}", f"{rules}, {across}"):
             proofs += (
-                f" | ({start}; (simp only [{forms}]) <;> ({entries}) <;>"
+                f" | ({start}; (simp only [{forms}]) <;> {reduced}({entries}) <;>"
                 f" (try simp only [AxiomMatrix.T_apply]) <;> ({match} | {SUM_ALGEBRA}"
                 f" | {ordered}))"
             )
         # A condition that products return an array, such as F.T @ F @ x == x.
         proofs += (
-            f" | ({start}; (simp only [{_MATRIX_FORMS}] at *); ({entries});"
+            f" | ({start}; (simp only [{rules}] at *); ({entries});"
             " first | (simp only [*] <;> done) | grind)"
         )
         # Sums over the entries of a product with weights: symmetry and signs.
@@ -789,6 +950,9 @@ REDUCTION_IMPORTS = (
 )
 
 
+COMPLEX_IMPORTS = ("Mathlib.Basic.Complex.BigOperators",)
+
+
 def imports_for(parameters):
     imports = IMPORTS
     if any(isinstance(p, Var) and named(p.sort) for p in parameters):
@@ -809,6 +973,8 @@ def with_function_imports(source: str) -> str:
     uses after its imports, each once, then Axiom's own definitions of the
     functions Mathlib lacks."""
     wanted = [*ops.imports_for(source)]
+    if "ℂ" in source:
+        wanted += COMPLEX_IMPORTS
     wanted += [m for t, m in TACTIC_IMPORTS.items() if re.search(rf"\b{t}", source)]
     extra = "".join(
         f"import {m}\n" for m in dict.fromkeys(wanted) if f"import {m}\n" not in source
@@ -825,6 +991,10 @@ def with_function_imports(source: str) -> str:
         if "loops" not in wanted and "namespace AxiomLoop" not in source:
             wanted.append("loops")
         wanted.append("indexing")
+    if "AxiomComplex." in source and "namespace AxiomComplex" not in source:
+        if "matrices" not in wanted and "namespace AxiomMatrix" not in source:
+            wanted.append("matrices")
+        wanted.append("complex")
     if "Finset.Iic" in source:
         module = "Mathlib.Order.Interval.Finset.Fin"
         if f"import {module}\n" not in source + extra:

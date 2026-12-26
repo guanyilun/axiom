@@ -11,7 +11,7 @@ Loops with a condition must also stop; see ``while_loops``.
 
 from .. import ops
 from ..core import (
-    REAL,
+    NUMBERS,
     At,
     Binary,
     Constant,
@@ -26,8 +26,8 @@ from ..core import (
     Tuple,
     Unary,
     Var,
-    Vector,
     While,
+    alike,
     named,
     rebuild,
     shape_of,
@@ -42,6 +42,8 @@ from .lean import (
     _term,
     binders,
     branch_proofs,
+    complex_entries,
+    complex_proofs,
     definitions,
     domain_tactic,
     entrywise_proofs,
@@ -136,7 +138,7 @@ class _NoPrefix(Exception):
 
 def _entry(expr: Expr, index: Var, stop: Var) -> Expr:
     """The entry of an elementwise expression at an index."""
-    if expr.sort is REAL:
+    if expr.sort in NUMBERS:
         return _cut(expr, stop) if _reads(expr, stop) else expr
     if isinstance(expr, Var):
         return At(expr, index)
@@ -162,26 +164,27 @@ def _cut(expr: Expr, stop: Var) -> Expr:
         return expr
     match expr:
         case Unary(op="sum") | Binary(op="matmul"):
-            j, total = Var("j", stop.sort), Var("total", REAL)
+            j, total = Var("j", stop.sort), Var("total", expr.sort)
             if isinstance(expr, Unary):
                 if shape_of(expr.arg.sort)[0] != size:
                     raise _NoPrefix
                 entry = _entry(expr.arg, j, stop)
-                entry = entry if entry.sort is REAL else Unary("sum", entry)
+                entry = entry if entry.sort in NUMBERS else Unary("sum", entry)
             else:
-                if expr.left.sort != Vector(size):
+                if shape_of(expr.left.sort) != (size,):
                     raise _NoPrefix
                 entry = Binary(
                     "mul", _entry(expr.left, j, stop), _entry(expr.right, j, stop)
                 )
             step = Binary("add", total, entry)
-            return Loop(j, (total,), stop, (Constant(0),), step, total)
+            zero, _ = alike(Constant(0), total)
+            return Loop(j, (total,), stop, (zero,), step, total)
         case Length() if expr.size == size:
             return Unary("real", stop)
-        case Var() | Constant() if expr.sort is REAL:
+        case Var() | Constant() if expr.sort in NUMBERS:
             return expr
-        case Binary() | Unary(op="neg") | Power() | Pointwise():
-            if any(c.sort is not REAL for c in expr.children):
+        case Binary() | Unary() | Power() | Pointwise():
+            if any(c.sort not in NUMBERS for c in expr.children):
                 raise _NoPrefix
             return rebuild(expr, tuple(_cut(c, stop) for c in expr.children))
     raise _NoPrefix
@@ -189,11 +192,11 @@ def _cut(expr: Expr, stop: Var) -> Expr:
 
 def _claimed(loop: Loop | While, reference: Expr):
     """The invariant that the state is the reference on the entries so far."""
-    if isinstance(loop, While) or [s.sort for s in loop.states] != [REAL]:
+    if isinstance(loop, While) or len(loop.states) != 1:
         return None
-    if reference.sort is not REAL:
+    if reference.sort not in NUMBERS or loop.states[0].sort != reference.sort:
         return None
-    index, state = Var("k", loop.index.sort), Var("s", REAL)
+    index, state = Var("k", loop.index.sort), Var("s", reference.sort)
     try:
         value = _cut(while_loops.inline(reference), index)
     except _NoPrefix:
@@ -299,7 +302,7 @@ def _statement(name, loop, env, invariant, text) -> str:
     index, states, condition = invariant
     stop, init, step, kind = loop_terms(loop, env)
     claim = _term(condition, {**env, index: "k", **state_terms(states, "s")}, 1)
-    if any(s.sort is not REAL for s in states):
+    if any(named(s.sort) for s in states):
         return _over_arrays(name, loop, env, claim, text)
     grind = f"(first | {_grind(ops.lemmas_for(text))})"
     return f"""have {name} := AxiomLoop.run_induct (fun (k : ℕ) (s : {kind}) => {claim})
@@ -481,7 +484,8 @@ def _attempt(chosen, text, conditional=(), tests=False) -> str:
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"
         f" | (funext i; {grind}) | (simp_all <;> grind) | {grind}"
     )
-    if "AxiomLoop.run" in text and "→ ℝ) => " in text:
+    closers += complex_proofs(text, f" | {closers}")
+    if "AxiomLoop.run" in text and ("→ ℝ) => " in text or "→ ℂ) => " in text):
         # A loop that carries an array, now a sum at each entry.
         products = (
             "AxiomMatrix.mulVec, AxiomMatrix.T_eq, " if "AxiomMatrix." in text else ""
@@ -498,14 +502,17 @@ def _attempt(chosen, text, conditional=(), tests=False) -> str:
     if names:
         final = at(None, "le_rfl")
         rewrite = ", ".join(f"e_{m}" for m in names)
+        if "ℂ" in text:
+            entries += f" <;> {complex_entries(text)}"
         last = (
             f" | ({final}{entries} <;> first | assumption | linarith | {grind}"
             f" | (rw [{rewrite}] <;> first | rfl | ring1 | (field_simp <;> ring1)"
+            f" | {SUM_ALGEBRA}) | (simp only [{rewrite}] <;> first | rfl | ring1"
             f" | {SUM_ALGEBRA}) | (field_simp at * <;> linarith))"
             f" | (funext i; {at('i', 'i.isLt.le')}{entries} <;> first | assumption"
             f" | linarith | {grind})"
         )
-        if any(s.sort is not REAL for loop, _, _ in chosen for s in loop.states):
+        if any(named(s.sort) for loop, _, _ in chosen for s in loop.states):
             known = (
                 "simp only [AxiomLoop.forall_lt, AxiomLoop.get_fin, Fin.is_lt,"
                 " forall_true_left] at *"

@@ -63,6 +63,7 @@ lake exe cache get Mathlib.LinearAlgebra.Matrix.PosDef Mathlib.Data.Matrix.Colum
   Mathlib.Tactic.Positivity.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset \
   Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
   Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
+  Mathlib.Basic.Complex.BigOperators \
   $(python -c 'from axiom import ops; print(*ops.all_imports())')
 export AXIOM_LEAN_PROJECT="$PWD"
 ```
@@ -129,7 +130,7 @@ before applying a mathematical result to compiled code.
 | Task | Names under `axiom` |
 |---|---|
 | Identify the installed package | `__version__` |
-| [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`, `vmap` |
+| [Specify real programs](docs/programs.md) | `spec`, `implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `Complex`, `ComplexVector`, `ComplexMatrix`, `sum`, `vmap` |
 | [Prove a claim about a result](docs/programs.md#prove-a-claim-about-the-result) | `verified` |
 | [Capture and query a program](docs/operators.md#capture-a-program) | `capture`, `Program`, `Contract`, `Predicate`, `find_counterexample` |
 | [Discover and refine properties](docs/discovery.md) | `discover`, `conjectures`, `refine`, `sufficient_conditions`, `Finding` |

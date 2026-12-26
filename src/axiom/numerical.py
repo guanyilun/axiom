@@ -13,6 +13,7 @@ from typing import Literal
 
 from .core import (
     BOOL,
+    NUMBERS,
     ONE,
     REAL,
     Apply,
@@ -49,6 +50,7 @@ from .core import (
     Var,
     Vector,
     While,
+    entry_of,
     shape_of,
     size_names,
 )
@@ -67,6 +69,8 @@ class ScalarPolicy:
             raise ValueError("expected float32 or float64")
 
     def literal(self, value):
+        if isinstance(value, tuple):
+            return complex(*map(self.literal, value))
         # Defined conversion path: rational -> Python binary64 -> selected dtype.
         result = float(value)
         if self.dtype == "float32":
@@ -181,7 +185,7 @@ def lower(
         return sizes[space]
 
     def shape(sort):
-        if sort in (REAL, BOOL) or isinstance(sort, Below):
+        if sort in (*NUMBERS, BOOL) or isinstance(sort, Below):
             return ()
         if isinstance(sort, Vector | Matrix | Mask):
             return tuple(actual.get(d, d) for d in shape_of(sort))
@@ -223,7 +227,11 @@ def lower(
         count = actual[node.stop.size]
         emit(node.stop, scope)
         body = block(node.output, (node.index,), scope)
-        result = append("map", (), (body, (count, *shape(node.output.sort))))
+        result = append(
+            "map",
+            (),
+            (body, (count, *shape(node.output.sort)), entry_of(node.output.sort)),
+        )
         return append("all", (result,)) if node.sort is BOOL else result
 
     def loop(node, scope) -> int:
@@ -239,7 +247,7 @@ def lower(
         key = ("steps", id(node.step), bound, each, stop, init, outer)
         if key not in memo:
             count = actual[node.stop.size] if isinstance(node.stop, Length) else None
-            literal = (steps(node, scope), count)
+            literal = (steps(node, scope), count, node.output.sort)
             memo[key] = (node, append("loop", (stop, *init), literal))
         result = memo[key][1]
         if node.each:
@@ -376,7 +384,9 @@ def lower(
                 # "eq" of a Binary is one truth value for whole arrays.
                 args = [emit(c, scope) for c in node.children]
                 return append(f"each_{node.op}", args)
-            case Unary(op="neg" | "not" | "sum" | "all" | "any" | "real") | Binary():
+            case Unary(op="expect" | "integrable"):
+                pass
+            case Unary() | Binary():
                 return append(node.op, [emit(c, scope) for c in node.children])
         raise TypeError(f"unsupported numerical expression: {type(node).__name__}")
 

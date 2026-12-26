@@ -39,7 +39,17 @@ from .core import (
 )
 from .core import Operator as Expr
 from .core import sort_named as Sort
-from .equivalence import Matrix, Real, SymmetricMatrix, Vector, implements, spec
+from .equivalence import (
+    Complex,
+    ComplexMatrix,
+    ComplexVector,
+    Matrix,
+    Real,
+    SymmetricMatrix,
+    Vector,
+    implements,
+    spec,
+)
 from .exact import certify_injectivity, check_certificate, evaluate
 from .frontends.loops import vmap
 from .helpers import helper
@@ -70,6 +80,9 @@ __version__ = _version("axiom-prototype")
 __all__ = [
     "Audit",
     "Comparison",
+    "Complex",
+    "ComplexMatrix",
+    "ComplexVector",
     "Component",
     "Contract",
     "Expr",

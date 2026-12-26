@@ -9,7 +9,19 @@ from typing import Literal
 
 from .arrays import Length
 from .expressions import Expr, Var
-from .types import BOOL, REAL, Below, Matrix, Product, Vector, named, shape_of
+from .types import (
+    BOOL,
+    COMPLEX,
+    NUMBERS,
+    REAL,
+    Below,
+    Product,
+    Vector,
+    array_of,
+    entry_of,
+    named,
+    shape_of,
+)
 
 
 @dataclass(frozen=True)
@@ -26,7 +38,7 @@ class At(Expr):
     @property
     def sort(self):
         sort = self.arg.sort
-        return Vector(sort.cols) if isinstance(sort, Matrix) else REAL
+        return array_of(shape_of(sort)[1:], sort.entry)
 
     @property
     def children(self):
@@ -39,8 +51,8 @@ class At(Expr):
 
 @dataclass(frozen=True)
 class PutAt(Expr):
-    """The array with the entry or row at a loop's index replaced. A real fills
-    a whole row."""
+    """The array with the entry or row at a loop's index replaced. A number
+    fills a whole row."""
 
     arg: Expr
     index: Expr
@@ -58,8 +70,10 @@ class PutAt(Expr):
         self._inherit_space(self.arg, self.index, self.value)
         _inside(self.arg.sort, self.index.sort)
         row = At(self.arg, self.index).sort
-        if self.value.sort not in (REAL, row):
-            raise TypeError(f"expected {row} or a real, not {self.value.sort}")
+        if self.arg.sort.entry is REAL and entry_of(self.value.sort) is COMPLEX:
+            raise TypeError("an array of real numbers cannot hold a complex one")
+        if self.value.sort not in (self.arg.sort.entry, row):
+            raise TypeError(f"expected {row} or a number, not {self.value.sort}")
 
 
 def _inside(array, index):
@@ -74,7 +88,7 @@ def _inside(array, index):
 class Loop(Expr):
     """Steps index = 0, 1, ... below a bound, each computing the next states.
 
-    A state is a real or an array with named sizes.
+    A state is a number or an array with named sizes.
 
     ``stop`` is the length of an axis with a named size, or the index of an
     enclosing loop. ``step`` gives the next state, or a tuple of them.
@@ -109,17 +123,19 @@ class Loop(Expr):
             raise TypeError("a loop's index is below the size the loop runs to")
         sorts = tuple(s.sort for s in self.states)
         if not (sorts or self.each) or any(
-            s is not REAL and not named(s) for s in sorts
+            s not in NUMBERS and not named(s) for s in sorts
         ):
-            raise TypeError("a loop carries reals and arrays with named sizes")
+            raise TypeError("a loop carries numbers and arrays with named sizes")
         if tuple(e.sort for e in self.init) != sorts:
             raise TypeError("a loop starts from one value of each state's sort")
         if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
         kind = self.output.sort
         rows = not sorts and isinstance(kind, Vector)
-        if kind not in (REAL, BOOL) and (not named(kind) or (self.each and not rows)):
-            raise TypeError("a loop returns reals or, at the end, an array")
+        if kind not in (*NUMBERS, BOOL) and (
+            not named(kind) or (self.each and not rows)
+        ):
+            raise TypeError("a loop returns numbers or, at the end, an array")
         if self.each and kind is not BOOL and isinstance(self.stop, Var):
             raise TypeError("one value per step requires a loop over a vector")
         outside = [self.stop, *self.init] + ([] if self.each else [self.output])
@@ -134,7 +150,7 @@ class Loop(Expr):
         if not self.each or kind is BOOL:
             return kind
         size = self.index.sort.size
-        return Vector(size) if kind is REAL else Matrix(size, kind.length)
+        return array_of((size, *shape_of(kind)), entry_of(kind))
 
     @property
     def children(self):
@@ -174,8 +190,8 @@ class While(Expr):
         if self.kind not in ("value", "stops", "always"):
             raise TypeError(f"unknown kind of loop {self.kind}")
         sorts = tuple(s.sort for s in self.states)
-        if not sorts or any(s is not REAL and not named(s) for s in sorts):
-            raise TypeError("a loop carries reals and arrays with named sizes")
+        if not sorts or any(s not in NUMBERS and not named(s) for s in sorts):
+            raise TypeError("a loop carries numbers and arrays with named sizes")
         if tuple(e.sort for e in self.init) != sorts:
             raise TypeError("a loop starts from one value of each state's sort")
         if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
@@ -184,9 +200,9 @@ class While(Expr):
             raise TypeError("a loop continues while one truth value holds")
         kind = self.output.sort
         if kind is not BOOL and (
-            self.kind != "value" or kind is not REAL and not named(kind)
+            self.kind != "value" or kind not in NUMBERS and not named(kind)
         ):
-            raise TypeError("a loop returns reals or arrays with named sizes")
+            raise TypeError("a loop returns numbers or arrays with named sizes")
         if any(s in e.free_variables for e in self.init for s in self.states):
             raise TypeError("a loop's variables are bound in its body only")
 

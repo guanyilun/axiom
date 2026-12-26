@@ -5,6 +5,8 @@ from functools import partial
 from ..array_ops import symbolic
 from ..core import (
     BOOL,
+    COMPLEX,
+    NUMBERS,
     REAL,
     Below,
     Length,
@@ -15,6 +17,7 @@ from ..core import (
     Var,
     Vector,
     While,
+    entry_of,
     named,
     shape_of,
 )
@@ -125,7 +128,7 @@ def vmap(fun, in_axes=0):
 
     As ``jax.vmap``. ``in_axes`` is 0 for the entries of a vector or the rows of a
     matrix, 1 for columns, None for an argument used whole, or a tuple with one of
-    these per argument. Each result is a real scalar or a vector.
+    these per argument. Each result is a number or a vector.
     """
 
     def batched(*args):
@@ -206,10 +209,10 @@ def check_mapped(sorts, axes) -> None:
 
 def rows_of(index: Var, stop: Length, output):
     """The result of vmap whose row at the index is this output."""
-    if output.sort is not REAL and not (
+    if output.sort not in NUMBERS and not (
         isinstance(output.sort, Vector) and named(output.sort)
     ):
-        raise TypeError("a function under vmap returns reals and vectors")
+        raise TypeError("a function under vmap returns numbers and vectors")
     return Loop(index, (), stop, (), Tuple(()), output, True)
 
 
@@ -239,7 +242,7 @@ def _map_rows(fun, args, axes):
         tape.closed = True
         _active.reset(token)
     if not outputs or (isinstance(y, tuple) and len(outputs) != len(y)):
-        raise TypeError("a function under vmap returns reals and vectors")
+        raise TypeError("a function under vmap returns numbers and vectors")
     found = tuple(outer.record(rows_of(index, stop, e)) for e in outputs)
     return found if isinstance(y, (tuple, list)) else found[0]
 
@@ -247,7 +250,7 @@ def _map_rows(fun, args, axes):
 def while_loop(cond_fun, body_fun, init_val):
     """The first of init_val, body_fun(init_val), ... where cond_fun fails.
 
-    As ``jax.lax.while_loop``. In a captured program the state is a real scalar,
+    As ``jax.lax.while_loop``. In a captured program the state is a number,
     an array with named sizes or a tuple of them, and the program is defined only
     if the loop stops.
     """
@@ -293,9 +296,9 @@ def _states(outer, init):
 
 def check_states(starts):
     """What a loop can carry."""
-    if not starts or any(e.sort is not REAL and not named(e.sort) for e in starts):
+    if not starts or any(e.sort not in NUMBERS and not named(e.sort) for e in starts):
         raise TypeError(
-            "a loop carries a real scalar, an array with named sizes or a tuple of them"
+            "a loop carries a number, an array with named sizes or a tuple of them"
         )
 
 
@@ -357,7 +360,7 @@ class _Prefix:
     def _with(self, args, combine):
         def at(arg, i):
             if not isinstance(arg, _Prefix):
-                if symbolic(arg) and arg._var.sort is not REAL:
+                if symbolic(arg) and arg._var.sort not in NUMBERS:
                     raise TypeError("operands need the same length")
                 return arg
             if arg._stop._var is not self._stop._var:
@@ -373,13 +376,36 @@ class _Prefix:
 
         return self._with(args, ops.get(name))
 
+    @property
+    def real(self):
+        return self._with((self,), lambda a: a.real)
+
+    @property
+    def imag(self):
+        return self._with((self,), lambda a: a.imag)
+
+    def conj(self):
+        return self._with((self,), lambda a: a.conj())
+
+    conjugate = conj
+
     def _axiom_sum(self):
         def add(i, s):
             entry = self._entry(i)
             row = symbolic(entry) and named(entry._var.sort)
             return s + (entry._axiom_sum() if row else entry)
 
-        return fori_loop(0, self._stop, add, 0)
+        return fori_loop(0, self._stop, add, 0j if self._is_complex() else 0)
+
+    def _is_complex(self) -> bool:
+        tape = _Tape(self._recorder)
+        token = _active.set(tape)
+        try:
+            entry = self._entry(_Proxy(tape, Var("i", self._stop._var.sort)))
+            return symbolic(entry) and entry_of(entry._var.sort) is COMPLEX
+        finally:
+            tape.closed = True
+            _active.reset(token)
 
     def _compare(self, other, combine):
         each = self._with((self, other), combine)

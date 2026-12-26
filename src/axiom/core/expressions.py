@@ -9,6 +9,7 @@ from typing import Literal
 from .elementwise import function
 from .types import (
     BOOL,
+    COMPLEX,
     INT,
     REAL,
     Below,
@@ -21,6 +22,7 @@ from .types import (
     Vector,
     arithmetic,
     array_of,
+    entry_of,
     matmul,
     shape_of,
 )
@@ -87,11 +89,24 @@ class Var(Leaf):
 
 @dataclass(frozen=True)
 class Constant(Leaf):
-    value: Fraction | float | bool
+    """A literal. A complex one keeps its exact real and imaginary parts."""
+
+    value: Fraction | float | complex | bool | tuple[Fraction, Fraction]
     sort: Scalar = REAL
 
     def __post_init__(self):
-        if self.sort is REAL and type(self.value) in (int, float, Fraction):
+        if type(self.value) is complex and self.sort in (REAL, COMPLEX):
+            object.__setattr__(self, "value", (self.value.real, self.value.imag))
+            object.__setattr__(self, "sort", COMPLEX)
+        if self.sort is COMPLEX:
+            if (
+                not isinstance(self.value, tuple)
+                or len(self.value) != 2
+                or any(type(part) not in (int, float, Fraction) for part in self.value)
+            ):
+                raise TypeError("literal and sort disagree")
+            object.__setattr__(self, "value", tuple(map(Fraction, self.value)))
+        elif self.sort is REAL and type(self.value) in (int, float, Fraction):
             object.__setattr__(self, "value", Fraction(self.value))
         elif (
             self.sort is INT
@@ -137,8 +152,9 @@ class Binary(Expr):
             result = arithmetic(a, b)
         elif self.op == "div" and (
             b is REAL
-            and (a is REAL or isinstance(a, Random) and a.value is REAL)
-            or all(s is REAL or isinstance(s, Vector | Matrix) for s in (a, b))
+            and isinstance(a, Random)
+            and a.value is REAL
+            or all(entry_of(s) is not None for s in (a, b))
         ):
             # Arrays divide entrywise. Denominators are never random.
             result = arithmetic(a, b)
@@ -154,6 +170,8 @@ class Binary(Expr):
         if self.op in ("eq", "ne"):
             return True
         if self.op in ("lt", "le", "gt", "ge"):
+            if sort is COMPLEX:
+                raise TypeError("complex numbers have no order")
             return sort in (REAL, INT)
         return self.op in ("and", "or", "implies") and sort is BOOL
 
@@ -179,7 +197,11 @@ class Entrywise(Expr):
         self._inherit_space(*self.children)
         sorts = (self.left.sort, self.right.sort)
         if self.op in ("eq", "ne", "lt", "le"):
-            scalar, array = REAL, Vector | Matrix
+            scalar, array = entry_of(sorts[0]), Vector | Matrix
+            if scalar is COMPLEX and self.op in ("lt", "le"):
+                raise TypeError("complex numbers have no order")
+            if scalar is not entry_of(sorts[1]):
+                raise TypeError(f"invalid entrywise {self.op} operands: {sorts}")
         elif self.op in ("and", "or"):
             scalar, array = BOOL, Mask
         else:
@@ -192,8 +214,34 @@ class Entrywise(Expr):
         object.__setattr__(self, "sort", Mask(*shapes.pop()))
 
 
+def complex_of(expr: Expr) -> Expr:
+    """The expression as a complex number, or as an array of them."""
+    if entry_of(expr.sort) is not REAL:
+        return expr
+    if isinstance(expr, Constant):
+        return Constant((expr.value, 0), COMPLEX)
+    return Unary("complex", expr)
+
+
+def alike(*exprs: Expr) -> tuple[Expr, ...]:
+    """The operands of one operation: every number is complex if one of them is,
+    as in NumPy."""
+    if any(entry_of(e.sort) is COMPLEX for e in exprs):
+        return tuple(map(complex_of, exprs))
+    return exprs
+
+
+def part_of(op: str, arg: Expr) -> Expr:
+    """The conjugate, real_part or imag_part of a real or complex value."""
+    if entry_of(arg.sort) is not REAL:
+        return Unary(op, arg)
+    # What evaluates a real value must still be defined.
+    return Binary("mul", Constant(0), arg) if op == "imag_part" else arg
+
+
 def condition(op: str, left: Expr, right: Expr) -> Expr:
     """Compare or connect as NumPy does: per entry when an operand is an array."""
+    left, right = alike(left, right)
     if op in ("gt", "ge"):
         op, left, right = {"gt": "lt", "ge": "le"}[op], right, left
     if any(isinstance(e.sort, Vector | Matrix | Mask) for e in (left, right)):
@@ -233,7 +281,20 @@ class Cond(Expr):
 
 @dataclass(frozen=True)
 class Unary(Expr):
-    op: Literal["sum", "expect", "integrable", "neg", "not", "all", "any", "real"]
+    op: Literal[
+        "sum",
+        "expect",
+        "integrable",
+        "neg",
+        "not",
+        "all",
+        "any",
+        "real",
+        "complex",
+        "conj",
+        "real_part",
+        "imag_part",
+    ]
     arg: Expr
     sort: Sort = field(init=False)
 
@@ -245,7 +306,7 @@ class Unary(Expr):
         self._inherit_space(self.arg)
         a = self.arg.sort
         if self.op == "sum" and isinstance(a, Vector | Matrix):
-            result = REAL
+            result = a.entry
         elif self.op == "sum" and isinstance(a, Random) and isinstance(a.value, Vector):
             result = Random(REAL, a.space)
         elif self.op == "expect" and isinstance(a, Random):
@@ -262,6 +323,12 @@ class Unary(Expr):
         elif self.op == "real" and isinstance(a, Below):
             # A loop index in arithmetic.
             result = REAL
+        elif self.op == "complex" and entry_of(a) is REAL:
+            result = array_of(shape_of(a), COMPLEX)
+        elif self.op == "conj" and entry_of(a) is COMPLEX:
+            result = a
+        elif self.op in ("real_part", "imag_part") and entry_of(a) is COMPLEX:
+            result = array_of(shape_of(a))
         else:
             raise TypeError(f"invalid {self.op} operand: {a}")
         object.__setattr__(self, "sort", result)
@@ -274,7 +341,8 @@ class Pointwise(Expr):
     Each argument has its parameter's scalar sort, or is an array of that
     sort: a real vector or fixed-size matrix, or a mask for a condition. Array
     arguments share one shape, which is the result's; scalar arguments apply
-    to every entry.
+    to every entry. A function that also accepts complex numbers, such as
+    where, takes them in place of all of its real parameters.
     """
 
     name: str
@@ -293,19 +361,25 @@ class Pointwise(Expr):
         if not isinstance(self.args, tuple) or len(self.args) != len(fn.params):
             raise TypeError(f"{self.name} expects {len(fn.params)} arguments")
         shapes = set()
+        number = REAL
+        if fn.complex and any(entry_of(a.sort) is COMPLEX for a in self.args):
+            number = COMPLEX
         for arg, param in zip(self.args, fn.params, strict=True):
-            if arg.sort is param:
+            if param is REAL and arg.sort is number or param is arg.sort is BOOL:
                 continue
-            if param is REAL and isinstance(arg.sort, Vector | Matrix):
+            if param is REAL and entry_of(arg.sort) is number:
                 shapes.add(array_of(shape_of(arg.sort)))
                 continue
             if param is BOOL and isinstance(arg.sort, Mask):
                 shapes.add(array_of(shape_of(arg.sort)))
                 continue
+            if param is REAL and entry_of(arg.sort) is COMPLEX:
+                raise TypeError(f"{self.name} takes real numbers, not complex ones")
             raise TypeError(f"invalid {self.name} operand: {arg.sort}")
         if len(shapes) > 1:
             raise TypeError(f"{self.name} operands have different shapes")
-        object.__setattr__(self, "sort", shapes.pop() if shapes else REAL)
+        shape = shape_of(shapes.pop()) if shapes else ()
+        object.__setattr__(self, "sort", array_of(shape, number))
 
 
 @dataclass(frozen=True)
@@ -318,11 +392,11 @@ class Power(Expr):
     def __post_init__(self):
         self._inherit_space(self.base)
         if (
-            not (self.base.sort is REAL or isinstance(self.base.sort, Vector | Matrix))
+            entry_of(self.base.sort) is None
             or type(self.exponent) is not int
             or self.exponent < 0
         ):
-            raise TypeError("expected a real or array base and a natural exponent")
+            raise TypeError("expected a number or array base and a natural exponent")
 
     @property
     def sort(self):

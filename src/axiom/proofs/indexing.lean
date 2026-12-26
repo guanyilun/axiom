@@ -19,7 +19,7 @@ theorem put_eq {α : Type} [Zero α] (x : Fin n → α) (p : ℕ) (v : α) (h : 
   · have : (i : ℕ) ≠ p := fun e => hi (Fin.ext e)
     simp [put, hi, this]
 
-theorem sum_apply (f : Fin n → ℝ → ℝ) (x : Fin n → ℝ) (p : ℕ) (v : ℝ) (h : p < n) :
+theorem sum_apply {R : Type} [CommRing R] (f : Fin n → R → R) (x : Fin n → R) (p : ℕ) (v : R) (h : p < n) :
     ∑ i, f i (put x p v i) = (∑ i, f i (x i)) - f ⟨p, h⟩ (x ⟨p, h⟩) + f ⟨p, h⟩ v := by
   have a := Finset.add_sum_erase Finset.univ (fun i => f i (put x p v i))
     (Finset.mem_univ ⟨p, h⟩)
@@ -31,17 +31,18 @@ theorem sum_apply (f : Fin n → ℝ → ℝ) (x : Fin n → ℝ) (p : ℕ) (v :
     simp [put, this]
   have d : put x p v ⟨p, h⟩ = v := by simp [put]
   simp only [d] at a
-  linarith
+  rw [← a, ← b, c]
+  ring
 
-theorem sum_put (x : Fin n → ℝ) (p : ℕ) (v : ℝ) (h : p < n) :
+theorem sum_put {R : Type} [CommRing R] (x : Fin n → R) (p : ℕ) (v : R) (h : p < n) :
     ∑ i, put x p v i = (∑ i, x i) - get x p + v := by
   simpa [AxiomLoop.get, h] using sum_apply (fun _ t => t) x p v h
 
-theorem sum_put_mul (x y : Fin n → ℝ) (p : ℕ) (v : ℝ) (h : p < n) :
+theorem sum_put_mul {R : Type} [CommRing R] (x y : Fin n → R) (p : ℕ) (v : R) (h : p < n) :
     ∑ i, put x p v i * y i = (∑ i, x i * y i) - get x p * get y p + v * get y p := by
   simpa [AxiomLoop.get, h] using sum_apply (fun i t => t * y i) x p v h
 
-theorem sum_mul_put (x y : Fin n → ℝ) (p : ℕ) (v : ℝ) (h : p < n) :
+theorem sum_mul_put {R : Type} [CommRing R] (x y : Fin n → R) (p : ℕ) (v : R) (h : p < n) :
     ∑ i, y i * put x p v i = (∑ i, y i * x i) - get y p * get x p + get y p * v := by
   simpa [AxiomLoop.get, h] using sum_apply (fun i t => y i * t) x p v h
 
@@ -86,8 +87,8 @@ theorem run_fill {α : Type} [Zero α] (init : Fin n → α) (f : ℕ → (Fin n
   funext i; simp
 
 /-- The same for the columns of a matrix. -/
-theorem run_fill_columns {m : ℕ} (init : Fin m → Fin n → ℝ)
-    (f : ℕ → (Fin m → Fin n → ℝ) → Fin m → Fin n → ℝ)
+theorem run_fill_columns {R : Type} [Zero R] {m : ℕ} (init : Fin m → Fin n → R)
+    (f : ℕ → (Fin m → Fin n → R) → Fin m → Fin n → R)
     (h : ∀ j s, j < n → get (fun a b => s b a) j = get (fun a b => init b a) j →
       f j s = fun a b => put (fun a b => s b a) j (get (fun a b => f j init b a) j) b a) :
     AxiomLoop.run n init f = fun a (b : Fin n) => get (fun c d => f b init d c) b a := by
@@ -105,7 +106,7 @@ theorem run_fill_columns {m : ℕ} (init : Fin m → Fin n → ℝ)
   funext a b
   exact congrFun (congrFun e b) a
 
-theorem sum_upto (f : Fin n → ℝ) (i : Fin n) :
+theorem sum_upto {R : Type} [CommRing R] (f : Fin n → R) (i : Fin n) :
     ∑ k ∈ Finset.Iic i, f k = ∑ k ∈ Finset.range (i + 1), get f k := by
   symm
   refine Finset.sum_bij' (fun k hk => (⟨k, by have := Finset.mem_range.mp hk; omega⟩ : Fin n))
@@ -122,7 +123,7 @@ theorem sum_upto (f : Fin n → ℝ) (i : Fin n) :
     have : k < n := by have := Finset.mem_range.mp hk; omega
     simp [AxiomLoop.get, this]
 
-theorem prod_upto (f : Fin n → ℝ) (i : Fin n) :
+theorem prod_upto {R : Type} [CommRing R] (f : Fin n → R) (i : Fin n) :
     ∏ k ∈ Finset.Iic i, f k = ∏ k ∈ Finset.range (i + 1), get f k := by
   symm
   refine Finset.prod_bij' (fun k hk => (⟨k, by have := Finset.mem_range.mp hk; omega⟩ : Fin n))

@@ -1,6 +1,6 @@
 """Mathematical sorts. Probability spaces compare by identity, not display name."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 
 
@@ -8,9 +8,12 @@ class Scalar(Enum):
     REAL = auto()
     INT = auto()
     BOOL = auto()
+    COMPLEX = auto()
 
 
-REAL, INT, BOOL = Scalar
+REAL, INT, BOOL, COMPLEX = Scalar
+# What the entries of an array can be.
+NUMBERS = (REAL, COMPLEX)
 
 
 def _dimension(n: int | str) -> None:
@@ -21,12 +24,19 @@ def _dimension(n: int | str) -> None:
         raise TypeError("expected a positive fixed dimension or the name of a size")
 
 
+def _entry(sort) -> None:
+    if sort not in NUMBERS:
+        raise TypeError("an array has real or complex entries")
+
+
 @dataclass(frozen=True)
 class Vector:
     length: int | str
+    entry: Scalar = REAL
 
     def __post_init__(self):
         _dimension(self.length)
+        _entry(self.entry)
 
 
 @dataclass(frozen=True)
@@ -63,14 +73,16 @@ class Matrix:
     rows: int | str
     cols: int | str
     symmetric: bool = False
+    entry: Scalar = REAL
 
     def __post_init__(self):
         _dimension(self.rows)
         _dimension(self.cols)
+        _entry(self.entry)
         if isinstance(self.rows, str) != isinstance(self.cols, str):
             raise TypeError("a matrix has two fixed sizes or two named ones")
         if type(self.symmetric) is not bool or (
-            self.symmetric and self.rows != self.cols
+            self.symmetric and (self.rows != self.cols or self.entry is not REAL)
         ):
             raise TypeError("invalid symmetry declaration")
 
@@ -136,12 +148,22 @@ Sort = Scalar | Vector | Mask | Matrix | Below | Random | Linear | Product
 
 
 def named(sort: Sort) -> bool:
-    """Whether this is a real array whose sizes are names."""
+    """Whether this is a real or complex array whose sizes are names."""
     return isinstance(sort, Vector | Matrix) and isinstance(shape_of(sort)[0], str)
 
 
-def array_of(shape: tuple) -> "Vector | Matrix":
-    return Vector(*shape) if len(shape) == 1 else Matrix(*shape)
+def array_of(shape: tuple, entry: Scalar = REAL) -> "Scalar | Vector | Matrix":
+    """The numbers of this shape. No axes are one number."""
+    if not shape:
+        return entry
+    return Vector(*shape, entry) if len(shape) == 1 else Matrix(*shape, False, entry)
+
+
+def entry_of(sort: Sort) -> Scalar | None:
+    """REAL or COMPLEX for a number or an array of them, None for other sorts."""
+    if isinstance(sort, Vector | Matrix):
+        return sort.entry
+    return sort if sort in NUMBERS else None
 
 
 def size_names(sorts) -> tuple[str, ...]:
@@ -174,13 +196,14 @@ def arithmetic(left: Sort, right: Sort) -> Sort:
     if (
         isinstance(left, Matrix)
         and isinstance(right, Matrix)
-        and (left.rows, left.cols) == (right.rows, right.cols)
+        and (left.rows, left.cols, left.entry) == (right.rows, right.cols, right.entry)
     ):
         # Entrywise operations preserve symmetry only when both operands have it.
-        return Matrix(left.rows, left.cols, left.symmetric and right.symmetric)
-    if left is REAL and isinstance(right, Vector | Matrix):
+        return replace(left, symmetric=left.symmetric and right.symmetric)
+    # Real and complex numbers meet only through an explicit conversion.
+    if isinstance(right, Vector | Matrix) and left is right.entry:
         return right
-    if right is REAL and isinstance(left, Vector | Matrix):
+    if isinstance(left, Vector | Matrix) and right is left.entry:
         return left
     raise TypeError(f"incompatible arithmetic sorts: {left}, {right}")
 
@@ -205,11 +228,9 @@ def matmul(left: Sort, right: Sort) -> Sort:
     cols, other = _outer_inner(right, last=False)
     if inner != other:
         raise ValueError("inner dimensions differ")
-    if rows is None and cols is None:
-        return REAL
-    if rows is None or cols is None:
-        return Vector(cols if rows is None else rows)
-    return Matrix(rows, cols)
+    if left.entry is not right.entry:
+        raise TypeError(f"incompatible arithmetic sorts: {left}, {right}")
+    return array_of(tuple(d for d in (rows, cols) if d is not None), left.entry)
 
 
 def _outer_inner(sort, last=True):
@@ -221,7 +242,7 @@ def _outer_inner(sort, last=True):
     raise TypeError("matrix multiplication requires nonempty array operands")
 
 
-_KINDS = {REAL: "real", INT: "integer", BOOL: "predicate"}
+_KINDS = {REAL: "real", INT: "integer", BOOL: "predicate", COMPLEX: "complex"}
 
 
 def kind_of(sort) -> str:
@@ -231,7 +252,7 @@ def kind_of(sort) -> str:
     if isinstance(sort, Linear):
         return "operator"
     if isinstance(sort, Vector | Matrix):
-        return "array"
+        return "array" if sort.entry is REAL else "complex_array"
     if isinstance(sort, Mask):
         return "mask"
     if isinstance(sort, Random):
@@ -258,16 +279,14 @@ def shape_of(sort) -> tuple:
 
 def sort_named(kind: str, shape: tuple = ()) -> Sort:
     """Construct a sort from its serialized family and shape."""
-    if kind in ("real", "integer", "predicate") and shape == ():
+    if kind in _KINDS.values() and shape == ():
         return {v: k for k, v in _KINDS.items()}[kind]
     if kind == "operator":
         return Linear(*shape)
     if kind == "mask" and len(shape) in (1, 2):
         return Mask(*shape)
-    if kind == "array" and len(shape) == 1:
-        return Vector(*shape)
-    if kind == "array" and len(shape) == 2:
-        return Matrix(*shape)
+    if kind in ("array", "complex_array") and len(shape) in (1, 2):
+        return array_of(tuple(shape), REAL if kind == "array" else COMPLEX)
     if kind == "tuple":
         return Product(tuple(shape))
     raise ValueError(f"no sort named {kind} with shape {shape}")

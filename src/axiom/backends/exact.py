@@ -9,7 +9,8 @@ from fractions import Fraction
 from .. import ops
 from ..core import (
     BOOL,
-    REAL,
+    COMPLEX,
+    NUMBERS,
     At,
     Below,
     Binary,
@@ -37,6 +38,7 @@ from ..core import (
     Var,
     Vector,
     While,
+    entry_of,
     named,
     shape_of,
 )
@@ -77,6 +79,99 @@ def _exact_number(value):
     if known and not value.has(sp.Float):
         return value
     raise TypeError("expected an exact number")
+
+
+class _Complex:
+    """An exact complex number, as its two parts, so equal numbers compare equal."""
+
+    __slots__ = ("imag", "real")
+    is_Rational = False
+
+    def __init__(self, real, imag=Fraction(0)):
+        self.real, self.imag = real, imag
+
+    def __eq__(self, other):
+        other = _complex(other)
+        return bool(self.real == other.real) and bool(self.imag == other.imag)
+
+    __hash__ = None
+
+    def __add__(self, other):
+        other = _complex(other)
+        return _Complex(self.real + other.real, self.imag + other.imag)
+
+    __radd__ = __add__
+
+    def __neg__(self):
+        return _Complex(-self.real, -self.imag)
+
+    def __sub__(self, other):
+        return self + -_complex(other)
+
+    def __rsub__(self, other):
+        return _complex(other) - self
+
+    def __mul__(self, other):
+        other = _complex(other)
+        return _Complex(
+            self.real * other.real - self.imag * other.imag,
+            self.real * other.imag + self.imag * other.real,
+        )
+
+    __rmul__ = __mul__
+
+    def conjugate(self):
+        return _Complex(self.real, -self.imag)
+
+    def __truediv__(self, other):
+        size = other.real * other.real + other.imag * other.imag
+        found = self * other.conjugate()
+        return _Complex(found.real / size, found.imag / size)
+
+    def __rtruediv__(self, other):
+        return _complex(other) / self
+
+    def __pow__(self, exponent):
+        return functools.reduce(operator.mul, [self] * exponent, _Complex(Fraction(1)))
+
+
+def _complex(value) -> _Complex:
+    """An exact number of any kind as a complex one."""
+    if isinstance(value, _Complex):
+        return value
+    if type(value) in (int, Fraction):
+        return _Complex(Fraction(value))
+    import sympy as sp
+
+    if isinstance(value, sp.Expr) and value.is_number:
+        return _Complex(*(_exact_part(part) for part in value.as_real_imag()))
+    raise TypeError("expected an exact number")
+
+
+def _exact_part(value):
+    """The real or imaginary part of a finite exact number."""
+    value = _exact_number(value)
+    rational = getattr(value, "is_Rational", False)
+    return Fraction(int(value.p), int(value.q)) if rational else value
+
+
+def _shown(value):
+    """Results with complex numbers of SymPy in place of those used here."""
+    if isinstance(value, tuple):
+        return tuple(map(_shown, value))
+    if not isinstance(value, _Complex):
+        return value
+    import sympy as sp
+
+    return sp.sympify(value.real) + sp.I * sp.sympify(value.imag)
+
+
+_PARTS = {
+    "complex": _complex,
+    "conj": _Complex.conjugate,
+    "real_part": lambda z: z.real,
+    "imag_part": lambda z: z.imag,
+}
 
 
 def _map(op, *args):
@@ -120,8 +215,9 @@ def evaluate(
     for var, value in values.items():
         if not isinstance(var, Var):
             raise TypeError("expected input variables")
-        if var.sort is REAL:
-            env[var] = _exact_number(value)
+        number = _complex if entry_of(var.sort) is COMPLEX else _exact_number
+        if var.sort in NUMBERS:
+            env[var] = number(value)
         elif named(var.sort) and isinstance(value, tuple):
             rows, *cols = shape_of(var.sort)
             bind(rows, len(value))
@@ -129,20 +225,22 @@ def evaluate(
                 raise TypeError("expected scalar or tuple of exact rationals")
             for row in value if cols else ():
                 bind(cols[0], len(row))
-            env[var] = _map(_exact_number, value)
+            env[var] = _map(number, value)
         else:
             raise TypeError("expected scalar or tuple of exact rationals")
 
     def visit(node, scope):
         if (
-            node.sort not in (REAL, BOOL)
+            node.sort not in (*NUMBERS, BOOL)
             and not named(node.sort)
             and not isinstance(node.sort, Product | Below | Mask)
         ):
             raise TypeError("unsupported exact sort")
         match node:
             case Constant():
-                return node.value
+                return _Complex(*node.value) if node.sort is COMPLEX else node.value
+            case Unary(op="complex" | "conj" | "real_part" | "imag_part"):
+                return _map(_PARTS[node.op], visit(node.arg, scope))
             case Var():
                 if node not in scope:
                     raise ValueError(f"missing value for {node.name}")
@@ -308,4 +406,4 @@ def evaluate(
         final = dict(zip(node.states, states, strict=True))
         return visit(node.output, {**scope, **final})
 
-    return visit(expr, env)
+    return _shown(visit(expr, env))

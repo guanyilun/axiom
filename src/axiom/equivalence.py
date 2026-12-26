@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 from .backends.lean import with_function_imports
 from .claims import Theorem
-from .core import REAL, Operator, Var, array_of
+from .core import COMPLEX, REAL, Operator, Var, array_of
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
 from .helpers import helper
@@ -23,8 +23,15 @@ from .series import Series
 class _Shape:
     dims: tuple[int | str, ...]
     symmetric: bool = False
+    complex: bool = False
+
+    @property
+    def sort(self):
+        return array_of(self.dims, COMPLEX if self.complex else REAL)
 
     def __post_init__(self):
+        if self.complex and not all(isinstance(n, str) for n in self.dims):
+            raise ValueError("complex arrays have named sizes")
         if self.dims and all(isinstance(n, str) for n in self.dims):
             if self.symmetric or not all(n.isidentifier() for n in self.dims):
                 raise ValueError("a named size is an identifier of a plain array")
@@ -34,6 +41,7 @@ class _Shape:
 
 
 Real = _Shape(())
+Complex = _Shape((), complex=True)
 
 
 class Vector:
@@ -50,6 +58,24 @@ class Matrix:
 class SymmetricMatrix:
     def __class_getitem__(cls, n):
         return _Shape((n, n), True)
+
+
+class ComplexVector:
+    def __class_getitem__(cls, n):
+        return _Shape((n,), complex=True)
+
+
+class ComplexMatrix:
+    def __class_getitem__(cls, dims):
+        m, n = dims
+        return _Shape((m, n), complex=True)
+
+
+_NUMBER = {"Real": Real, "Complex": Complex}
+_ARRAY = {
+    c.__name__: c
+    for c in (Vector, Matrix, SymmetricMatrix, ComplexVector, ComplexMatrix)
+}
 
 
 def spec(fn):
@@ -88,18 +114,17 @@ def _annotation(value):
     # Postponed annotations are data. Never eval them.
     if isinstance(value, str):
         node = ast.parse(value, mode="eval").body
-        if ast.unparse(node) in ("Real", "ax.Real", "axiom.Real"):
-            return Real
-        if isinstance(node, ast.Subscript):
-            name = ast.unparse(node.value).removeprefix("ax.").removeprefix("axiom.")
-            if name in ("Vector", "Matrix", "SymmetricMatrix"):
-                return {
-                    "Vector": Vector,
-                    "Matrix": Matrix,
-                    "SymmetricMatrix": SymmetricMatrix,
-                }[name][ast.literal_eval(node.slice)]
+        array = isinstance(node, ast.Subscript)
+        name = ast.unparse(node.value if array else node)
+        name = name.removeprefix("ax.").removeprefix("axiom.")
+        if array and name in _ARRAY:
+            return _ARRAY[name][ast.literal_eval(node.slice)]
+        if not array and name in _NUMBER:
+            return _NUMBER[name]
     raise TypeError(
-        "annotate spec inputs with ax.Real, ax.Vector[n], ax.Matrix[m,n] or ax.SymmetricMatrix[n]"
+        "annotate spec inputs with ax.Real, ax.Vector[n], ax.Matrix[m,n],"
+        " ax.SymmetricMatrix[n], ax.Complex, ax.ComplexVector[n] or"
+        " ax.ComplexMatrix[m,n]"
     )
 
 
@@ -175,6 +200,8 @@ def _inputs(shapes):
         return names[-1]
 
     def array(shape):
+        if shape.complex:
+            raise ValueError("complex numbers are not supported here")
         if shape.dims == ("n",):
             return Series.variable(fresh())
         if not shape.dims:
@@ -219,6 +246,8 @@ def _shapes(ref, inputs=()):
 
 
 def _validate(value, shape):
+    if shape.complex:
+        raise ValueError("complex numbers are not supported here")
     if isinstance(value, Series):
         if shape.dims != ("n",):
             raise ValueError("call argument shape mismatch")
@@ -467,11 +496,8 @@ def source_claim(fn, ref, inputs=()) -> SourceClaim:
         raise ValueError("programs have no postconditions")
     labels, shapes = _shapes(ref, inputs)
     if any(isinstance(d, int) for s in shapes for d in s.dims):
-        raise ValueError("programs take reals and arrays with named sizes")
-    variables = tuple(
-        Var(k, array_of(s.dims) if s.dims else REAL)
-        for k, s in zip(labels, shapes, strict=True)
-    )
+        raise ValueError("programs take numbers and arrays with named sizes")
+    variables = tuple(Var(k, s.sort) for k, s in zip(labels, shapes, strict=True))
     guard = getattr(fn, "__axiom_requires__", None)
     if guard is not None:
         condition = from_source(guard, _guard_args(guard, variables))

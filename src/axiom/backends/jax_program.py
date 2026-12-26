@@ -4,13 +4,14 @@ Unchecked execution performs exactly the program's operations. Checked
 execution also returns whether every represented value at an instruction
 boundary was finite and normal or zero, no divisor was zero, no requirement
 failed and no product, sum, quotient or power was flushed to zero when its
-operands rule out an exact zero.
+operands rule out an exact zero. For products, quotients and powers of complex
+numbers this holds for each part.
 """
 
 import operator
 
 from .. import ops
-from ..core import ONE, DirectSum
+from ..core import COMPLEX, ONE, DirectSum, entry_of
 from ..numerical import NumericalProgram
 
 _OPERATORS = {
@@ -64,18 +65,37 @@ def precision(dtype):
     return dtype
 
 
-def arrays(inputs, dtype):
-    """Convert real inputs to one floating dtype, by default the inputs' own.
+def _real(dtype):
+    """The dtype of the parts of complex numbers; a real dtype is its own."""
+    _, jnp = _jax()
+    return jnp.finfo(dtype).dtype if jnp.dtype(dtype).kind == "c" else dtype
 
-    Functions in place of matrices stay as they are.
+
+def _entry_dtype(dtype, entry):
+    """The dtype of real or complex entries in this precision."""
+    _, jnp = _jax()
+    return jnp.result_type(dtype, jnp.complex64) if entry is COMPLEX else dtype
+
+
+def arrays(inputs, dtype, entries=()):
+    """Convert inputs to one precision, by default the inputs' own.
+
+    ``entries`` says which inputs are complex; without it all are real. Functions
+    in place of matrices stay as they are.
     """
     _, jnp = _jax()
     args = tuple(a if callable(a) else jnp.asarray(a) for a in inputs)
-    real = [a for a in args if not callable(a)]
-    if any(a.dtype.kind not in "iuf" for a in real):
-        raise TypeError("expected real inputs")
-    effective = precision(dtype) or jnp.result_type(*real, 1.0)
-    return tuple(a if callable(a) else jnp.asarray(a, dtype=effective) for a in args)
+    entries = entries or (None,) * len(args)
+    given = [(a, e) for a, e in zip(args, entries, strict=True) if not callable(a)]
+    if any(a.dtype.kind not in ("iufc" if e is COMPLEX else "iuf") for a, e in given):
+        raise TypeError("expected real inputs, or complex ones where declared")
+    effective = precision(dtype) or jnp.result_type(
+        *(_real(a.dtype) for a, _ in given), 1.0
+    )
+    return tuple(
+        a if callable(a) else jnp.asarray(a, dtype=_entry_dtype(effective, e))
+        for a, e in zip(args, entries, strict=True)
+    )
 
 
 def passed(args):
@@ -99,6 +119,17 @@ class MatrixFunction:
     def __init__(self, function, shape, dtype, transposed=None):
         self.function, self.shape, self.dtype = function, shape, dtype
         self.transposed = transposed
+
+    def complex(self, dtype):
+        """The same real matrix, for products with complex arrays."""
+
+        def product(x):
+            _, jnp = _jax()
+            return jnp.asarray(
+                self.product(x.real) + 1j * self.product(x.imag), dtype=dtype
+            )
+
+        return _ComplexMatrixFunction(product, self.shape, dtype, self)
 
     @property
     def T(self):
@@ -208,6 +239,47 @@ def dimensions(symbols, args):
     return dims, size_of
 
 
+class _ComplexMatrixFunction(MatrixFunction):
+    """A real matrix that is only known by a function, in complex products."""
+
+    def __init__(self, function, shape, dtype, real):
+        super().__init__(function, shape, dtype)
+        self.real = real
+
+    @property
+    def T(self):
+        return self.real.T.complex(self.dtype)
+
+
+def _lost(part, first, second):
+    """Where this part of a complex result is zero although the exact one is not.
+
+    The exact one is the sum of two products, up to a positive factor. It is zero
+    if both are, or if they cancel.
+    """
+    none = [(a == 0) | (b == 0) for a, b in (first, second)]
+    p, q = (a * b for a, b in (first, second))
+    return (part == 0) & ~(none[0] & none[1]) & ~((p == -q) & (p != 0))
+
+
+def _keeps_product(a, b, value):
+    """Whether no part of a complex product was flushed to zero."""
+    lost = _lost(value.real, (a.real, b.real), (a.imag, -b.imag))
+    return ~(lost | _lost(value.imag, (a.real, b.imag), (a.imag, b.real)))
+
+
+def _keeps_quotient(jnp, a, b, value):
+    """Whether no part of a complex quotient was flushed to zero."""
+    size = jnp.maximum(jnp.abs(b.real), jnp.abs(b.imag))
+    size = jnp.where(size == 0, jnp.ones_like(size), size)
+    re, im = b.real / size, b.imag / size
+    # A part of b too small for this scale is not zero.
+    small = ((re == 0) & (b.real != 0)) | ((im == 0) & (b.imag != 0))
+    lost = _lost(value.real, (a.real, re), (a.imag, im))
+    lost = lost | _lost(value.imag, (a.imag, re), (a.real, -im))
+    return ~(lost | small & ((value.real == 0) | (value.imag == 0)))
+
+
 def run(program: NumericalProgram, args, *, check: bool):
     """Execute the instructions on JAX arrays. Traceable under ``jax.jit``."""
     jax, jnp = _jax()
@@ -216,6 +288,8 @@ def run(program: NumericalProgram, args, *, check: bool):
 
     def normal_or_zero(value):
         # Some devices flush subnormals for comparisons. Inspect stored bits.
+        if value.dtype.kind == "c":
+            return normal_or_zero(value.real) & normal_or_zero(value.imag)
         magnitude = jax.lax.bitcast_convert_type(jnp.abs(value), bits)
         return jnp.isfinite(value) & ((magnitude == 0) | (magnitude >= 1 << shift))
 
@@ -229,7 +303,7 @@ def run(program: NumericalProgram, args, *, check: bool):
 
     def loop(step, operands, before, valid):
         """Validity, the final states and, if computed, a value per step."""
-        block, length = step.literal
+        block, length, output = step.literal
         stop, *init = operands
 
         def advance(k, carry):
@@ -246,7 +320,9 @@ def run(program: NumericalProgram, args, *, check: bool):
             return valid, states
         if length == 0:
             # JAX would still trace a step, which reads an entry.
-            each = [jnp.zeros(0, dtype)] * (len(block.output) - len(init))
+            each = [jnp.zeros(0, _entry_dtype(dtype, entry_of(output)))] * (
+                len(block.output) - len(init)
+            )
             return valid, (*init, *each)
         (valid, states), each = jax.lax.scan(
             lambda carry, k: advance(k, carry), start, jnp.arange(length)
@@ -279,6 +355,9 @@ def run(program: NumericalProgram, args, *, check: bool):
         for step in block.instructions:
             operands = tuple(slots[i] for i in step.args)
             op = step.op
+            if op == "complex" and isinstance(operands[0], MatrixFunction):
+                slots.append(operands[0].complex(_entry_dtype(dtype, COMPLEX)))
+                continue
             if any(isinstance(a, MatrixFunction) for a in operands):
                 if op not in ("matmul", "transpose"):
                     raise TypeError(
@@ -294,6 +373,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 # An array: checked below like any other.
             elif op == "literal":
                 kind = jnp.bool_ if type(step.literal) is bool else dtype
+                if type(step.literal) is complex:
+                    kind = _entry_dtype(dtype, COMPLEX)
                 value = jnp.asarray(step.literal, dtype=kind)
             elif op == "cond":
                 # JAX runs the selected branch only, and its flag alone counts.
@@ -310,10 +391,10 @@ def run(program: NumericalProgram, args, *, check: bool):
                 slots.append(value)
                 continue
             elif op == "map":
-                body, shape = step.literal
+                body, shape, entry = step.literal
                 if shape[0] == 0:
                     # JAX would still trace a step, which reads an entry.
-                    value = jnp.zeros(shape, dtype)
+                    value = jnp.zeros(shape, _entry_dtype(dtype, entry))
                 else:
                     good, (value,) = jax.vmap(
                         lambda k, before=tuple(slots), body=body, valid=valid: execute(
@@ -339,9 +420,17 @@ def run(program: NumericalProgram, args, *, check: bool):
                 array, k, new = operands
                 value = array.at[k].set(new)
             elif op == "full":
-                value = jnp.full(step.literal, operands[0], dtype=dtype)
+                value = jnp.full(step.literal, operands[0])
             elif op == "real":
                 value = jnp.asarray(operands[0], dtype=dtype)
+            elif op == "complex":
+                value = jnp.asarray(operands[0], dtype=_entry_dtype(dtype, COMPLEX))
+            elif op == "conj":
+                value = jnp.conj(operands[0])
+            elif op == "real_part":
+                value = jnp.real(operands[0])
+            elif op == "imag_part":
+                value = jnp.imag(operands[0])
             elif op == "sum":
                 value = jnp.sum(operands[0])
             elif op in ("get", "put"):
@@ -352,7 +441,7 @@ def run(program: NumericalProgram, args, *, check: bool):
                         raise ValueError(f"index {k} is out of range")
                     # JAX reads another entry or refuses; the flag reports it.
                     valid = jnp.asarray(False)
-                    value = array if new else jnp.zeros(array.shape[1:], dtype=dtype)
+                    value = array if new else jnp.zeros(array.shape[1:], array.dtype)
                 else:
                     value = array.at[k].set(new[0]) if new else array[k]
             elif op == "reduce":
@@ -379,6 +468,12 @@ def run(program: NumericalProgram, args, *, check: bool):
                             array == 0, axis=axis
                         )
                         valid = valid & jnp.all((zero > 0) | (value != 0))
+                        if value.dtype.kind == "c":
+                            each = array if axis is not None else jnp.ravel(array)
+                            each = jnp.moveaxis(each, axis or 0, 0)
+                            sofar = jnp.cumprod(each, axis=0)
+                            kept = _keeps_product(sofar[:-1], each[1:], sofar[1:])
+                            valid = valid & jnp.all(kept)
             elif op in ("all", "any"):
                 value = getattr(jnp, op)(operands[0])
             elif op == "require":
@@ -391,6 +486,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                     valid = valid & jnp.all(nonzero)
                     value = a / jnp.where(nonzero, b, jnp.ones_like(b))
                     valid = valid & jnp.all((a == 0) | (value != 0))
+                    if value.dtype.kind == "c":
+                        valid = valid & jnp.all(_keeps_quotient(jnp, a, b, value))
                 else:
                     value = a / b
             elif op == "pow":
@@ -398,6 +495,10 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = base**step.literal
                 if check:
                     valid = valid & jnp.all((base == 0) | (value != 0))
+                    if value.dtype.kind == "c" and step.literal > 1:
+                        before = base ** (step.literal - 1)
+                        kept = _keeps_product(before, base, value)
+                        valid = valid & jnp.all(kept)
             elif op == "index":
                 value = operands[0][step.literal]
             elif op == "rearrange":
@@ -446,6 +547,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 elif check and op == "mul":
                     a, b = operands
                     valid = valid & jnp.all((a == 0) | (b == 0) | (value != 0))
+                    if value.dtype.kind == "c":
+                        valid = valid & jnp.all(_keeps_product(a, b, value))
             if check and value.dtype != jnp.bool_:
                 valid = valid & jnp.all(normal_or_zero(value))
             slots.append(value)
@@ -471,6 +574,8 @@ def build(program: NumericalProgram, *, jit: bool = True):
     if not isinstance(program, NumericalProgram):
         raise TypeError("lower a mathematical program before building a kernel")
     dtype = jnp.dtype(program.policy.dtype)
+    if any(entry_of(x.sort) is COMPLEX for x in program.source.inputs):
+        raise TypeError("expected real inputs")
     arity = len(program.source.inputs)
 
     def check_precision():
@@ -505,7 +610,8 @@ def build(program: NumericalProgram, *, jit: bool = True):
 
 
 def _dtype(args):
-    return next((a.dtype for a in args if not callable(a)), None)
+    """The precision of the arrays, as a real dtype."""
+    return next((_real(a.dtype) for a in args if not callable(a)), None)
 
 
 def _policy(dtype):
@@ -522,7 +628,12 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
     program = programs[root, False]
 
     def execute(*inputs):
-        args = arrays(inputs, dtype)
+        entries = tuple(entry_of(shape.sort) for shape in shapes)
+        args = arrays(inputs, dtype, entries)
+        if any(
+            callable(a) and e is COMPLEX for a, e in zip(args, entries, strict=True)
+        ):
+            raise TypeError("a function can replace a real matrix only")
         lengths = {}
         kind = _dtype(args)
         for arg, shape in zip(args, shapes, strict=True):
@@ -550,7 +661,8 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         def typed(value):
             if isinstance(value, tuple):
                 return tuple(map(typed, value))
-            return jnp.asarray(value, dtype=kind)
+            entry = COMPLEX if jnp.iscomplexobj(value) else None
+            return jnp.asarray(value, dtype=_entry_dtype(kind, entry))
 
         return (result[0], typed(result[1])) if check else typed(result)
 

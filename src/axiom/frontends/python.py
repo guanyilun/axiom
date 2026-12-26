@@ -15,6 +15,8 @@ from ..array_ops import size as vector_size
 from ..array_ops import sum as vector_sum
 from ..core import (
     BOOL,
+    COMPLEX,
+    NUMBERS,
     REAL,
     Apply,
     At,
@@ -41,8 +43,12 @@ from ..core import (
     Unary,
     Var,
     While,
+    alike,
+    complex_of,
     condition,
+    entry_of,
     named,
+    part_of,
     reduce,
     shape_of,
 )
@@ -88,7 +94,9 @@ class _Recorded:
     def _lift(self, other):
         if isinstance(other, _Recorded):
             return other.pair
-        if type(other) in (int, float):
+        if type(other) in (int, float) or (
+            type(other) is complex and isinstance(self.pair, Expr)
+        ):
             return self._build(Constant, {"value": other}, [])
         raise TypeError(f"unsupported operand: {type(other).__name__}")
 
@@ -192,6 +200,24 @@ class _Recorded:
     def T(self):
         return self._wrap(self._build(Transpose, {}, [self.pair]))
 
+    def _part(self, op):
+        if not isinstance(self.pair, Expr):
+            raise TypeError("arrays of fixed size are real")
+        return self._wrap(part_of(op, self.pair))
+
+    @property
+    def real(self):
+        return self._part("real_part")
+
+    @property
+    def imag(self):
+        return self._part("imag_part")
+
+    def conj(self):
+        return self._part("conj")
+
+    conjugate = conj
+
     @property
     def at(self):
         return _At(self)
@@ -204,14 +230,19 @@ class _Recorded:
 
     def _axiom_put(self, k, value):
         new = self._lift(value)
+        if entry_of(self.pair.sort) is COMPLEX:
+            new = complex_of(new)
         if type(k) is int:
             return self._wrap(Put(self.pair, k, new))
         return self._wrap(PutAt(self.pair, k, new))
 
     def _axiom_full(self, value):
-        """An array like this one whose every entry is a real."""
+        """An array like this one whose every entry is one number."""
         if isinstance(self.pair, Expr):
-            full = Full(self._lift(value), self.pair.sort)
+            value = self._lift(value)
+            if entry_of(self.pair.sort) is COMPLEX:
+                value = complex_of(value)
+            full = Full(value, self.pair.sort)
             # Python computes the array too, which can be undefined.
             unused = Var("unused", self.pair.sort)
             kept = full if isinstance(self.pair, Var) else Let(unused, self.pair, full)
@@ -385,7 +416,7 @@ def _literal_index(node):
 def _constant_call(name, args):
     """A registered function of constants inside a composite (arctan(1)), as a
     term rather than its float value."""
-    node = Pointwise(name, tuple(Constant(a) for a in args))
+    node = ops.pointwise(name, tuple(Constant(a) for a in args))
     return _Recorded(node, _core_build, _core_binary, _CORE)
 
 
@@ -395,12 +426,14 @@ def _core_build(kind, parameters, children):
         return Constant(parameters["value"])
     if kind is Binary and parameters["op"] in _CONDITION_OPS:
         return condition(parameters["op"], *children)
-    if kind in (Binary, Unary):
-        return kind(parameters["op"], *children)
+    if kind is Binary:
+        return Binary(parameters["op"], *alike(*children))
+    if kind is Unary:
+        return Unary(parameters["op"], *children)
     if kind is Power:
         return Power(*children, parameters["exponent"])
     if kind is Pointwise:
-        return Pointwise(parameters["name"], tuple(children))
+        return ops.pointwise(parameters["name"], tuple(children))
     return kind(*children)
 
 
@@ -697,7 +730,11 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
     source, names, body = _parse(fn)
     if any(
         not isinstance(p, Var)
-        or (p.sort is not REAL and (on_call is not None or not named(p.sort)))
+        or (
+            p.sort not in NUMBERS and not named(p.sort)
+            if on_call is None
+            else p.sort is not REAL
+        )
         for p in parameters
     ):
         raise TypeError("unsupported parameter sort")
@@ -1085,6 +1122,16 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 return Let(x, values[0], Let(v, values[1], result))
             case ast.Attribute(value=arg, attr="T") if on_call is None:
                 return Transpose(read(arg, path + (0,)))
+            case (
+                ast.Attribute(value=arg, attr="real" | "imag" as name)
+                | ast.Call(
+                    func=ast.Attribute(value=arg, attr="conj" | "conjugate" as name),
+                    args=[],
+                    keywords=[],
+                )
+            ) if on_call is None:
+                op = {"real": "real_part", "imag": "imag_part"}.get(name, "conj")
+                return part_of(op, read(arg, path + (0,)))
             case ast.Call() | ast.Subscript() if on_call is None and (
                 isinstance(node, ast.Subscript)
                 or target(node.func) in (fori_loop, scan, while_loop)
@@ -1179,7 +1226,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 function = ops.of(target(func))
                 values = tuple(read(a, path + (k,)) for k, a in enumerate(args))
                 if any(
-                    v.sort not in (REAL, BOOL)
+                    v.sort not in (*NUMBERS, BOOL)
                     and not named(v.sort)
                     and not isinstance(v.sort, Mask)
                     for v in values
@@ -1188,17 +1235,19 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                     raise TypeError(
                         f"{function.name} expects scalars or arrays with named sizes"
                     )
-                return Pointwise(function.name, values)
+                return ops.pointwise(function.name, values)
             case ast.BinOp(left=a, op=ast.MatMult(), right=b):
                 mark(node, path + (0,))
                 left = read(a, path + (0, 0))
                 right = read(b, path + (0, 1))
                 if isinstance(left.sort, Matrix) or isinstance(right.sort, Matrix):
-                    return Binary("matmul", left, right)
-                if not named(left.sort) or right.sort != left.sort:
+                    return Binary("matmul", *alike(left, right))
+                if not named(left.sort) or shape_of(right.sort) != shape_of(left.sort):
                     raise TypeError("dot product expects two symbolic vectors")
-                return Unary("sum", Binary("mul", left, right))
-            case ast.Constant(value=value) if type(value) in (int, float):
+                return Unary("sum", Binary("mul", *alike(left, right)))
+            case ast.Constant(value=value) if type(value) in (int, float) or (
+                type(value) is complex and on_call is None
+            ):
                 return Constant(value)
             case ast.UnaryOp(op=ast.USub(), operand=child):
                 return Unary("neg", read(child, path + (0,)))
@@ -1210,13 +1259,12 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                     mark(a, path + (1, 0))
                     mark(a, path + (1, 1))
                     return Let(temp, base, Binary("mul", temp, temp))
-                if base.sort is not REAL:
-                    raise TypeError("expected a real base and a natural exponent")
+                if base.sort not in NUMBERS:
+                    raise TypeError("expected a number as base and a natural exponent")
                 return Power(base, n)
             case ast.BinOp(left=a, op=op, right=b) if type(op) in _ARITH:
-                return Binary(
-                    _ARITH[type(op)], read(a, path + (0,)), read(b, path + (1,))
-                )
+                operands = read(a, path + (0,)), read(b, path + (1,))
+                return Binary(_ARITH[type(op)], *alike(*operands))
             case ast.Compare(left=a, ops=[op], comparators=[b]) if type(op) in _CMP:
                 if isinstance(op, (ast.Gt, ast.GtE)):
                     # Bind the left operand before reversing the comparison.
