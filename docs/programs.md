@@ -58,6 +58,52 @@ print(ax.verify(scaled).status)  # PROVED
 To check a function that breaks these rules, trace it instead. See
 [captured programs](captured-programs.md).
 
+## Prove a claim about the result
+
+Some functions have no simpler formula to compare with, such as a solver. State what
+must hold for the result with `@ax.verified`, and annotate the inputs as for
+`@ax.spec`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def some(x):
+    return anp.size(x) > 0
+
+
+def centered(x, result):
+    residual, center = result
+    return anp.sum(residual) == 0, residual + center == x
+
+
+@ax.verified(requires=some, ensures=centered)
+def remove_mean(x: ax.Vector["n"]):
+    center = anp.mean(x)
+    return x - center, center
+
+
+report = ax.verify(remove_mean)
+print(report.status)  # PROVED
+for goal in report.obligations:
+    print(goal.status, goal.expression)
+```
+
+- The function returns a real, an array with named sizes or a tuple of them.
+- `ensures` takes the inputs, then the result. It returns one condition or a tuple. A
+  comparison of arrays holds if it holds for every entry. `requires` takes the inputs.
+- Axiom proves that every result is defined, and one theorem per condition. The report
+  is `PROVED` if all of them are. `report.steps` has their proofs if there are several.
+- Axiom runs `requires` and `ensures` once on symbolic values, so they can be lambdas.
+  It reads the function itself from its source, with the rules above.
+- [Loops](loops.md) take `invariant=` and `decreases=` as usual, and `ax.jit` compiles
+  the function. An audit needs a reference, so compare the kernel with other code by
+  [`ax.check_against`](outside-code.md).
+- A weak claim is easy to prove. `residual + center == x` also holds for a center of 0.
+  Ask what a wrong function could still satisfy.
+- Another function that is read from its source cannot call such a function yet.
+
 ## Use elementwise functions
 
 `axiom.numpy` has real functions that work in every layer: specifications,

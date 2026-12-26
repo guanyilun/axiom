@@ -19,6 +19,7 @@ from ..modular import Session
 from ..operator_calls import trace_graph
 from ..operator_source import compile_operators
 from ..recording import component_calls as _calls
+from ..source_contracts import is_source_contract, source_contract
 from .array_rewrites import ArrayPlan, plan_array
 from .transformations import Plan, plan
 
@@ -163,6 +164,22 @@ def jit(
             output = optimization.output
         execute, checked = (
             backend.operator_executor(inputs, output, dtype, check=check)
+            for check in (False, True)
+        )
+    elif is_source_contract(fn):
+        if inputs or forall or optimize or rules:
+            raise TypeError("a function on annotated arrays takes no such options")
+        contract = source_contract(fn.__axiom__)
+        prove = partial(contract.verify, hints=hints)
+        ir = ArrayProgram(
+            fn,
+            None,
+            contract.guard,
+            contract.shapes,
+            MappingProxyType({(fn, False): contract.implementation}),
+        )
+        execute, checked = (
+            backend.array_executor(fn, ir.programs, ir.shapes, dtype, check=check)
             for check in (False, True)
         )
     else:

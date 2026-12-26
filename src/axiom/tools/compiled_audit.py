@@ -72,6 +72,11 @@ def compiled_audit(kernel, cases, rtol, atol):
     rel, absolute = map(_rational, (rtol, atol))
     if min(rel, absolute) < 0:
         raise ValueError("tolerances must be nonnegative")
+    if isinstance(kernel.ir, ArrayProgram) and kernel.ir.reference is None:
+        raise TypeError(
+            "an audit compares with a reference, and this function has none. Use"
+            " ax.check_against to compare it with other code"
+        )
     formal = kernel.proof if kernel.proof.status == "PROVED" else kernel._verify()
     rewrite = kernel.rewrite_proof
     if kernel.plan is not None and rewrite.status != "PROVED":

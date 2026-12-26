@@ -797,6 +797,11 @@ def with_function_imports(source: str) -> str:
     return head + ("\n" + library if library else "") + rest
 
 
+def describe(expr: Expr) -> str:
+    """The Lean term of an expression, with its variables under their own names."""
+    return _term(expr, {v: v.name for v in expr.free_variables})
+
+
 def render(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Standalone Lean source. Only use result at inputs satisfying defined."""
     body = definitions(expr, parameters)

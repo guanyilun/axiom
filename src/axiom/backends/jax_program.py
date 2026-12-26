@@ -549,10 +549,13 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         n = lengths.pop("n", None)
         plan = lower(program, _policy(kind), n=n, programs=programs, lengths=lengths)
         result = run(plan, args, check=check)
-        if check:
-            valid, value = result
-            return valid, jnp.asarray(value, dtype=kind)
-        return jnp.asarray(result, dtype=kind)
+
+        def typed(value):
+            if isinstance(value, tuple):
+                return tuple(map(typed, value))
+            return jnp.asarray(value, dtype=kind)
+
+        return (result[0], typed(result[1])) if check else typed(result)
 
     return execute
 

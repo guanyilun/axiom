@@ -115,6 +115,10 @@ class Functions(unittest.TestCase):
         self.x = rng.standard_normal(5).astype(np.float32)
 
     def same(self, a, b):
+        if isinstance(a, tuple):
+            for x, y in zip(a, b, strict=True):
+                self.same(x, y)
+            return
         self.assertEqual((a.shape, a.dtype), (b.shape, b.dtype))
         np.testing.assert_allclose(a, b, atol=2e-5)
 

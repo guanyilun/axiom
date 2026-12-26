@@ -93,6 +93,9 @@ class _Call:
 def verified(fn=None, *, requires=None, ensures=None, using=()):
     """Attach a contract. Calls behave normally outside a Session verification.
 
+    With inputs annotated as for ``ax.spec``, ``ensures`` takes the inputs and the
+    result, which can be a tuple of arrays, and returns one condition or several.
+
     ``using`` lists the packages whose lemmas may help to prove the contract.
     """
     lemmas = statements(using)
@@ -289,8 +292,14 @@ class Session:
             )
         if against is not None:
             raise TypeError("Session.verify accepts against only for a Program")
-        if hints and not hasattr(components, "__axiom_impl__"):
-            raise TypeError("a hint for loops needs a program or @ax.implements")
+        from .source_contracts import is_source_contract, source_contract
+
+        arrays = is_source_contract(components, inputs)
+        if hints and not hasattr(components, "__axiom_impl__") and not arrays:
+            raise TypeError(
+                "a hint for loops needs a program, @ax.implements or @ax.verified"
+                " with annotated arrays"
+            )
 
         if isinstance(components, Theorem):
             from .equivalence import verify_equivalence
@@ -325,6 +334,17 @@ class Session:
             )
         if forall:
             raise TypeError("forall requires an operator contract in a session")
+        if arrays:
+            if inputs:
+                raise TypeError("the annotations of the function give its inputs")
+            if self._lemmas:
+                raise TypeError("packages support claims about operators")
+            component = components.__axiom__
+            if requires is not None:
+                component = replace(component, requires=requires)
+            if ensures is not None:
+                component = replace(component, ensures=ensures)
+            return source_contract(component).verify(self._proved, hints)
         if hasattr(components, "__axiom__"):
             return self._nested(components, inputs, requires, ensures)
         if ensures is None:

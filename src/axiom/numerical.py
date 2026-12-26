@@ -104,7 +104,8 @@ class NumericalProgram:
     policy: ScalarPolicy
     shapes: tuple[tuple[int, ...], ...]
     instructions: tuple[Instruction, ...]
-    output: int
+    # One slot, or one per result of a program that returns a tuple.
+    output: int | tuple[int, ...]
     n: int | None = None
     sizes: tuple = ()
     # Sizes with other names than n.
@@ -377,7 +378,15 @@ def lower(
                 return append(node.op, [emit(c, scope) for c in node.children])
         raise TypeError(f"unsupported numerical expression: {type(node).__name__}")
 
-    output = emit(program.body, inputs)
+    def results(node, scope):
+        if isinstance(node, Let):
+            value = emit(node.value, scope)
+            return results(node.body, {**scope, node.var: value})
+        if isinstance(node, Tuple):
+            return tuple(emit(e, scope) for e in node.items)
+        return emit(node, scope)
+
+    output = results(program.body, inputs)
     return NumericalProgram(
         program,
         policy,
