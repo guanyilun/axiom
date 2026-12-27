@@ -7,11 +7,13 @@ from typing import Literal
 from .expressions import Expr, Unary
 from .types import (
     COMPLEX,
+    ONE_MATRIX,
     REAL,
     Linear,
     Matrix,
     Product,
     Sort,
+    Stack,
     Vector,
     array_of,
     entry_of,
@@ -217,6 +219,8 @@ class Full(Expr):
 
 
 def _row(sort: Sort, index) -> Sort:
+    if isinstance(sort, Stack):
+        raise TypeError(ONE_MATRIX)
     if not isinstance(sort, Vector | Matrix) or not named(sort):
         raise TypeError(f"expected an array with named sizes, not {sort}")
     if type(index) is not int:
@@ -238,7 +242,7 @@ class Length(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.arg)
-        if not isinstance(self.arg.sort, Vector | Matrix):
+        if not isinstance(self.arg.sort, Vector | Matrix | Stack):
             raise TypeError("length expects an array")
         if type(self.axis) is not int or not 0 <= self.axis < len(self.shape):
             raise TypeError("an array has no such axis")
@@ -273,6 +277,8 @@ class Transpose(Expr):
             sort = a
         elif isinstance(a, Linear):
             sort = Linear(a.domain, a.codomain)
+        elif isinstance(a, Stack):
+            raise TypeError(ONE_MATRIX)
         else:
             raise TypeError("transpose expects an array")
         object.__setattr__(self, "sort", sort)

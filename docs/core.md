@@ -87,7 +87,7 @@ whether it holds at all steps. The obligations of `step` are stated that way.
 With `each=True` it can have no states. Its steps are then independent, as in
 `ax.vmap`, and `output` can also be a vector, which is a row of the result. In Lean
 this is a function of the index.
-`At(x, index)` is an entry of a vector or a row of a matrix. The index has sort
+`At(x, index)` is an entry of a vector, a row of a matrix, or a matrix of a `Stack`. The index has sort
 `Below(size)`, which must name the size of the axis it reads.
 `PutAt(x, index, value)` replaces that entry or row. `Full(value, sort)` is the
 array with named sizes whose every entry is one real. `Unary("real", index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a

@@ -45,6 +45,7 @@ from .core import (
     Rearrange,
     Reduce,
     Require,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -189,7 +190,7 @@ def lower(
     def shape(sort):
         if sort in (*NUMBERS, BOOL) or isinstance(sort, Below):
             return ()
-        if isinstance(sort, Vector | Matrix | Mask):
+        if isinstance(sort, Vector | Matrix | Stack | Mask):
             return tuple(size_value(d, actual) for d in shape_of(sort))
         if isinstance(sort, Linear):
             return (size(sort.codomain), size(sort.domain))

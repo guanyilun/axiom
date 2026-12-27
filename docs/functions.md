@@ -242,6 +242,33 @@ print(ax.verify(real_filter).status)  # PROVED
   for it, and take the real part last.
 - For an empty `x`, `rfft(x)` is one zero. NumPy raises an error.
 
+### One matrix per frequency
+
+A filter can also mix several series, with
+[a different matrix](programs.md#use-a-different-matrix-for-every-row) for each frequency.
+`rfft(x)` has a row per series, and `.T` makes it a row per frequency:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(ensures=lambda U, x, out: out >= 0)
+def power(U: ax.ComplexMatrix["n // 2 + 1", "d", "m"], x: ax.Matrix["d", "n"]):
+    y = anp.fft.rfft(x).T
+    y = ax.vmap(lambda M, r: M @ (M.T.conj() @ r))(U, y)
+    return anp.sum(x * anp.fft.irfft(y.T, x.shape[-1]))
+
+
+print(ax.verify(power).status)  # PROVED
+```
+
+- The transpose of a filter applies the conjugate transpose of each matrix. The filter above
+  applies `M @ M.T.conj()`, which is its own conjugate transpose.
+- The same holds for `fft` and `ifft(...).real`, and for a real matrix in place of the
+  transform.
+- Axiom does not prove that one filter undoes another. That needs a condition on every matrix.
+
 ## Linear algebra
 
 `@` and `.T` work on all matrices. Inverses and solves are available for

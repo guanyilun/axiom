@@ -50,10 +50,18 @@ class Vector:
         return _Shape((n,))
 
 
+def _matrix(dims, complex=False):
+    """Two sizes, or three for a stack of matrices counted by the first."""
+    if not isinstance(dims, tuple) or len(dims) not in (2, 3):
+        raise ValueError("a matrix has two sizes, and a stack of matrices three")
+    if len(dims) == 3 and not all(isinstance(n, str) for n in dims):
+        raise ValueError("a stack of matrices has named sizes")
+    return _Shape(dims, complex=complex)
+
+
 class Matrix:
     def __class_getitem__(cls, dims):
-        m, n = dims
-        return _Shape((m, n))
+        return _matrix(dims)
 
 
 class SymmetricMatrix:
@@ -68,8 +76,7 @@ class ComplexVector:
 
 class ComplexMatrix:
     def __class_getitem__(cls, dims):
-        m, n = dims
-        return _Shape((m, n), complex=True)
+        return _matrix(dims, complex=True)
 
 
 _NUMBER = {"Real": Real, "Complex": Complex}

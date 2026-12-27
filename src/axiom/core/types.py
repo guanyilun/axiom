@@ -121,6 +121,30 @@ class Matrix:
             raise TypeError("invalid symmetry declaration")
 
 
+ONE_MATRIX = "a stack of matrices is used one matrix at a time, with vmap"
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Matrices of the same named sizes, counted by the first axis.
+
+    A sort of its own, so whatever accepts a vector or a matrix rejects it. A step
+    of vmap takes one matrix of it.
+    """
+
+    count: str
+    rows: str
+    cols: str
+    entry: Scalar = REAL
+
+    def __post_init__(self):
+        for size in (self.count, self.rows, self.cols):
+            if not isinstance(size, str):
+                raise TypeError("a stack of matrices has named sizes")
+            _dimension(size)
+        _entry(self.entry)
+
+
 @dataclass(frozen=True, eq=False)
 class ProbabilitySpace:
     """All inputs sampled together refer to one instance."""
@@ -178,7 +202,7 @@ class Product:
     items: tuple
 
 
-Sort = Scalar | Vector | Mask | Matrix | Below | Random | Linear | Product
+Sort = Scalar | Vector | Mask | Matrix | Stack | Below | Random | Linear | Product
 
 
 def named(sort: Sort) -> bool:
@@ -186,10 +210,17 @@ def named(sort: Sort) -> bool:
     return isinstance(sort, Vector | Matrix) and isinstance(shape_of(sort)[0], str)
 
 
-def array_of(shape: tuple, entry: Scalar = REAL) -> "Scalar | Vector | Matrix":
+def mappable(sort: Sort) -> bool:
+    """Whether vmap can run over the first axis: a named array, or a stack of them."""
+    return named(sort) or isinstance(sort, Stack)
+
+
+def array_of(shape: tuple, entry: Scalar = REAL) -> "Scalar | Vector | Matrix | Stack":
     """The numbers of this shape. No axes are one number."""
     if not shape:
         return entry
+    if len(shape) == 3:
+        return Stack(*shape, entry)
     return Vector(*shape, entry) if len(shape) == 1 else Matrix(*shape, False, entry)
 
 
@@ -206,7 +237,7 @@ def size_names(sorts) -> tuple[str, ...]:
         dict.fromkeys(
             size_parts(d)[0]
             for s in sorts
-            if isinstance(s, Vector | Matrix | Mask)
+            if isinstance(s, Vector | Matrix | Stack | Mask)
             for d in shape_of(s)
             if isinstance(d, str)
         )
@@ -225,6 +256,11 @@ def arithmetic(left: Sort, right: Sort) -> Sort:
         return arithmetic(right, left)
     if any(s is BOOL or isinstance(s, Mask) for s in (left, right)):
         raise TypeError("no arithmetic on predicates")
+    if isinstance(left, Stack) or isinstance(right, Stack):
+        raise TypeError(ONE_MATRIX)
+    if isinstance(left, Below) or isinstance(right, Below):
+        # The result can lie outside the range of the index.
+        raise TypeError("convert a loop's index to a number before arithmetic")
     if left == right:
         return left
     if (
@@ -273,6 +309,8 @@ def _outer_inner(sort, last=True):
         return (sort.rows, sort.cols) if last else (sort.cols, sort.rows)
     if isinstance(sort, Vector):
         return None, sort.length
+    if isinstance(sort, Stack):
+        raise TypeError(ONE_MATRIX)
     raise TypeError("matrix multiplication requires nonempty array operands")
 
 
@@ -285,7 +323,7 @@ def kind_of(sort) -> str:
         return _KINDS[sort]
     if isinstance(sort, Linear):
         return "operator"
-    if isinstance(sort, Vector | Matrix):
+    if isinstance(sort, Vector | Matrix | Stack):
         return "array" if sort.entry is REAL else "complex_array"
     if isinstance(sort, Mask):
         return "mask"
@@ -306,6 +344,8 @@ def shape_of(sort) -> tuple:
         return (sort.length, sort.cols)
     if isinstance(sort, Matrix):
         return (sort.rows, sort.cols)
+    if isinstance(sort, Stack):
+        return (sort.count, sort.rows, sort.cols)
     if isinstance(sort, Product):
         return sort.items
     return ()
@@ -319,7 +359,7 @@ def sort_named(kind: str, shape: tuple = ()) -> Sort:
         return Linear(*shape)
     if kind == "mask" and len(shape) in (1, 2):
         return Mask(*shape)
-    if kind in ("array", "complex_array") and len(shape) in (1, 2):
+    if kind in ("array", "complex_array") and len(shape) in (1, 2, 3):
         return array_of(tuple(shape), REAL if kind == "array" else COMPLEX)
     if kind == "tuple":
         return Product(tuple(shape))

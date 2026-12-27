@@ -60,4 +60,53 @@ theorem im_mul (A : Fin m → Fin n → ℝ) (B : Fin n → Fin p → ℂ) (i : 
       mul A (fun i j => Complex.im (B i j)) i j := by
   simp [mul]
 
+/-! The real part of the inner product of two complex vectors. A matrix moves across it
+as its conjugate transpose. -/
+
+def dot (x y : Fin m → ℂ) : ℝ := ∑ i, ((x i).re * (y i).re + (x i).im * (y i).im)
+
+theorem dot_eq (x y : Fin m → ℂ) : dot x y = (∑ i, starRingEnd ℂ (x i) * y i).re := by
+  simp [dot, Complex.mul_re]
+
+theorem dot_comm (x y : Fin m → ℂ) : dot x y = dot y x :=
+  Finset.sum_congr rfl fun _ _ => by ring
+
+theorem dot_mul (A : Fin m → Fin n → ℂ) (x : Fin m → ℂ) (y : Fin n → ℂ) :
+    dot x (mulVec A y) = dot (mulVec (fun i j => starRingEnd ℂ (T A i j)) x) y := by
+  rw [dot_eq, dot_eq, AxiomMatrix.dot_mulVec]
+  congr 1; refine Finset.sum_congr rfl fun i _ => ?_
+  rw [conj_mulVec]; simp only [Complex.conj_conj]
+
+theorem dot_add (x y z : Fin m → ℂ) : dot x (fun i => y i + z i) = dot x y + dot x z := by
+  simp only [dot, ← Finset.sum_add_distrib]
+  exact Finset.sum_congr rfl fun _ _ => by simp only [Complex.add_re, Complex.add_im]; ring
+
+theorem add_dot (x y z : Fin m → ℂ) : dot (fun i => y i + z i) x = dot y x + dot z x := by
+  simp only [dot_comm _ x, dot_add]
+
+theorem dot_sub (x y z : Fin m → ℂ) : dot x (fun i => y i - z i) = dot x y - dot x z := by
+  simp only [dot, ← Finset.sum_sub_distrib]
+  exact Finset.sum_congr rfl fun _ _ => by simp only [Complex.sub_re, Complex.sub_im]; ring
+
+theorem sub_dot (x y z : Fin m → ℂ) : dot (fun i => y i - z i) x = dot y x - dot z x := by
+  simp only [dot_comm _ x, dot_sub]
+
+theorem dot_weight (x : Fin m → ℂ) (w : Fin m → ℂ) (y : Fin m → ℂ) :
+    dot x (fun i => w i * y i) = dot (fun i => starRingEnd ℂ (w i) * x i) y :=
+  Finset.sum_congr rfl fun _ _ => by
+    simp only [Complex.mul_re, Complex.mul_im, Complex.conj_re, Complex.conj_im]; ring
+
+theorem dot_weight_right (x : Fin m → ℂ) (w : Fin m → ℂ) (y : Fin m → ℂ) :
+    dot x (fun i => y i * w i) = dot (fun i => starRingEnd ℂ (w i) * x i) y := by
+  simp only [mul_comm (y _), dot_weight]
+
+theorem dot_nonneg (x : Fin m → ℂ) : 0 ≤ dot x x :=
+  Finset.sum_nonneg fun _ _ => add_nonneg (mul_self_nonneg _) (mul_self_nonneg _)
+
+theorem dot_weight_nonneg (w : Fin m → ℝ) (x : Fin m → ℂ) (hw : ∀ i, 0 ≤ w i) :
+    0 ≤ dot (fun i => Complex.ofReal (w i) * x i) x :=
+  Finset.sum_nonneg fun i _ => by
+    simp only [Complex.re_ofReal_mul, Complex.im_ofReal_mul, mul_assoc, ← mul_add]
+    exact mul_nonneg (hw i) (add_nonneg (mul_self_nonneg _) (mul_self_nonneg _))
+
 end AxiomComplex

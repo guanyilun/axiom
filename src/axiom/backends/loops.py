@@ -28,6 +28,7 @@ from ..core import (
     Var,
     While,
     alike,
+    mappable,
     named,
     rebuild,
     shape_of,
@@ -55,6 +56,7 @@ from .lean import (
     loop_terms,
     matrix_proofs,
     reduction_proofs,
+    row_sum_proofs,
     state_terms,
     with_function_imports,
 )
@@ -155,7 +157,7 @@ def _entry(expr: Expr, index: Var, stop: Var) -> Expr:
 def _reads(expr: Expr, stop: Var) -> bool:
     """Whether the loop's axis occurs in the expression."""
     return any(
-        named(node.sort) and stop.sort.size in shape_of(node.sort)
+        mappable(node.sort) and stop.sort.size in shape_of(node.sort)
         for node in walk(expr)
     )
 
@@ -481,7 +483,7 @@ def _attempt(chosen, text, conditional=(), tests=False) -> str:
         f" | ((try simp only [Pi.pow_apply] at *) <;> congr 1 <;> {SUM_ALGEBRA})"
         f" | (funext i; {SUM_ALGEBRA})"
         f" | (apply Finset.sum_congr rfl; intro i _; {SUM_ALGEBRA})"
-        f"{function_proofs(text)}{branch_proofs(text)}{entrywise_proofs(text)}"
+        f"{row_sum_proofs(text)}{function_proofs(text)}{branch_proofs(text)}{entrywise_proofs(text)}"
         f"{matrix_proofs(text)}{reduction_proofs(text)}{index_proofs(text)}"
         " | (apply AxiomLoop.run_congr <;> intros <;> ring1)"
         " | (funext i; apply AxiomLoop.run_congr <;> intros <;> ring1)"

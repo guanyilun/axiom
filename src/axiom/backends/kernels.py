@@ -78,13 +78,14 @@ def kernel_source(
         casts += f"  clear {names}\n  try simp only [{facts}] at hg\n"
         casts += f"  try simp only [{facts}] at hd\n  try simp only [{facts}]\n"
     domain = domain_tactic(ops.lemmas_for(text), text)
+    value_proof, defined = value_proofs(text, kernel.inputs, "kernel")
     return with_function_imports(
         claim
         + f"""
 namespace Kernel
 {read}end Kernel
 
-theorem {STEP} {params} (hg : G0.result{args}) {given}
+{defined}theorem {STEP} {params} (hg : G0.result{args}) {given}
     (hd : P0.defined{args}) :
     Kernel.defined{args} ∧ P0.result{args} = Kernel.result{args} := by
   unfold G0.result at hg
@@ -95,7 +96,7 @@ theorem {STEP} {params} (hg : G0.result{args}) {given}
   · first
     | with_reducible rfl
     | (dsimp only <;> with_reducible rfl)
-    | rfl{value_proofs(text, kernel.inputs)}{_loop_proofs(text)}
+    | rfl{value_proof}{_loop_proofs(text)}
     | (simp_all <;> grind) | grind
 
 theorem {THEOREM} {params} (hg : G0.result{args}) {given} :

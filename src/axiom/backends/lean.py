@@ -31,6 +31,7 @@ from ..core import (
     PutAt,
     Reduce,
     Require,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -38,6 +39,7 @@ from ..core import (
     Vector,
     While,
     complex_of,
+    mappable,
     named,
     obligations,
     shape_of,
@@ -100,7 +102,7 @@ def _sort(sort):
         return _NUMBER[sort]
     if sort is BOOL:
         return "Prop"
-    if _is_array(sort):
+    if _is_array(sort) or isinstance(sort, Stack):
         axes = " → ".join(f"Fin {lean_size(d)}" for d in shape_of(sort))
         return f"{axes} → {'Prop' if isinstance(sort, Mask) else _NUMBER[sort.entry]}"
     if isinstance(sort, Below):
@@ -421,7 +423,7 @@ def binders(parameters):
 def definitions(expr: Expr, parameters: tuple[Var, ...]) -> str:
     """Generate a pair of definitions for use inside a caller-owned Lean namespace."""
     if any(
-        not isinstance(p, Var) or (p.sort not in NUMBERS and not named(p.sort))
+        not isinstance(p, Var) or (p.sort not in NUMBERS and not mappable(p.sort))
         for p in parameters
     ):
         raise TypeError("expected numbers or arrays as parameters")
@@ -506,6 +508,19 @@ def _entries_of(text: str) -> str:
     return f"AxiomLoop.get, AxiomIndex.put, dite_apply, ite_apply{transposed}"
 
 
+def shared(name: str, proofs: str) -> tuple[str, str]:
+    """These alternatives as one tactic, and its definition. Lean takes long to read
+    them, so a proof that tries them in several places names them."""
+    if not proofs:
+        return "", ""
+    # Hypotheses keep the names they have where the tactic is used.
+    steps = " ".join(proofs.split())
+    return f" | {name}", (
+        f'set_option hygiene false in\nlocal macro "{name}" : tactic =>'
+        f" `(tactic| (first {steps}))\n"
+    )
+
+
 def row_proofs(text: str, proofs: str) -> str:
     """Equality alternatives for results of vmap: compare one row at a time."""
     if "(fun m" not in text:
@@ -572,6 +587,7 @@ _MATRIX_FORMS = ", ".join(
     f"AxiomMatrix.{name}"
     for name in [
         "T_T",
+        "T_zero",
         "T_add",
         "T_sub",
         "T_neg",
@@ -999,6 +1015,63 @@ def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
     )
 
 
+def row_sum_proofs(text: str) -> str:
+    """Equality alternatives for sums over the entries of an array with the results
+    of vmap: one inner product per row, across which each step's matrices move."""
+    if "(fun m" not in text or "AxiomMatrix." not in text or "∑" not in text:
+        return ""
+
+    def names(library, *found):
+        return ", ".join(f"{library}.{name}" for name in found)
+
+    libraries = ["AxiomMatrix"] + ["AxiomComplex"] * has_complex(text)
+    transforms = [x for x in ("AxiomFourier", "AxiomRealFourier") if f"{x}." in text]
+    sums = ", ".join(
+        [
+            names(x, "columns_dot", "dot_columns", "rows_dot", "dot_rows")
+            for x in transforms
+        ]
+        + [
+            names(
+                "AxiomMatrix",
+                *("rows_dot_T_mul", "T_mul_rows_dot", "rows_dot_mul", "mul_rows_dot"),
+                *("rows_dot_T", "T_rows_dot"),
+            )
+        ]
+    )
+    split = ", ".join(names(x, "dot_add", "dot_sub") for x in libraries)
+    weights = ", ".join(names(x, "dot_weight", "dot_weight_right") for x in libraries)
+    moved = ", ".join(names(x, "dot_mul", "add_dot", "sub_dot") for x in libraries)
+    rules = matrix_forms(text)
+    parts = (
+        "_root_.mul_add, _root_.add_mul, _root_.mul_sub, _root_.sub_mul,"
+        " Finset.sum_add_distrib, Finset.sum_sub_distrib, AxiomMatrix.sum_smul,"
+        " AxiomMatrix.smul_sum"
+    )
+    start = (
+        f"(try dsimp only at *); (try refine if_pos ?_); (try simp only [{rules}]);"
+        f" (try simp only [{parts}]);"
+        f" (first | simp only [{sums}] | simp only [AxiomMatrix.rows_dot])"
+    )
+    signs = " | ".join(
+        f"exact {x}.dot_nonneg _ | (refine {x}.dot_weight_nonneg _ _ (fun i => ?_);"
+        " first | assumption | positivity | grind)"
+        for x in libraries
+    )
+    across = " | ".join(f"rw [{x}.dot_mul]" for x in libraries)
+    # A product A @ (A.T @ x) becomes a square when its first factor moves.
+    return (
+        f" | ({start}; (repeat' first | {signs} | simp only [{split}]"
+        " | apply add_nonneg | refine mul_nonneg (by positivity) ?_"
+        f" | simp only [{weights}, {rules}]"
+        f" | ((first | {across}); (try simp only [{rules}]))"
+        " | refine Finset.sum_nonneg fun k _ => ?_); done)"
+        f" | ({start}; (try simp only [{split}, {weights}, {moved}, {rules}]);"
+        " first | done | rfl | ring1"
+        " | (refine Finset.sum_congr rfl fun k _ => ?_; ring1))"
+    )
+
+
 def matrix_proofs(text: str) -> str:
     """Equality alternatives for matrices of any size: normal forms of products,
     then the sums they stand for, exchanging the order of summation."""
@@ -1197,7 +1270,7 @@ FOURIER_IMPORTS = ("Mathlib.RingTheory.RootsOfUnity.Complex",)
 
 def imports_for(parameters):
     imports = IMPORTS
-    if any(isinstance(p, Var) and named(p.sort) for p in parameters):
+    if any(isinstance(p, Var) and mappable(p.sort) for p in parameters):
         imports += "import Mathlib.Data.Fintype.Basic\n"
         imports += "import Mathlib.Data.Fintype.Card\n"
         imports += "import Mathlib.Algebra.BigOperators.Group.Finset.Basic\n"

@@ -1,7 +1,7 @@
 """Build a Lean unit for a strict tape with explicit program dependencies."""
 
 from .. import ops
-from ..core import Let, named, obligations
+from ..core import Let, mappable, obligations
 from ..helpers import Call
 from .lean import (
     SUM_ALGEBRA,
@@ -16,6 +16,7 @@ from .lean import (
     function_proofs,
     imports_for,
     matrix_proofs,
+    row_sum_proofs,
     size_arguments,
     with_function_imports,
 )
@@ -35,7 +36,7 @@ def composed(step, names):
     env = {v: f"x{i}" for i, v in enumerate(inputs)}
     parts = [imports_for(inputs), "import Mathlib.Tactic.Ring\n"]
     sums = ""
-    if any(named(x.sort) for x in inputs):
+    if any(mappable(x.sort) for x in inputs):
         congruence = (
             f"((try simp only [Pi.pow_apply] at *) <;> congr 1 <;> {SUM_ALGEBRA})"
         )
@@ -75,7 +76,12 @@ def composed(step, names):
     # Facts of the functions in the programs, for definedness and the value.
     text = "".join(parts) + conditions + definitions(step.target.body, inputs)
     domain_alt = f" | {domain_tactic(ops.lemmas_for(text), text)}"
-    sums += function_proofs(text) + branch_proofs(text) + entrywise_proofs(text)
+    sums += (
+        row_sum_proofs(text)
+        + function_proofs(text)
+        + branch_proofs(text)
+        + entrywise_proofs(text)
+    )
     sums += matrix_proofs(text)
     sums += complex_proofs(text, sums)
     parts.append(f"""

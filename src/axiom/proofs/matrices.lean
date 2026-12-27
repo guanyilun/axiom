@@ -13,6 +13,8 @@ theorem T_T (A : Fin m → Fin n → R) : T (T A) = A := rfl
 
 variable [CommRing R]
 
+theorem T_zero : T (fun (_ : Fin m) (_ : Fin n) => (0 : R)) = fun _ _ => 0 := rfl
+
 def mul (A : Fin m → Fin n → R) (B : Fin n → Fin p → R) : Fin m → Fin p → R :=
   fun i j => ∑ k : Fin n, A i k * B k j
 
@@ -367,5 +369,79 @@ theorem smul_div_mul (B : Fin n → Fin p → K) (c : K) (X : Fin m → Fin n �
   exact Finset.sum_congr rfl fun _ _ => by ring
 
 end
+
+/-! One inner product per row of a sum over the entries of two matrices. A matrix moves
+from one of its factors to the other, so a filter with a matrix per row is symmetric or
+positive if each of its matrices is. -/
+
+def dot (x y : Fin m → R) : R := ∑ i, x i * y i
+
+theorem dot_mul (A : Fin m → Fin n → R) (x : Fin m → R) (y : Fin n → R) :
+    dot x (mulVec A y) = dot (mulVec (T A) x) y := dot_mulVec A x y
+
+theorem dot_add (x y z : Fin m → R) : dot x (fun i => y i + z i) = dot x y + dot x z := by
+  simp only [dot, _root_.mul_add, Finset.sum_add_distrib]
+
+theorem add_dot (x y z : Fin m → R) : dot (fun i => y i + z i) x = dot y x + dot z x := by
+  simp only [dot, _root_.add_mul, Finset.sum_add_distrib]
+
+theorem dot_sub (x y z : Fin m → R) : dot x (fun i => y i - z i) = dot x y - dot x z := by
+  simp only [dot, _root_.mul_sub, Finset.sum_sub_distrib]
+
+theorem sub_dot (x y z : Fin m → R) : dot (fun i => y i - z i) x = dot y x - dot z x := by
+  simp only [dot, _root_.sub_mul, Finset.sum_sub_distrib]
+
+theorem dot_weight (x w y : Fin m → R) :
+    dot x (fun i => w i * y i) = dot (fun i => w i * x i) y :=
+  Finset.sum_congr rfl fun _ _ => by ring
+
+theorem dot_weight_right (x w y : Fin m → R) :
+    dot x (fun i => y i * w i) = dot (fun i => w i * x i) y :=
+  Finset.sum_congr rfl fun _ _ => by ring
+
+theorem dot_nonneg (x : Fin m → ℝ) : 0 ≤ dot x x :=
+  Finset.sum_nonneg fun _ _ => mul_self_nonneg _
+
+theorem dot_weight_nonneg (w x : Fin m → ℝ) (hw : ∀ i, 0 ≤ w i) :
+    0 ≤ dot (fun i => w i * x i) x :=
+  Finset.sum_nonneg fun i _ => by
+    rw [mul_assoc]; exact mul_nonneg (hw i) (mul_self_nonneg _)
+
+theorem sum_smul (c : R) (X Z : Fin m → Fin n → R) :
+    ∑ i, ∑ j, X i j * (c * Z i j) = c * ∑ i, ∑ j, X i j * Z i j := by
+  simp only [Finset.mul_sum, mul_left_comm]
+
+theorem smul_sum (c : R) (X Z : Fin m → Fin n → R) :
+    ∑ i, ∑ j, c * Z i j * X i j = c * ∑ i, ∑ j, Z i j * X i j := by
+  simp only [Finset.mul_sum, mul_assoc]
+
+theorem rows_dot (X Z : Fin m → Fin n → R) :
+    ∑ i, ∑ j, X i j * Z i j = ∑ i, dot (X i) (Z i) := rfl
+
+theorem rows_dot_T (X : Fin m → Fin n → R) (Z : Fin n → Fin m → R) :
+    ∑ i, ∑ j, X i j * T Z i j = ∑ k, dot (T X k) (Z k) := Finset.sum_comm
+
+theorem T_rows_dot (X : Fin m → Fin n → R) (Z : Fin n → Fin m → R) :
+    ∑ i, ∑ j, T Z i j * X i j = ∑ k, dot (Z k) (T X k) := Finset.sum_comm
+
+theorem rows_dot_mul (X : Fin m → Fin p → R) (A : Fin m → Fin n → R) (Z : Fin n → Fin p → R) :
+    ∑ i, ∑ j, X i j * mul A Z i j = ∑ k, dot (mul (T A) X k) (Z k) := by
+  have h := sum_mul_weight_left X A Z (fun _ _ => 1)
+  simpa only [mul_one, dot] using h
+
+theorem mul_rows_dot (X : Fin m → Fin p → R) (A : Fin m → Fin n → R) (Z : Fin n → Fin p → R) :
+    ∑ i, ∑ j, mul A Z i j * X i j = ∑ k, dot (Z k) (mul (T A) X k) := by
+  simp only [mul_comm (mul A Z _ _), rows_dot_mul, dot, mul_comm (Z _ _)]
+
+theorem rows_dot_T_mul (X : Fin m → Fin p → R) (Z : Fin n → Fin m → R) (B : Fin n → Fin p → R) :
+    ∑ i, ∑ j, X i j * mul (T Z) B i j = ∑ k, dot (mul B (T X) k) (Z k) := by
+  have h := rows_dot_mul (T X) (T B) Z
+  rw [T_T] at h; rw [← h, Finset.sum_comm]
+  refine Finset.sum_congr rfl fun j _ => Finset.sum_congr rfl fun i _ => ?_
+  simp only [T, mul, mul_comm (Z _ _)]
+
+theorem T_mul_rows_dot (X : Fin m → Fin p → R) (Z : Fin n → Fin m → R) (B : Fin n → Fin p → R) :
+    ∑ i, ∑ j, mul (T Z) B i j * X i j = ∑ k, dot (Z k) (mul B (T X) k) := by
+  simp only [mul_comm (mul (T Z) B _ _), rows_dot_T_mul, dot, mul_comm (Z _ _)]
 
 end AxiomMatrix

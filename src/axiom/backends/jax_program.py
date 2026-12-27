@@ -11,7 +11,7 @@ numbers this holds for each part.
 import operator
 
 from .. import ops
-from ..core import COMPLEX, ONE, DirectSum, entry_of, size_parts, size_value
+from ..core import COMPLEX, ONE, REAL, DirectSum, entry_of, size_parts, size_value
 from ..numerical import NumericalProgram
 from ..ops import fourier
 
@@ -577,7 +577,8 @@ def build(program: NumericalProgram, *, jit: bool = True):
     if not isinstance(program, NumericalProgram):
         raise TypeError("lower a mathematical program before building a kernel")
     dtype = jnp.dtype(program.policy.dtype)
-    if any(entry_of(x.sort) is COMPLEX for x in program.source.inputs):
+    sorts = [x.sort for x in program.source.inputs]
+    if any(COMPLEX in (entry_of(s), getattr(s, "entry", None)) for s in sorts):
         raise TypeError("expected real inputs")
     arity = len(program.source.inputs)
 
@@ -631,7 +632,7 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
     program = programs[root, False]
 
     def execute(*inputs):
-        entries = tuple(entry_of(shape.sort) for shape in shapes)
+        entries = tuple(COMPLEX if shape.complex else REAL for shape in shapes)
         args = arrays(inputs, dtype, entries)
         if any(
             callable(a) and e is COMPLEX for a, e in zip(args, entries, strict=True)

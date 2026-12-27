@@ -40,6 +40,7 @@ print(ax.verify(scaled).status)  # PROVED
   | `ax.Real` | One real number |
   | `ax.Vector["n"]`, `ax.Matrix["m", "n"]` | Any size, including 0. Equal names mean equal sizes. |
   | `ax.Vector["n // 2 + 1"]` | [A size computed from another](#use-a-size-computed-from-another) |
+  | `ax.Matrix["f", "m", "n"]` | A matrix for each of `f` rows. See [below](#use-a-different-matrix-for-every-row). |
   | `ax.Vector[3]`, `ax.Matrix[2, 3]` | A fixed size |
   | `ax.SymmetricMatrix[3]` | A fixed size, equal to its transpose |
   | `ax.Complex`, `ax.ComplexVector["n"]`, `ax.ComplexMatrix["m", "n"]` | [Complex numbers](#use-complex-numbers), any size |
@@ -410,6 +411,47 @@ must be defined on every row: a mean of each row needs `anp.size(X, axis=1) > 0`
 `ax.jit` runs it with `jax.vmap`. The function also works without Axiom's kernel, on
 NumPy arrays and under `jax.jit` and `jax.grad`. To run a proved function on a batch without
 proving anything about the batch, [apply `jax.vmap` to the kernel](jax.md#jax-execution).
+
+### Use a different matrix for every row
+
+`ax.Matrix["f", "m", "n"]` is a stack of `f` matrices, and `ax.ComplexMatrix` takes three
+sizes too. The first axis counts the matrices, as in NumPy. `ax.vmap` gives the function
+one of them for every row:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(
+    requires=lambda U, w, x, y: anp.all(w >= 0),
+    ensures=lambda U, w, x, y, out: (out[0] == out[1], out[2] >= 0),
+)
+def coupled(
+    U: ax.Matrix["f", "d", "m"],
+    w: ax.Matrix["f", "d"],
+    x: ax.Matrix["f", "d"],
+    y: ax.Matrix["f", "d"],
+):
+    of_x = ax.vmap(lambda M, v, r: v * r + M @ (M.T @ r))(U, w, x)
+    of_y = ax.vmap(lambda M, v, r: v * r + M @ (M.T @ r))(U, w, y)
+    return anp.sum(y * of_x), anp.sum(of_y * x), anp.sum(x * of_x)
+
+
+print(ax.verify(coupled).status)  # PROVED
+```
+
+- Axiom proves that such products are linear, how they combine, and that they are
+  symmetric or positive semidefinite if the form of each matrix shows it, as
+  `M @ M.T` and `M + M.T` do.
+- There is no direct way to say that every matrix of a stack is, for example, symmetric.
+  A condition such as `anp.all(errors == 0)`, with one error per matrix, can be written, but
+  Axiom does not find proofs that use it. Build the matrices from factors as above.
+- In a [loop](loops.md), `B[k]` is the matrix at the loop's index.
+- A stack is an input. Arithmetic on whole stacks and comparisons of them, stacks as states
+  of a loop, functions under `ax.vmap` that return a matrix, and stacks of fixed size are
+  not supported.
+- For one matrix per frequency, see [transforms of real data](functions.md#one-matrix-per-frequency).
 
 ## Read and replace entries
 

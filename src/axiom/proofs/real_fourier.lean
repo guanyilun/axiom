@@ -371,4 +371,29 @@ theorem rfft_zero (n : ℕ) (hn : 0 < n / 2 + 1) (x : Fin n → ℂ) :
     mulVec (rfft n) x ⟨0, hn⟩ = ∑ i, x i := by
   simp [mulVec, rfft]
 
+/-! Real data times an inverse transform, as one inner product per frequency: of columns,
+then of rows. -/
+
+theorem columns_dot (n : ℕ) (X : Fin n → Fin m → ℝ) (Z : Fin (n / 2 + 1) → Fin m → ℂ) :
+    ∑ i, ∑ j, X i j * (mul (irfft n) Z i j).re =
+      ∑ k : Fin (n / 2 + 1), (n : ℝ)⁻¹ * ((times n k : ℝ) * AxiomComplex.dot (mul (rfft n) (fun i j => (X i j : ℂ)) k) (Z k)) := by
+  simp only [dot_undo_columns, AxiomComplex.dot, Finset.mul_sum]
+
+theorem dot_columns (n : ℕ) (X : Fin n → Fin m → ℝ) (Z : Fin (n / 2 + 1) → Fin m → ℂ) :
+    ∑ i, ∑ j, (mul (irfft n) Z i j).re * X i j =
+      ∑ k : Fin (n / 2 + 1), (n : ℝ)⁻¹ * ((times n k : ℝ) * AxiomComplex.dot (Z k) (mul (rfft n) (fun i j => (X i j : ℂ)) k)) := by
+  simp only [mul_comm (Complex.re _), columns_dot, AxiomComplex.dot_comm (Z _)]
+
+theorem rows_dot (n : ℕ) (X : Fin m → Fin n → ℝ) (Z : Fin (n / 2 + 1) → Fin m → ℂ) :
+    ∑ i, ∑ j, X i j * (mul (T Z) (T (irfft n)) i j).re =
+      ∑ k : Fin (n / 2 + 1), (n : ℝ)⁻¹ * ((times n k : ℝ) * AxiomComplex.dot (mul (rfft n) (fun i j => Complex.ofReal (T X i j)) k) (Z k)) := by
+  rw [← columns_dot, Finset.sum_comm]
+  refine Finset.sum_congr rfl fun j _ => Finset.sum_congr rfl fun i _ => ?_
+  rw [mul_T_irfft_apply]; rfl
+
+theorem dot_rows (n : ℕ) (X : Fin m → Fin n → ℝ) (Z : Fin (n / 2 + 1) → Fin m → ℂ) :
+    ∑ i, ∑ j, (mul (T Z) (T (irfft n)) i j).re * X i j =
+      ∑ k : Fin (n / 2 + 1), (n : ℝ)⁻¹ * ((times n k : ℝ) * AxiomComplex.dot (Z k) (mul (rfft n) (fun i j => Complex.ofReal (T X i j)) k)) := by
+  simp only [mul_comm (Complex.re _), rows_dot, AxiomComplex.dot_comm (Z _)]
+
 end AxiomRealFourier

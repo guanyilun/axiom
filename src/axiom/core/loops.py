@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Length
+from .arrays import Length, Tuple
 from .expressions import Expr, Var
 from .types import (
     BOOL,
@@ -19,6 +19,7 @@ from .types import (
     Vector,
     array_of,
     entry_of,
+    mappable,
     named,
     shape_of,
 )
@@ -26,7 +27,8 @@ from .types import (
 
 @dataclass(frozen=True)
 class At(Expr):
-    """The entry of a vector, or the row of a matrix, at a loop's index.
+    """The entry of a vector, the row of a matrix, or the matrix of a stack, at a
+    loop's index.
 
     The sort of an index names the size it stays below, which must be the size
     of the array, so the entry exists.
@@ -68,6 +70,8 @@ class PutAt(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.arg, self.index, self.value)
+        if not named(self.arg.sort):
+            raise TypeError("expected a vector or a matrix with named sizes")
         _inside(self.arg.sort, self.index.sort)
         row = At(self.arg, self.index).sort
         if self.arg.sort.entry is REAL and entry_of(self.value.sort) is COMPLEX:
@@ -77,7 +81,7 @@ class PutAt(Expr):
 
 
 def _inside(array, index):
-    if not named(array) or not isinstance(index, Below):
+    if not mappable(array) or not isinstance(index, Below):
         raise TypeError("expected an array with named sizes and a loop index")
     size = shape_of(array)[0]
     if index.size != size:
@@ -130,6 +134,8 @@ class Loop(Expr):
             raise TypeError("a loop starts from one value of each state's sort")
         if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
+        if not sorts and self.step != Tuple(()):
+            raise TypeError("a loop without states has an empty step")
         kind = self.output.sort
         rows = not sorts and isinstance(kind, Vector)
         if kind not in (*NUMBERS, BOOL) and (

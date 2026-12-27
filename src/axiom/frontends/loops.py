@@ -12,12 +12,14 @@ from ..core import (
     Length,
     Loop,
     Mask,
+    Stack,
     Tuple,
     Unary,
     Var,
     Vector,
     While,
     entry_of,
+    mappable,
     named,
     shape_of,
 )
@@ -200,8 +202,10 @@ def check_mapped(sorts, axes) -> None:
     for sort, axis in zip(sorts, axes, strict=True):
         if axis is None:
             continue
-        if not named(sort) or axis >= len(shape_of(sort)):
+        if not mappable(sort) or axis >= len(shape_of(sort)):
             raise TypeError(f"vmap over axis {axis} needs an array with that axis")
+        if axis and isinstance(sort, Stack):
+            raise TypeError("vmap runs over the first axis of a stack of matrices")
         sizes.add(shape_of(sort)[axis])
     if len(sizes) != 1:
         raise TypeError("vmap needs arguments with the same number of rows")

@@ -3,7 +3,16 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..core import BOOL, NUMBERS, Constant, Expr, free_vars, named, obligations
+from ..core import (
+    BOOL,
+    NUMBERS,
+    Constant,
+    Expr,
+    free_vars,
+    mappable,
+    named,
+    obligations,
+)
 from ..program import Program
 
 UNRESTRICTED = Constant(True, BOOL)
@@ -20,7 +29,9 @@ class ExactStep:
     def __post_init__(self):
         if self.source.inputs != self.target.inputs:
             raise ValueError("rewrite must preserve input identities and order")
-        if any(x.sort not in NUMBERS and not named(x.sort) for x in self.source.inputs):
+        if any(
+            x.sort not in NUMBERS and not mappable(x.sort) for x in self.source.inputs
+        ):
             raise TypeError("expected numbers or symbolic arrays as inputs")
         result = self.source.body.sort
         if (

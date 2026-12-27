@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .. import ops
-from ..core import named
+from ..core import mappable
 from ..lean import Report, run_lean
 from ..transforms.exact import UNRESTRICTED, ExactStep
 from .lean import (
@@ -21,6 +21,8 @@ from .lean import (
     matrix_proofs,
     reduction_proofs,
     row_proofs,
+    row_sum_proofs,
+    shared,
     with_function_imports,
 )
 
@@ -40,12 +42,14 @@ def _claim(i, j, args):
     )
 
 
-def value_proofs(text: str, inputs) -> str:
-    """Alternatives after "first | rfl" that prove equal results. The text is
-    that of the programs over these inputs."""
-    proofs = ""
-    if any(named(x.sort) for x in inputs):
-        proofs = (
+def value_proofs(text: str, inputs, name: str) -> tuple[str, str]:
+    """Alternatives after "first | rfl" that prove equal results, and definitions
+    that they use, whose names start with this one. The text is that of the programs
+    over these inputs."""
+    # First, since on these goals the others take long to fail.
+    proofs = row_sum_proofs(text)
+    if any(mappable(x.sort) for x in inputs):
+        proofs += (
             """
     | (funext i; ring1)
     | (apply Finset.sum_congr rfl; intro i _; ring1)
@@ -66,8 +70,10 @@ def value_proofs(text: str, inputs) -> str:
         + reduction_proofs(text)
         + index_proofs(text)
     )
-    proofs += complex_proofs(text, proofs)
-    return proofs + row_proofs(text, proofs)
+    steps, defined = shared(f"{name}_steps", proofs)
+    parts, more = shared(f"{name}_parts", complex_proofs(text, steps))
+    proofs = steps + parts
+    return proofs + row_proofs(text, proofs), defined + more
 
 
 def certificate(first: ExactStep, *rest: ExactStep) -> str:
@@ -76,7 +82,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
     inputs = first.source.inputs
     params, args = binders(inputs)
     parts = [imports_for(inputs)]
-    if any(named(x.sort) for x in inputs):
+    if any(mappable(x.sort) for x in inputs):
         parts.append("import Mathlib.Tactic.Ring\n")
 
     def define(name, expr):
@@ -95,9 +101,9 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         domain_proof = (
             f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas, text)})"
         )
-        value_proof = value_proofs(text, inputs)
+        value_proof, defined = value_proofs(text, inputs, f"edge{i}")
         parts.append(f"""
-theorem edge{i} {params} (hg : G{i}.result{args}) :
+{defined}theorem edge{i} {params} (hg : G{i}.result{args}) :
     {_claim(i, j, args)} := by
   unfold G{i}.result at hg
   unfold P{i}.defined P{j}.defined P{i}.result P{j}.result
