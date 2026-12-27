@@ -340,19 +340,20 @@ def fit(
     limit: ax.Real,
 ):
     """Steepest descent, with rows that are coupled at every frequency."""
-    n = data.shape[-1]
+
+    def filtered(d):
+        y = ax.vmap(lambda M, v: M @ (M.T.conj() @ v))(U, rfft(d).T)
+        return irfft(y.T, d.shape[-1])
 
     def step(s):
         i, x, r = s
-        y = ax.vmap(lambda M, v: M @ (M.T.conj() @ v))(U, rfft(r @ P.T).T)
-        q = irfft(y.T, n) @ P
+        q = filtered(r @ P.T) @ P
         curvature = anp.sum(r * q)
         safe = anp.where(curvature > 0, curvature, 1)
         a = anp.where(curvature > 0, anp.sum(r * r) / safe, 0)
         return i + 1, x + a * r, r - a * q
 
-    y = ax.vmap(lambda M, v: M @ (M.T.conj() @ v))(U, rfft(data).T)
-    b = irfft(y.T, n) @ P
+    b = filtered(data) @ P
     i, x, _ = lax.while_loop(
         lambda s: (s[0] < limit) & (anp.sum(s[2] ** 2) > tol),
         step,

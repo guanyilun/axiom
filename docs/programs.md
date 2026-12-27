@@ -49,7 +49,8 @@ print(ax.verify(scaled).status)  # PROVED
   `while`, `+=` and changes in place are not read. Use `anp.where`, `lax.cond`, the
   `lax` loops and `x.at[i].set(v)`.
 - **Call functions from Axiom,** such as `anp.sqrt`, not `np.sqrt`. Your own
-  functions need `@ax.spec` or `@ax.implements`.
+  functions need `@ax.spec` or `@ax.implements`, or must be
+  [defined inside the program](#define-a-function-inside-a-program).
 - **Put conditions on the inputs in `requires=`.** It takes a function of the first
   inputs, or of all of them, that returns comparisons. A guard must be defined
   everywhere, so it cannot divide by an input.
@@ -106,6 +107,60 @@ for goal in report.obligations:
 - A weak claim is easy to prove. `residual + center == x` also holds for a center of 0.
   Ask what a wrong function could still satisfy.
 - Another function that is read from its source cannot call such a function yet.
+
+## Define a function inside a program
+
+Write a step that a program needs more than once as a local function:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+def solved(A, d, tol, limit, result):
+    x, steps = result
+    rest = A.T @ d - A.T @ (A @ x)
+    return (steps >= limit) | (anp.sum(rest**2) <= tol)
+
+
+@ax.verified(ensures=solved)
+def least_squares(
+    A: ax.Matrix["m", "n"], d: ax.Vector["m"], tol: ax.Real, limit: ax.Real
+):
+    def normal(v):
+        return A.T @ (A @ v)
+
+    def step(state):
+        i, x, r = state
+        q = normal(r)
+        curvature = r @ q
+        safe = anp.where(curvature > 0, curvature, 1)
+        a = anp.where(curvature > 0, r @ r / safe, 0)
+        return i + 1, x + a * r, r - a * q
+
+    x = A.T @ d
+    start = 0, x, A.T @ d - normal(x)
+    i, x, r = lax.while_loop(lambda s: (s[0] < limit) & (s[2] @ s[2] > tol), step, start)
+    return x, i
+
+
+def residual(state, A, d, tol, limit):
+    i, x, r = state
+    return r == A.T @ d - A.T @ (A @ x)
+
+
+print(ax.verify(least_squares, invariant=residual).status)  # PROVED
+```
+
+- Axiom reads a call as the body of the function, with the arguments computed first. An
+  argument that the body does not use must still be defined.
+- The function is a `def` or a lambda. Assign the names it uses before you define it. It can use names from the program around it,
+  return a tuple, call other local functions and take one as an argument.
+- It takes positional inputs without defaults, and it cannot call itself.
+- A function defined outside the program is rejected, unless Axiom knows it.
+  `requires`, `ensures` and invariants can call any Python function, but not one that is
+  local to the program.
 
 ## Use complex numbers
 
@@ -602,6 +657,7 @@ The operands and the condition are always evaluated: passing `1 / x` as an
 operand requires `x ≠ 0` whichever branch runs. In source programs a branch is
 a lambda, a function defined inside the program or a function of Axiom such as
 `anp.log`; captured programs accept any
-Python function. Program helpers cannot be called inside a branch. Under
+Python function. A branch can call [local functions](#define-a-function-inside-a-program),
+but not other decorated programs. Under
 `ax.jit` this is `jax.lax.cond`, so the validity flag and the gradient come
 from the selected branch alone.

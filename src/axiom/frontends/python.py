@@ -504,8 +504,10 @@ def _check_bound(names, body):
     a name local everywhere in that function, also when an outer scope has it."""
     pending = {name for stmt in body for name in _assigned(stmt)}.difference(names)
     for stmt in body:
+        # A function can name itself, and a call that does so is rejected later.
+        own = stmt.name if isinstance(stmt, ast.FunctionDef) else None
         for use in _loads(stmt):
-            if use.id in pending:
+            if use.id in pending and use.id != own:
                 raise ValueError(f"unbound local {use.id} at line {use.lineno}")
         pending.difference_update(_assigned(stmt))
 
@@ -524,6 +526,38 @@ def _function(node, env):
     if isinstance(node, ast.Name) and isinstance(env.get(node.id), _Closure):
         return env[node.id]
     return _Closure(node, env)
+
+
+def _local_call(node, env):
+    """Whether this calls a lambda or a function defined inside the program."""
+    return isinstance(node, ast.Call) and (
+        isinstance(node.func, ast.Lambda)
+        or isinstance(node.func, ast.Name)
+        and isinstance(env.get(node.func.id), _Closure)
+    )
+
+
+def _passed(node, env):
+    """What an argument already stands for: a function, or a name's value."""
+    if isinstance(node, ast.Lambda):
+        _local(node)
+        return _Closure(node, env)
+    return env.get(node.id) if isinstance(node, ast.Name) else None
+
+
+def _call_arguments(node):
+    """The arguments of a call of a local function."""
+    if node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+        raise ValueError(f"the call at line {node.lineno} takes positional inputs only")
+    return node.args
+
+
+def _named_lambda(stmt):
+    """Whether a statement gives a lambda a name."""
+    match stmt:
+        case ast.Assign(targets=[ast.Name()], value=ast.Lambda()):
+            return True
+    return False
 
 
 def _local(node):
@@ -826,8 +860,8 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             _reading.reset(token)
         return list(zip(inputs, values, strict=True)), body
 
-    def apply(node, operands, path, decorated=False):
-        """Assignments and result of a function given to cond or a loop."""
+    def apply(node, operands, path, decorated=False, last=()):
+        """Assignments and result of a function applied to these operands."""
         nonlocal env
         statements = []
         function = _function(node, env)
@@ -851,16 +885,60 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             )
         if len(names) != len(operands):
             raise ValueError(
-                f"branch at line {node.lineno} expects {len(names)} operands"
+                f"function at line {node.lineno} expects {len(names)} operands"
             )
+        if node in active:
+            raise ValueError(f"recursive call of the function at line {node.lineno}")
         saved, env = env, function.scope.new_child(dict(zip(names, operands)))
+        active.append(node)
         try:
             bound = []
             for stmt in statements:
                 path += assign(stmt, bound, path)
-            return bound, evaluate(body, path)
+            return bound, outcome(body, bound, path, last)
         finally:
+            active.pop()
             env = saved
+
+    def outcome(node, bound, path, last=()):
+        """An expression's value, where a call of a local function adds the
+        assignments it makes to those before it. The value is at path + last."""
+        if on_call is not None or not _local_call(node, env):
+            return evaluate(node, path + last)
+        before, operands = len(bound), []
+        for arg in _call_arguments(node):
+            value = _passed(arg, env)
+            if value is None:
+                at = path + (1,) * (len(bound) - before)
+                value = outcome(arg, bound, at, (0,))
+                if not all(isinstance(e, Var) for e in leaves(value)):
+                    value = fresh_names("operand", value, arg, bound)
+            operands.append(value)
+        path += (1,) * (len(bound) - before)
+        more, value = apply(node.func, operands, path, last=last)
+        bound += more
+        return value
+
+    def fresh_names(name, value, node, bound):
+        """Bind each part of a value, so it is computed once."""
+        fresh = []
+        for leaf in leaves(value):
+            if type(leaf) is int:
+                fresh.append(leaf)
+                continue
+            part = scalar(leaf, node)
+            var = Var(name, part.sort)
+            bound.append((var, part))
+            fresh.append(var)
+            if isinstance(part, Length):
+                lengths[var] = part
+            elif part in lengths:
+                lengths[var] = lengths[part]
+            if (k := _literal_int(node)) is not None:
+                literals[var] = k
+            elif part in literals:
+                literals[var] = literals[part]
+        return rebuilt(value, iter(fresh))
 
     def scalar(value, node):
         """One value, where a loop index is a real number."""
@@ -902,6 +980,15 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                     return repeated(node, path)
                 case ast.Call(func=ast.Call()) if _vmap_call(node, target):
                     return mapped(node, path)
+                case ast.Call() if _local_call(node, env):
+                    bound = []
+                    value = outcome(node, bound, path)
+                    if not bound:
+                        return value
+                    if not leaves(value):
+                        raise ValueError(f"no value at line {node.lineno}")
+                    fresh = (closed(bound, scalar(e, node)) for e in leaves(value))
+                    return rebuilt(value, fresh)
                 case ast.Subscript(value=ast.Attribute(attr="shape")):
                     pass
                 case ast.Subscript(value=value, slice=index):
@@ -915,7 +1002,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                         if rest and not chosen:
                             raise ValueError(f"no value at line {node.lineno}")
                         # The other results are computed too.
-                        rest = [e for e in rest if type(e) is not int]
+                        rest = [scalar(e, node) for e in rest if type(e) is not int]
                         if rest:
                             chosen[0] = scalar(chosen[0], node)
                         for other in reversed(rest):
@@ -984,6 +1071,9 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
 
     def counted(node, path):
         lower, upper, body, init = _loop_arguments(node, 4)
+        if _local_call(body, env):
+            # A loop without steps would not read it.
+            raise ValueError(f"the loop's body at line {node.lineno} is a call")
         start = evaluate(init, path + (1,))
         if isinstance(upper, ast.Name) and isinstance(env.get(upper.id), Var):
             index = env[upper.id]
@@ -1110,10 +1200,15 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             _local(stmt)
             env[stmt.name] = _Closure(stmt, env)
             return ()
+        if _named_lambda(stmt) and on_call is None:
+            _local(stmt.value)
+            env[stmt.targets[0].id] = _Closure(stmt.value, env)
+            return ()
         if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
             raise ValueError(f"expected a local assignment at line {stmt.lineno}")
-        mark(stmt, path)
-        value = evaluate(stmt.value, path + (0,))
+        before = len(bound)
+        value = outcome(stmt.value, bound, path, (0,))
+        mark(stmt, path + (1,) * (len(bound) - before))
 
         def bind(node, value):
             if isinstance(node, ast.Tuple) and isinstance(value, tuple):
@@ -1124,22 +1219,8 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 raise ValueError(  # noqa: TRY004  The source is unsupported.
                     f"expected a local assignment at line {stmt.lineno}"
                 )
-            fresh = []
-            for leaf in leaves(value):
-                if type(leaf) is int:
-                    fresh.append(leaf)
-                    continue
-                part = scalar(leaf, stmt.value)
-                var = Var(node.id, part.sort)
-                bound.append((var, part))
-                fresh.append(var)
-                if isinstance(part, Length):
-                    lengths[var] = part
-                if (k := _literal_int(stmt.value)) is not None:
-                    literals[var] = k
-            env[node.id] = rebuilt(value, iter(fresh))
+            env[node.id] = fresh_names(node.id, value, stmt.value, bound)
 
-        before = len(bound)
         bind(stmt.targets[0], value)
         return (1,) * (len(bound) - before)
 
@@ -1176,6 +1257,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 isinstance(node, ast.Subscript)
                 or target(node.func) in (fori_loop, scan, while_loop)
                 or _vmap_call(node, target)
+                or _local_call(node, env)
             ):
                 return scalar(evaluate(node, path), node)
             case ast.Call(func=func) if (
@@ -1344,19 +1426,33 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             case ast.UnaryOp(op=ast.Invert(), operand=child):
                 return Unary("not", read(child, path + (0,)))
             case _:
-                raise ValueError(
-                    f"unsupported expression at line {node.lineno}: {ast.unparse(node)}"
-                )
+                message = f"unsupported expression at line {node.lineno}: "
+                message += ast.unparse(node)
+                if (
+                    isinstance(node, ast.Call)
+                    and on_call is None
+                    and inspect.isfunction(callee := target(node.func))
+                    and not _ours(callee)
+                    and not _declared(callee)
+                ):
+                    message += ". Define the function inside the program to call it"
+                raise ValueError(message)
 
     bindings = []
     lengths, literals = {}, {}
+    active = []  # The local functions whose calls are being read.
     path = ()
     for stmt in body[:-1]:
         path += assign(stmt, bindings, path)
     if body[-1].value is None:
         raise ValueError("expected a return value")
-    result = evaluate(body[-1].value, path) if several else read(body[-1].value, path)
-    if several:
+    if several or (on_call is None and _local_call(body[-1].value, env)):
+        result = outcome(body[-1].value, bindings, path)
+    else:
+        result = read(body[-1].value, path)
+    if not several:
+        result = scalar(result, body[-1].value)
+    else:
         parts = result if isinstance(result, tuple) else (result,)
         if not parts or any(p is None or isinstance(p, tuple) for p in parts):
             raise ValueError("expected one result or a tuple of them")
@@ -1468,8 +1564,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         return build(Binary, {"op": table[type(op)]}, children)
 
     conditions = set()
-    # Names assigned a literal integer, while they keep that value.
-    counts = {}
+    active = []  # The local functions whose calls are being read.
 
     def rearrange(n, function):
         """Array arguments are expressions, and the others are literals."""
@@ -1499,9 +1594,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     def integer(n):
         """The integers a loop with a literal count can use."""
         if isinstance(n, ast.Name):
-            value = env.get(n.id)
-            pair, k = counts.get(n.id, (None, None))
-            return k if pair is not None and pair is value else value
+            k = env.get(("literal", n.id))
+            return env.get(n.id) if k is None else k
         array = None
         if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Attribute):
             if n.value.attr == "shape":
@@ -1514,9 +1608,13 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 array, axis = args[0], options.get("axis")
         if array is None:
             return None
-        node, _ = emit(array)
+        found = emit(array)
+        if not isinstance(array, ast.Name):
+            # Only its shape is used, but it was computed.
+            keep("sized", found)
         if dry:
             return 1
+        node, _ = found
         shape = shape_of(node.sort)
         if axis is None and all(type(d) is int for d in shape):
             return math.prod(shape)
@@ -1528,20 +1626,48 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             raise ValueError("a loop here needs a literal count")
         return shape[axis]
 
-    def apply(n, operands):
+    def called(n):
+        """The result of a call of a local function."""
+        operands, literals = [], []
+        for arg in _call_arguments(n):
+            value = _passed(arg, env)
+            if value is None:
+                value = evaluate(arg)
+                keep("operand", value)
+            operands.append(value)
+            literals.append(
+                env.get(("literal", arg.id))
+                if isinstance(arg, ast.Name)
+                else _literal_int(arg)
+            )
+        return apply(n.func, operands, literals)
+
+    def scope_of(names, values, literals=()):
+        """Values by name, with the integer for a name that stands for a literal."""
+        known = dict.fromkeys(("literal", name) for name in names)
+        known.update(zip((("literal", name) for name in names), literals, strict=False))
+        return {**dict(zip(names, values, strict=True)), **known}
+
+    def apply(n, operands, literals=()):
         nonlocal env
         function = _function(n, env)
         if not isinstance(function.node, ast.Lambda | ast.FunctionDef):
             raise TypeError("a loop's body is a lambda or a local function")
         names, assignments, result = _local(function.node)
+        line = function.node.lineno
         if len(names) != len(operands):
-            raise ValueError(f"the loop's body takes {len(names)} arguments")
-        saved, env = env, function.scope.new_child(dict(zip(names, operands)))
+            raise ValueError(f"function at line {line} expects {len(names)} operands")
+        if function.node in active:
+            raise ValueError(f"recursive call of the function at line {line}")
+        saved = env
+        env = function.scope.new_child(scope_of(names, operands, literals))
+        active.append(function.node)
         try:
             for stmt in assignments:
                 assign(stmt)
             return evaluate(result)
         finally:
+            active.pop()
             env = saved
 
     def apply_any(n, operands):
@@ -1570,6 +1696,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         if isinstance(n, ast.Call) and resolve(n.func) is fori_loop:
             lower, upper, body, init = _loop_arguments(n, 4)
             state = evaluate(init)
+            keep("state", state)
             if dry:
                 # The counts can be unknown, so read the body once.
                 return apply(body, (_literal_int(lower) or 0, state))
@@ -1584,6 +1711,8 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             state, array = evaluate(init), evaluate(xs)
             if isinstance(array, _Parts):
                 raise ValueError("scan here runs over one array of fixed size")
+            keep("state", state)
+            keep("xs", array)
             if dry:
                 return apply(body, (state, (None, None)))
             count = shape_of(array[0].sort)[:1]
@@ -1599,9 +1728,13 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 state, y = result
                 outputs.append(y)
             return _Parts((state, stacked(outputs)))
+        if _local_call(n, env):
+            return called(n)
         if (call := _vmap_call(n, resolve)) is not None:
             function, axes, args = call
             given = [emit(a) for a in args]
+            for a in given:
+                keep("xs", a)
             if dry:
                 return apply_any(function, [(None, None)] * len(given))
             shapes = [shape_of(a[0].sort) for a in given]
@@ -1625,14 +1758,15 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 outputs.append(apply_any(function, rows))
                 keep("row", outputs[-1])
             return stacked(outputs)
-        if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name | ast.Call):
-            whole = (
-                env.get(n.value.id)
-                if isinstance(n.value, ast.Name)
-                else evaluate(n.value)
-                if compound(n.value)
-                else None
-            )
+        if isinstance(n, ast.Subscript) and (
+            isinstance(n.value, ast.Name) or compound(n.value)
+        ):
+            named = isinstance(n.value, ast.Name)
+            whole = env.get(n.value.id) if named else evaluate(n.value)
+            if whole is None and not named:
+                raise ValueError(f"no value at line {n.lineno}")
+            if not named and isinstance(whole, tuple) and not isinstance(whole, _Parts):
+                return entry_of_value(whole, n)
             if isinstance(whole, _Parts):
                 k = _integer(n.slice, integer)
                 if not 0 <= k < len(whole):
@@ -1642,6 +1776,16 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                     keep("unused", whole)
                 return whole[k]
         return emit(n)
+
+    def entry_of_value(whole, n):
+        """An index into an array that a call or a loop gives."""
+        nonlocal env
+        array = ast.copy_location(ast.Name("operand 0", ast.Load()), n)
+        saved, env = env, env.new_child({array.id: whole})
+        try:
+            return emit(ast.copy_location(ast.Subscript(array, n.slice, n.ctx), n))
+        finally:
+            env = saved
 
     def stacked(outputs):
         """The outputs of all steps as one vector, or as one per part."""
@@ -1665,7 +1809,11 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
     def assign(stmt):
         if isinstance(stmt, ast.FunctionDef) and not operators:
             _local(stmt)
-            env[stmt.name] = _Closure(stmt, env)
+            env.update(scope_of([stmt.name], [_Closure(stmt, env)]))
+            return
+        if _named_lambda(stmt) and not operators:
+            _local(stmt.value)
+            env.update(scope_of([stmt.targets[0].id], [_Closure(stmt.value, env)]))
             return
         if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
             raise ValueError("expected straight-line local assignments")
@@ -1683,8 +1831,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 raise ValueError(  # noqa: TRY004  The source is unsupported.
                     "expected straight-line local assignments"
                 )
-            env[target.id] = value
-            counts[target.id] = (value, _literal_int(stmt.value))
+            env.update(scope_of([target.id], [value], [_literal_int(stmt.value)]))
             keep(target.id, value)
 
         bind(stmt.targets[0], evaluate(stmt.value))
@@ -1731,7 +1878,9 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
                 or compound(value)
             )
         return isinstance(n, ast.Call) and (
-            resolve(n.func) in (fori_loop, scan) or _vmap_call(n, resolve) is not None
+            resolve(n.func) in (fori_loop, scan)
+            or _local_call(n, env)
+            or _vmap_call(n, resolve) is not None
         )
 
     def emit(n):
