@@ -24,9 +24,11 @@ except those whose name starts with `Complex`.
 
 - `Real`: `dims = ()`, not symmetric.
 - `Vector[n]`: `dims = (n,)`. `n` is either a positive Python integer or the
-  name of a size, an identifier such as `"n"`.
+  name of a size, an identifier such as `"n"`, or `"n // k + c"` with literals
+  `k >= 1` and `c >= 0`. That denotes the natural number `floor(n / k) + c`. Two
+  named sizes are equal if their normal forms are the same text.
 - `Matrix[m, n]`: `dims = (m, n)`. Both dimensions are positive Python
-  integers, or both are names of sizes.
+  integers, or both are named sizes.
 - `SymmetricMatrix[n]`: `dims = (n, n)`, symmetric. `n` must be a positive
   Python integer; symbolic symmetric matrices are not admitted.
 - `Complex`, `ComplexVector[n]`, `ComplexMatrix[m, n]`: as the real ones, with

@@ -31,7 +31,6 @@ from ..core import (
     named,
     rebuild,
     shape_of,
-    size_names,
     walk,
 )
 from ..hints import NO_HINTS
@@ -50,11 +49,11 @@ from .lean import (
     function_proofs,
     imports_for,
     index_proofs,
+    lean_size,
     linear_steps,
     loop_terms,
     matrix_proofs,
     reduction_proofs,
-    size_text,
     state_terms,
     with_function_imports,
 )
@@ -154,7 +153,10 @@ def _entry(expr: Expr, index: Var, stop: Var) -> Expr:
 
 def _reads(expr: Expr, stop: Var) -> bool:
     """Whether the loop's axis occurs in the expression."""
-    return stop.sort.size in size_names(node.sort for node in walk(expr))
+    return any(
+        named(node.sort) and stop.sort.size in shape_of(node.sort)
+        for node in walk(expr)
+    )
 
 
 def _cut(expr: Expr, stop: Var) -> Expr:
@@ -227,7 +229,7 @@ def _unwritten(loop: Loop, env) -> list[str]:
             and value(new.arg) is state
             and value(new.index) is loop.index
         ):
-            size = size_text(shape_of(state.sort)[0])
+            size = lean_size(shape_of(state.sort)[0])
             found.append(
                 f"(∀ j : Fin {size}, k ≤ (j : ℕ) →"
                 f" {held[state]} j = {_term(start, env)} j)"

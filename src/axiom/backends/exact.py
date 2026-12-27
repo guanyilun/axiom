@@ -42,6 +42,7 @@ from ..core import (
     entry_of,
     named,
     shape_of,
+    size_value,
 )
 from ..helpers import Call
 
@@ -240,17 +241,19 @@ def evaluate(
     each named size."""
     env = {}
     sizes = {}
+    derived = []
 
     def bind(size, found):
-        if sizes.setdefault(size, found) != found:
+        if isinstance(size, str) and not size.isidentifier():
+            derived.append((size, found))
+        elif sizes.setdefault(size, found) != found:
             raise ValueError("vector lengths differ")
 
     def size_of(size):
-        if type(size) is int:
-            return size
-        if size not in sizes:
+        found = size_value(size, sizes)
+        if found is None:
             raise ValueError(f"no input determines the size {size}")
-        return sizes[size]
+        return found
 
     for var, value in values.items():
         if not isinstance(var, Var):
@@ -268,6 +271,8 @@ def evaluate(
             env[var] = _map(number, value)
         else:
             raise TypeError("expected scalar or tuple of exact rationals")
+    if any(size_of(size) != found for size, found in derived):
+        raise ValueError("vector lengths differ")
 
     def visit(node, scope):
         if (

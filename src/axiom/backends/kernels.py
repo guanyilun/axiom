@@ -12,7 +12,7 @@ from .lean import (
     binders,
     definitions,
     domain_tactic,
-    size_text,
+    lean_size,
     with_function_imports,
 )
 from .programs import claim_source
@@ -65,7 +65,7 @@ def kernel_source(
     params, args = binders(kernel.inputs)
     read = definitions(kernel.body, kernel.inputs)
     text = definitions(implementation.body, kernel.inputs) + read
-    named = [(f"s{k}", size_text(d), n) for k, (d, n) in enumerate(sizes.items())]
+    named = [(f"s{k}", lean_size(d), n) for k, (d, n) in enumerate(sizes.items())]
     given = " ".join(f"({s} : {d} = {n})" for s, d, n in named)
     names = " ".join(s for s, _, _ in named)
     # The kernel contains the sizes as real numbers. The equations of natural

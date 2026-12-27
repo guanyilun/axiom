@@ -935,10 +935,13 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             case ast.Name(id=name) if isinstance(env.get(name), Var):
                 return lengths.get(env[name])
             case ast.Subscript(
-                value=ast.Attribute(value=arg, attr="shape"),
-                slice=ast.Constant(value=int(axis)),
+                value=ast.Attribute(value=arg, attr="shape"), slice=index
             ):
-                return Length(read(arg, path), axis)
+                array, axis = read(arg, path), _integer(index, integer)
+                axes = len(shape_of(array.sort))
+                if not -axes <= axis < axes:
+                    raise ValueError(f"the array has no axis {axis}")
+                return Length(array, axis % axes)
             case ast.Call(func=func, args=[arg], keywords=[]) if (
                 target(func) is vector_size
                 or _length_call(node, env, target) is not None
@@ -1489,7 +1492,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
             return math.prod(shape)
         if (
             type(axis) is not int
-            or not 0 <= axis < len(shape)
+            or not -len(shape) <= axis < len(shape)
             or type(shape[axis]) is not int
         ):
             raise ValueError("a loop here needs a literal count")

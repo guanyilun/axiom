@@ -54,6 +54,7 @@ from .core import (
     entry_of,
     shape_of,
     size_names,
+    size_value,
 )
 from .helpers import Call
 from .program import Program
@@ -189,7 +190,7 @@ def lower(
         if sort in (*NUMBERS, BOOL) or isinstance(sort, Below):
             return ()
         if isinstance(sort, Vector | Matrix | Mask):
-            return tuple(actual.get(d, d) for d in shape_of(sort))
+            return tuple(size_value(d, actual) for d in shape_of(sort))
         if isinstance(sort, Linear):
             return (size(sort.codomain), size(sort.domain))
         raise TypeError("unsupported numerical sort")
@@ -225,7 +226,7 @@ def lower(
 
     def rows(node, scope) -> int:
         """Independent steps, which a backend can run at the same time."""
-        count = actual[node.stop.size]
+        count = size_value(node.stop.size, actual)
         emit(node.stop, scope)
         body = block(node.output, (node.index,), scope)
         result = append(
@@ -247,7 +248,8 @@ def lower(
         bound = tuple(map(id, (node.index, *node.states)))
         key = ("steps", id(node.step), bound, each, stop, init, outer)
         if key not in memo:
-            count = actual[node.stop.size] if isinstance(node.stop, Length) else None
+            length = isinstance(node.stop, Length)
+            count = size_value(node.stop.size, actual) if length else None
             literal = (steps(node, scope), count, node.output.sort)
             memo[key] = (node, append("loop", (stop, *init), literal))
         result = memo[key][1]
@@ -341,7 +343,7 @@ def lower(
             case Length():
                 # Evaluate the vector strictly, then use its known length.
                 emit(node.arg, scope)
-                length = actual.get(node.size, node.size)
+                length = size_value(node.size, actual)
                 return append("literal", (), policy.literal(length), Fraction(length))
             case Rearrange():
                 # Positions in the operands' entries laid end to end.
