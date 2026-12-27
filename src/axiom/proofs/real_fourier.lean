@@ -326,6 +326,26 @@ theorem ends_conj : Ends n z → Ends n (fun k => starRingEnd ℂ (z k)) :=
   ends_map (starRingEnd ℂ) fun a h => by simp [h]
 end
 
+/-- Real combinations of rows, with other coefficients at every frequency. -/
+theorem ends_mix {p : ℕ} (M : Fin (n / 2 + 1) → Fin m → Fin p → ℝ)
+    (Z : Fin (n / 2 + 1) → Fin p → ℂ) (i : Fin m) (hz : ∀ j, Ends n (fun k => Z k j)) :
+    Ends n (fun k => mulVec (fun i j => Complex.ofReal (M k i j)) (Z k) i) := by
+  refine ⟨?_, fun h => ?_⟩ <;> simp only [mulVec, Complex.im_sum] <;>
+    refine Finset.sum_eq_zero fun j _ => ?_
+  · have e := (hz j).1; dsimp only at e; simp only [Complex.mul_im, Complex.ofReal_im, e]; ring
+  · have e := (hz j).2 h; dsimp only at e
+    simp only [Complex.mul_im, Complex.ofReal_im, e]; ring
+
+theorem ends_rfft_column {p : ℕ} (X : Fin n → Fin p → ℂ) (j : Fin p)
+    (hx : ∀ i, (X i j).im = 0) : Ends n (fun k => mul (rfft n) X k j) :=
+  ends_rfft_of n (fun i => X i j) hx
+
+/-- Columns of a filtered array after a transform back and forth. -/
+theorem redo_columns {p : ℕ} (W : Fin (n / 2 + 1) → Fin p → ℂ) (hn : 0 < n)
+    (h : ∀ j, Ends n (fun k => W k j)) (k : Fin (n / 2 + 1)) :
+    mul (rfft n) (fun i j => Complex.ofReal (mul (irfft n) W i j).re) k = W k :=
+  funext fun j => redo n (fun k => W k j) hn (h j) k
+
 /-- Rows of a filtered array after a transform back and forth. -/
 theorem redo_rows (n : ℕ) (Z : Fin m → Fin (n / 2 + 1) → ℂ) (hn : 0 < n) (h : ∀ i, Ends n (Z i))
     (i : Fin m) (l : Fin (n / 2 + 1)) :

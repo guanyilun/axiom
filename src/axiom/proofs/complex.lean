@@ -109,4 +109,29 @@ theorem dot_weight_nonneg (w : Fin m → ℝ) (x : Fin m → ℂ) (hw : ∀ i, 0
     simp only [Complex.re_ofReal_mul, Complex.im_ofReal_mul, mul_assoc, ← mul_add]
     exact mul_nonneg (hw i) (add_nonneg (mul_self_nonneg _) (mul_self_nonneg _))
 
+/-! Assumptions about every entry of complex matrices, with conjugate transposes. -/
+
+theorem ofReal_eye (i j : Fin n) :
+    Complex.ofReal (AxiomMatrix.eye i j) = AxiomMatrix.eye i j := by
+  simp only [AxiomMatrix.eye]; split_ifs <;> simp
+
+/-- An equation between real matrices, also as one between complex ones: programs convert
+them inside a transform. -/
+def Both (A : Fin m → Fin n → ℝ) (B : Fin n → Fin p → ℝ) (C : Fin m → Fin p → ℝ) : Prop :=
+  (∀ i j, mul A B i j = C i j) ∧ ∀ i j, mul (fun i j => Complex.ofReal (A i j))
+    (fun i j => Complex.ofReal (B i j)) i j = Complex.ofReal (C i j)
+
+theorem all_both (A : Fin m → Fin n → ℝ) (B : Fin n → Fin p → ℝ) (C : Fin m → Fin p → ℝ) :
+    (∀ i j, mul A B i j = C i j) ↔ Both A B C :=
+  ⟨fun h => ⟨h, fun i j => by rw [← ofReal_mul, h]⟩, fun h => h.1⟩
+
+theorem all_hermitian (A : Fin n → Fin n → ℂ) :
+    (∀ i j, A i j = starRingEnd ℂ (T A i j)) ↔ T A = fun i j => starRingEnd ℂ (A i j) :=
+  ⟨fun h => funext fun i => funext fun j => by rw [AxiomMatrix.T_apply, h j i]; rfl,
+    fun h i j => by rw [h, Complex.conj_conj]⟩
+
+theorem all_hermitian_left (A : Fin n → Fin n → ℂ) :
+    (∀ i j, starRingEnd ℂ (T A i j) = A i j) ↔ T A = fun i j => starRingEnd ℂ (A i j) := by
+  rw [← all_hermitian]; exact ⟨fun h i j => (h i j).symm, fun h i j => (h i j).symm⟩
+
 end AxiomComplex

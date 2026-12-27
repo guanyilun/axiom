@@ -25,6 +25,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -66,6 +67,7 @@ from ..reductions import REDUCTIONS, Reduction
 from ..shapes import SHAPINGS, Shaping, dims, flatten, nested, put, record, take
 from .loops import (
     check_mapped,
+    check_outputs,
     check_states,
     fori_loop,
     literal_steps,
@@ -211,6 +213,9 @@ class _Recorded:
 
     def _axiom_known_length(self):
         return self.pair if isinstance(self.pair, Length) else self._length
+
+    def _axiom_eye(self, length):
+        return self._wrap(Eye(length))
 
     @property
     def T(self):
@@ -1078,6 +1083,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         results = tuple(scalar(e, node) for e in leaves(value))
         step = closed(bound, results[0] if len(results) == 1 else Tuple(results))
         outputs = [closed(bound, scalar(e, node)) for e in leaves(y)]
+        check_outputs(outputs)
         final = [Loop(index, states, stop, init, step, s) for s in states]
         each = [Loop(index, states, stop, init, step, e, True) for e in outputs]
         return rebuilt(start, iter(final)), rebuilt(y, iter(each))

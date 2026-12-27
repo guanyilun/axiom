@@ -15,6 +15,7 @@ from .types import (
     NUMBERS,
     REAL,
     Below,
+    Mask,
     Product,
     Vector,
     array_of,
@@ -101,7 +102,8 @@ class Loop(Expr):
     for a predicate whether it holds at all steps.
 
     With ``each`` a loop can have no states. Its steps are then independent, as in
-    ``vmap``, and an output can also be a vector: a row of the resulting matrix.
+    ``vmap``. An output can also be a vector, a row of the resulting matrix, and a
+    truth value per step stays one: the result is a Mask.
     """
 
     index: Var
@@ -137,12 +139,13 @@ class Loop(Expr):
         if not sorts and self.step != Tuple(()):
             raise TypeError("a loop without states has an empty step")
         kind = self.output.sort
-        rows = not sorts and isinstance(kind, Vector)
-        if kind not in (*NUMBERS, BOOL) and (
-            not named(kind) or (self.each and not rows)
+        row = isinstance(kind, Vector) or isinstance(kind, Mask) and kind.cols is None
+        rows = not sorts and row and isinstance(shape_of(kind)[0], str)
+        if kind not in (*NUMBERS, BOOL) and not (
+            rows or (named(kind) and not self.each)
         ):
             raise TypeError("a loop returns numbers or, at the end, an array")
-        if self.each and kind is not BOOL and isinstance(self.stop, Var):
+        if isinstance(self.stop, Var) and self.each and not (sorts and kind is BOOL):
             raise TypeError("one value per step requires a loop over a vector")
         outside = [self.stop, *self.init] + ([] if self.each else [self.output])
         if any(self.index in e.free_variables for e in outside) or any(
@@ -153,9 +156,11 @@ class Loop(Expr):
     @property
     def sort(self):
         kind = self.output.sort
-        if not self.each or kind is BOOL:
+        if not self.each or (kind is BOOL and self.states):
             return kind
         size = self.index.sort.size
+        if kind is BOOL or isinstance(kind, Mask):
+            return Mask(size, *shape_of(kind))
         return array_of((size, *shape_of(kind)), entry_of(kind))
 
     @property

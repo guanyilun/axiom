@@ -134,6 +134,7 @@ complex numbers. Other functions take real ones. See
 
 ## Arrays
 
+- **Identity matrix:** `anp.eye(n)`, where `n` is the length of an array.
 - **Any size:** `anp.zeros_like`, `ones_like`, `full_like`. Entries are read and
   replaced as [`x[i]` and `x.at[i].set(v)`](programs.md#read-and-replace-entries).
 - **[Fixed size only](programs.md#rearrange-fixed-size-arrays):** `anp.reshape`,
@@ -267,7 +268,11 @@ print(ax.verify(power).status)  # PROVED
   applies `M @ M.T.conj()`, which is its own conjugate transpose.
 - The same holds for `fft` and `ifft(...).real`, and for a real matrix in place of the
   transform.
-- Axiom does not prove that one filter undoes another. That needs a condition on every matrix.
+- A filter with the inverse of every matrix undoes a filter, given
+  [that condition](programs.md#put-conditions-on-matrices). With `rfft` and `irfft` Axiom
+  proves this for real matrices, not for complex ones: it is false in general, since `irfft`
+  ignores imaginary parts at the first and, for an even `n`, the last frequency. With `fft`
+  and `ifft` of complex data it holds for all matrices, and Axiom proves it.
 
 ## Linear algebra
 

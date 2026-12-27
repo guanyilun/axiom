@@ -395,7 +395,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 body, shape, entry = step.literal
                 if shape[0] == 0:
                     # JAX would still trace a step, which reads an entry.
-                    value = jnp.zeros(shape, _entry_dtype(dtype, entry))
+                    kind = _entry_dtype(dtype, entry) if entry else bool
+                    value = jnp.zeros(shape, kind)
                 else:
                     good, (value,) = jax.vmap(
                         lambda k, before=tuple(slots), body=body, valid=valid: execute(
@@ -686,6 +687,8 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         def typed(value):
             if isinstance(value, tuple):
                 return tuple(map(typed, value))
+            if jnp.asarray(value).dtype == bool:
+                return value
             entry = COMPLEX if jnp.iscomplexobj(value) else None
             return jnp.asarray(value, dtype=_entry_dtype(kind, entry))
 

@@ -241,9 +241,9 @@ class Rows(Claims, unittest.TestCase):
 
     def test_unsupported(self):
         for text in (
-            # The function returns one real or one vector per row.
+            # The function returns a real, a vector or a condition on them per row.
             "ax.vmap(lambda x: X)(X)",
-            "ax.vmap(lambda x: x > 0)(X)",
+            "ax.vmap(lambda x: X > 0)(X)",
             "ax.vmap(lambda x: None)(X)",
             # Different numbers of rows, and axes that do not exist.
             "ax.vmap(lambda x, z: x @ z)(X, X.T)",

@@ -18,6 +18,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -352,6 +353,9 @@ def evaluate(
             case PutAt():
                 value, k, new = (visit(c, scope) for c in node.children)
                 return replaced(value, k, new)
+            case Eye():
+                rows = range(int(visit(node.length, scope)))
+                return tuple(tuple(Fraction(i == j) for j in rows) for i in rows)
             case Full():
                 entry = visit(node.value, scope)
                 for size in reversed(shape_of(node.sort)):

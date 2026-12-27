@@ -444,4 +444,40 @@ theorem T_mul_rows_dot (X : Fin m → Fin p → R) (Z : Fin n → Fin m → R) (
     ∑ i, ∑ j, mul (T Z) B i j * X i j = ∑ k, dot (Z k) (mul B (T X) k) := by
   simp only [mul_comm (mul (T Z) B _ _), rows_dot_T_mul, dot, mul_comm (Z _ _)]
 
+/-! The identity matrix. -/
+
+def eye : Fin n → Fin n → R := fun i j => if i = j then 1 else 0
+
+theorem T_eye : T (eye : Fin n → Fin n → R) = eye := by
+  funext i j; simp only [T, eye, eq_comm]
+
+theorem eye_mulVec (x : Fin n → R) : mulVec eye x = x := by
+  funext i; simp [mulVec, eye]
+
+theorem eye_mul (A : Fin n → Fin p → R) : mul eye A = A := by
+  funext i j; simp [mul, eye]
+
+theorem mul_eye (A : Fin m → Fin n → R) : mul A eye = A := by
+  funext i j; simp [mul, eye]
+
+/-! An assumption about every entry of matrices as equations to rewrite with. Products are
+written as `A @ (B @ x)`, so an equation of a product also says what that is. -/
+
+theorem all_eq (A B : Fin m → Fin n → R) : (∀ i j, A i j = B i j) ↔ A = B :=
+  ⟨fun h => funext fun i => funext (h i), fun h _ _ => by rw [h]⟩
+
+theorem all_eye (A : Fin n → Fin n → R) : (∀ i j, eye i j = A i j) ↔ ∀ i j, A i j = eye i j :=
+  ⟨fun h i j => (h i j).symm, fun h i j => (h i j).symm⟩
+
+theorem all_symmetric (A : Fin n → Fin n → R) : (∀ i j, A i j = T A i j) ↔ T A = A := by
+  rw [all_eq, eq_comm]
+
+theorem all_mul (A : Fin m → Fin n → R) (B : Fin n → Fin p → R) (C : Fin m → Fin p → R) :
+    (∀ i j, mul A B i j = C i j) ↔ mul A B = C ∧
+      (∀ x, mulVec A (mulVec B x) = mulVec C x) ∧
+      ∀ (q : ℕ) (X : Fin p → Fin q → R), mul A (mul B X) = mul C X := by
+  rw [all_eq]
+  exact ⟨fun h => ⟨h, fun x => by rw [← mul_mulVec, h], fun q X => by rw [← mul_mul, h]⟩,
+    fun h => h.1⟩
+
 end AxiomMatrix

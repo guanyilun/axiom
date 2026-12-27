@@ -16,6 +16,7 @@ from .lean import (
     domain_tactic,
     entrywise_proofs,
     function_proofs,
+    given_equations,
     imports_for,
     index_proofs,
     matrix_proofs,
@@ -89,6 +90,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         parts.append(f"namespace {name}\n{definitions(expr, inputs)}end {name}\n")
 
     define("P0", first.source.body)
+    before = parts[-1]
     for i, step in enumerate(steps):
         if i and steps[i - 1].target != step.source:
             raise ValueError(f"disconnected rewrite at step {i}")
@@ -96,7 +98,10 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
         define(f"P{j}", step.target.body)
         define(f"G{i}", step.guard)
         # Facts of the functions in this step's programs, for its domain and value.
-        text = "".join(parts[-3:])
+        text = "".join((before, *parts[-2:]))
+        before = parts[-2]
+        given = given_equations(parts[-1], text)
+        text += given
         lemmas = ops.lemmas_for(text)
         domain_proof = (
             f" | (constructor <;> intro hdom <;> {domain_tactic(lemmas, text)})"
@@ -106,7 +111,7 @@ def certificate(first: ExactStep, *rest: ExactStep) -> str:
 {defined}theorem edge{i} {params} (hg : G{i}.result{args}) :
     {_claim(i, j, args)} := by
   unfold G{i}.result at hg
-  unfold P{i}.defined P{j}.defined P{i}.result P{j}.result
+{given}  unfold P{i}.defined P{j}.defined P{i}.result P{j}.result
   constructor
   · first | rfl | (simp_all <;> grind){domain_proof} | grind
   · intro hd

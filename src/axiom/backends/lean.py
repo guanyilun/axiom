@@ -16,6 +16,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -203,13 +204,10 @@ def _while(node: While, env, depth) -> str:
 
 
 def _rows(node: Loop, env, depth) -> str:
-    """Independent steps: a function of the index, or a condition at each."""
+    """Independent steps: a function of the index."""
     m = _Row(f"m{depth}")
     output = _term(node.output, {**env, node.index: m}, depth + 1)
-    bound = f"{m} : Fin {lean_size(node.stop.size)}"
-    return (
-        f"(∀ {bound}, {output})" if node.sort is BOOL else f"(fun {bound} => {output})"
-    )
+    return f"(fun {m} : Fin {lean_size(node.stop.size)} => {output})"
 
 
 def _loop(node: Loop, env, depth) -> str:
@@ -331,6 +329,9 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case PutAt():
             array, index = child(node.arg), child(node.index)
             return f"(AxiomIndex.put {array} {index} {new_row(node)})"
+        case Eye():
+            size = lean_size(node.length.size)
+            return f"(AxiomMatrix.eye : Fin {size} → Fin {size} → ℝ)"
         case Full():
             return _entries(node.sort, child(node.value))
         case Reduce():
@@ -339,6 +340,10 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return _entries(node.sort, f"-{entry(node.arg)}")
         case Unary(op="neg"):
             return f"(-{child(node.arg)})"
+        case Unary(op="all", arg=Loop(output=output) as rows) if output.sort is BOOL:
+            return "(∀ " + _rows(rows, env, depth).removeprefix("(fun ").replace(
+                " => ", ", ", 1
+            )
         case Unary(op="all"):
             return _over("∀", node.arg.sort, entry(node.arg))
         case Unary(op="any"):
@@ -791,11 +796,51 @@ def fourier_forms(text: str) -> str:
     )
 
 
+def given_equations(guard: str, text: str) -> str:
+    """Tactics after an assumption hg about every entry of matrices, such as
+    A.T == A, that add it as equations to rewrite with, named given. The rules of
+    ``matrix_forms`` include them where the text, that of the programs, has these
+    tactics."""
+    if "AxiomMatrix." not in guard or not re.search(r"∀ i : [^,]*, ∀ j : ", guard):
+        return ""
+    products = "AxiomMatrix.mul_mul, AxiomMatrix.mul_mulVec"
+    steps = [f"{products}, AxiomMatrix.all_eye"]
+    if has_complex(text):
+        steps += [
+            "AxiomComplex.all_both",
+            "AxiomComplex.Both, AxiomComplex.ofReal_mul, AxiomComplex.ofReal_eye",
+            "AxiomComplex.all_hermitian, AxiomComplex.all_hermitian_left",
+        ]
+    if "AxiomMatrix.eye" in guard:
+        steps += [
+            "AxiomInverse.all_square (RingHom.id ℝ)",
+            *["AxiomInverse.all_square (starRingEnd ℂ)"] * has_complex(text),
+            "AxiomInverse.all_left",
+            f"AxiomInverse.Left, AxiomInverse.Undoes, AxiomMatrix.T_mul, {products}",
+        ]
+    steps += [
+        "AxiomMatrix.all_symmetric",
+        "AxiomMatrix.all_mul",
+        f"AxiomMatrix.all_eq, {products}",
+    ]
+    return "  have given := hg\n  try dsimp only at given\n" + "".join(
+        f"  try simp only [{rules}] at given\n" for rules in steps
+    )
+
+
 def matrix_forms(text: str) -> str:
     """The rules for products of the arrays in a program."""
     forms = _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if has_complex(text) else "")
     transforms = fourier_forms(text)
-    return forms + (f", {transforms}" if transforms else "")
+    if transforms:
+        forms += f", {transforms}"
+    if "AxiomMatrix.eye" in text:
+        forms += ", " + ", ".join(
+            f"AxiomMatrix.{name}"
+            for name in ("T_eye", "eye_mulVec", "eye_mul", "mul_eye")
+        )
+        forms += ", AxiomComplex.ofReal_eye" * has_complex(text)
+    return forms + ", given" * ("have given :=" in text)
 
 
 # The same for sums of such terms.
@@ -863,6 +908,8 @@ def _real_ends() -> str:
     ends = (
         "exact AxiomRealFourier.ends_real _ _ | exact AxiomRealFourier.ends_rfft _ _"
         # Before simp_all, which takes long on a product with a transform.
+        " | refine AxiomRealFourier.ends_mix _ _ _ (fun j => ?_)"
+        " | exact AxiomRealFourier.ends_rfft_column _ _ (fun _ => Complex.ofReal_im _)"
         " | refine AxiomRealFourier.ends_mul ?_ (AxiomRealFourier.ends_rfft _ _)"
         " | refine AxiomRealFourier.ends_mul (AxiomRealFourier.ends_rfft _ _) ?_"
         f" | assumption | (refine AxiomRealFourier.ends_of _ _ ?_ ?_ <;> simp_all [{given}] <;> done)"
@@ -881,9 +928,10 @@ def _real_ends() -> str:
     )
 
 
-def fourier_proofs(text: str) -> str:
+def fourier_proofs(text: str, only_undone: bool = False) -> str:
     """Equality alternatives for transforms: weights divided out between a transform
-    and its inverse, and transforms moved across sums over all entries."""
+    and its inverse, and, unless only these are wanted, transforms moved across sums
+    over all entries."""
     forms = fourier_forms(text)
     if not forms:
         return ""
@@ -907,6 +955,7 @@ def fourier_proofs(text: str) -> str:
             f" | grind | {complex_nonzero()}) | fail"
         )
         divide += ", AxiomRealFourier.redo, AxiomRealFourier.redo_rows"
+        divide += ", AxiomRealFourier.redo_columns"
 
     def undone(forms):
         undo = (
@@ -978,6 +1027,8 @@ def fourier_proofs(text: str) -> str:
         " | exact absurd (Nat.succ_pos _) h0"
         " | exact absurd ((Nat.cast_pos (α := ℝ)).mp (by assumption)) h0)"
     )
+    if only_undone:
+        return undone(rules)
     zero = f" | ({start}; {first_entry})" if "AxiomLoop.get" in text else ""
     parted = f"(try simp only [{parts}]); first | done | {each} | {signs}"
     columns = (
@@ -1018,8 +1069,10 @@ def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
 def row_sum_proofs(text: str) -> str:
     """Equality alternatives for sums over the entries of an array with the results
     of vmap: one inner product per row, across which each step's matrices move."""
+    # Early, since with given equations the other alternatives take long to fail.
+    undone = fourier_proofs(text, only_undone=True) if "have given :=" in text else ""
     if "(fun m" not in text or "AxiomMatrix." not in text or "∑" not in text:
-        return ""
+        return undone
 
     def names(library, *found):
         return ", ".join(f"{library}.{name}" for name in found)
@@ -1061,7 +1114,7 @@ def row_sum_proofs(text: str) -> str:
     across = " | ".join(f"rw [{x}.dot_mul]" for x in libraries)
     # A product A @ (A.T @ x) becomes a square when its first factor moves.
     return (
-        f" | ({start}; (repeat' first | {signs} | simp only [{split}]"
+        f"{undone} | ({start}; (repeat' first | {signs} | simp only [{split}]"
         " | apply add_nonneg | refine mul_nonneg (by positivity) ?_"
         f" | simp only [{weights}, {rules}]"
         f" | ((first | {across}); (try simp only [{rules}]))"
@@ -1265,6 +1318,7 @@ REDUCTION_IMPORTS = (
 
 
 COMPLEX_IMPORTS = ("Mathlib.Basic.Complex.BigOperators",)
+INVERSE_IMPORTS = ("Mathlib.LinearAlgebra.Matrix.SemiringInverse",)
 FOURIER_IMPORTS = ("Mathlib.RingTheory.RootsOfUnity.Complex",)
 
 
@@ -1294,6 +1348,7 @@ _LIBRARY_ENDS = {
         "Complex",
         "Fourier",
         "RealFourier",
+        "Inverse",
     )
 }
 
@@ -1336,6 +1391,8 @@ def with_function_imports(source: str) -> str:
         wanted.append("fourier")
     if real:
         wanted.append("real_fourier")
+    if "AxiomInverse." in source and "namespace AxiomInverse" not in source:
+        wanted.append("inverses")
     if "Finset.Iic" in source:
         module = "Mathlib.Order.Interval.Finset.Fin"
         if f"import {module}\n" not in source + extra:
@@ -1346,6 +1403,7 @@ def with_function_imports(source: str) -> str:
             *LIBRARY_IMPORTS,
             *REDUCTION_IMPORTS * (name in ("reductions", "indexing")),
             *FOURIER_IMPORTS * (name == "fourier"),
+            *INVERSE_IMPORTS * (name == "inverses"),
         ):
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"

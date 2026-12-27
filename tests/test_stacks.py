@@ -20,6 +20,7 @@ from axiom.core import (
     Length,
     Let,
     Loop,
+    Mask,
     PutAt,
     Stack,
     Tuple,
@@ -200,6 +201,126 @@ def whole_stack(B: BLOCKS, c: ax.Real):
     return lax.cond(c > 0, lambda: B, lambda: B)
 
 
+def symmetric(B):
+    return ax.vmap(lambda M: anp.all(M == M.T))(B)
+
+
+def hermitian(B):
+    return ax.vmap(lambda M: anp.all(M == M.T.conj()))(B)
+
+
+def inverse(B, C):
+    return ax.vmap(lambda M, N: anp.all(M @ N == anp.eye(M.shape[0])))(B, C)
+
+
+@claim(lambda B, x, y: symmetric(B), ensures=same)
+def symmetric_blocks(B: BLOCKS, x: ROWS, y: ROWS):
+    of_x = ax.vmap(lambda M, r: M @ r)(B, x)
+    of_y = ax.vmap(lambda M, r: M @ r)(B, y)
+    return anp.sum(y * of_x), anp.sum(of_y * x)
+
+
+@claim(lambda B, x, y: ax.vmap(lambda r: anp.all(r >= 0))(x), ensures=same)
+def wrong_condition(B: BLOCKS, x: ROWS, y: ROWS):
+    of_x = ax.vmap(lambda M, r: M @ r)(B, x)
+    of_y = ax.vmap(lambda M, r: M @ r)(B, y)
+    return anp.sum(y * of_x), anp.sum(of_y * x)
+
+
+@claim(
+    lambda B, C, x: inverse(B, C),
+    ensures=lambda B, C, x, out: (out[0] == x, out[1] == x),
+)
+def inverse_blocks(B: BLOCKS, C: BLOCKS, x: ROWS):
+    """For square matrices, on both sides."""
+    first = ax.vmap(lambda M, N, r: M @ (N @ r))(B, C, x)
+    return first, ax.vmap(lambda M, N, r: N @ (M @ r))(B, C, x)
+
+
+@claim(lambda B, C, x: inverse(B, C), ensures=lambda B, C, x, out: out == x)
+def wrong_inverse(B: BLOCKS, C: BLOCKS, x: ROWS):
+    return ax.vmap(lambda M, r: M @ (M @ r))(C, x)
+
+
+@claim(lambda B, C, x, y: (inverse(B, C), hermitian(B)), ensures=same)
+def hermitian_inverse(B: SPECTRAL, C: SPECTRAL, x: DATA, y: DATA):
+    """The inverse of a Hermitian matrix is Hermitian."""
+    n = x.shape[-1]
+    of_x = irfft(ax.vmap(lambda M, r: M @ r)(C, rfft(x).T).T, n)
+    of_y = irfft(ax.vmap(lambda M, r: M @ r)(C, rfft(y).T).T, n)
+    return anp.sum(y * of_x), anp.sum(of_y * x)
+
+
+@claim(lambda B, x, y: symmetric(B), ensures=same)
+def wrong_hermitian(B: SPECTRAL, x: DATA, y: DATA):
+    """Symmetric complex matrices are not Hermitian."""
+    n = x.shape[-1]
+    of_x = irfft(ax.vmap(lambda M, r: M @ r)(B, rfft(x).T).T, n)
+    of_y = irfft(ax.vmap(lambda M, r: M @ r)(B, rfft(y).T).T, n)
+    return anp.sum(y * of_x), anp.sum(of_y * x)
+
+
+@claim(lambda B, C, x: inverse(B, C), ensures=lambda B, C, x, out: out == x)
+def undone_filter(
+    B: ax.Matrix["n // 2 + 1", "d", "d"],
+    C: ax.Matrix["n // 2 + 1", "d", "d"],
+    x: DATA,
+):
+    n = x.shape[-1]
+    y = irfft(ax.vmap(lambda M, r: M @ r)(C, rfft(x).T).T, n)
+    return irfft(ax.vmap(lambda M, r: M @ r)(B, rfft(y).T).T, n)
+
+
+@claim(lambda B, C, x: inverse(B, C), ensures=lambda B, C, x, out: out == x)
+def undone_whole_spectrum(
+    B: ax.ComplexMatrix["n", "d", "d"],
+    C: ax.ComplexMatrix["n", "d", "d"],
+    x: ax.ComplexMatrix["d", "n"],
+):
+    y = anp.fft.ifft(ax.vmap(lambda M, r: M @ r)(C, anp.fft.fft(x).T).T)
+    return anp.fft.ifft(ax.vmap(lambda M, r: M @ r)(B, anp.fft.fft(y).T).T)
+
+
+@claim(lambda B, x: ax.vmap(lambda M: anp.all(M @ M == M))(B), ensures=same)
+def projections(B: BLOCKS, x: ROWS):
+    twice = ax.vmap(lambda M, r: M @ (M @ r))(B, x)
+    return twice, ax.vmap(lambda M, r: M @ r)(B, x)
+
+
+@claim(lambda B, C, x, k: inverse(B, C), ensures=lambda B, C, x, k, out: out == x)
+def undone_in_loop(B: BLOCKS, C: BLOCKS, x: ROWS, k: ax.Vector["k"]):
+    def step(i, s):
+        return ax.vmap(lambda M, N, r: M @ (N @ r))(B, C, s)
+
+    return lax.fori_loop(0, k.shape[0], step, x)
+
+
+SQUARE, VECTOR = ax.Matrix["d", "d"], ax.Vector["d"]
+
+
+@claim(
+    lambda M, N, x, y: (anp.all(M @ N == anp.eye(x.shape[0])), anp.all(M == M.T)),
+    ensures=lambda M, N, x, y, out: (out[0] == out[1], out[2] == x),
+)
+def one_inverse(M: SQUARE, N: SQUARE, x: VECTOR, y: VECTOR):
+    return y @ (N @ x), (N @ y) @ x, N @ (M @ x)
+
+
+@claim(lambda F, x: anp.all(F.T @ F == anp.eye(x.shape[0])), ensures=same)
+def isometry(F: ax.Matrix["n", "d"], x: VECTOR):
+    return anp.sum((F @ x) ** 2), anp.sum(x**2)
+
+
+@claim(lambda F, x: anp.all(F @ F.T == anp.eye(F.shape[0])), ensures=same)
+def wrong_isometry(F: ax.Matrix["n", "d"], x: VECTOR):
+    return anp.sum((F @ x) ** 2), anp.sum(x**2)
+
+
+@claim(ensures=lambda M, x, out: out == M @ x + x)
+def identity(M: SQUARE, x: VECTOR):
+    return (M + anp.eye(x.shape[0])) @ x
+
+
 def residual(s, P, U, data, tol, limit):
     """Before each step of ``fit``."""
     return s[2] == low_rank(U, data) @ P - low_rank(U, s[1] @ P.T) @ P
@@ -240,7 +361,7 @@ def fit(
     return x, i
 
 
-INVARIANTS = {fit: residual}
+INVARIANTS = {fit: residual, undone_in_loop: lambda i, s, B, C, x, k: s == x}
 CLAIMS = [
     linear,
     composed,
@@ -258,8 +379,36 @@ CLAIMS = [
     whole_spectrum,
     loop_total,
     fit,
+    symmetric_blocks,
+    inverse_blocks,
+    hermitian_inverse,
+    undone_filter,
+    undone_whole_spectrum,
+    projections,
+    undone_in_loop,
+    one_inverse,
+    isometry,
+    identity,
 ]
-WRONG = [wrong_order, wrong_transposed, wrong_weights, wrong_adjoint, wrong_sign]
+WRONG = [
+    wrong_order,
+    wrong_transposed,
+    wrong_weights,
+    wrong_adjoint,
+    wrong_sign,
+    wrong_condition,
+    wrong_inverse,
+    wrong_hermitian,
+    wrong_isometry,
+]
+
+
+def symmetric_of(B):
+    return ax.vmap(lambda M: anp.all(M == M.T))(B)
+
+
+def symmetric_entries(B):
+    return ax.vmap(lambda M: M == M.T)(B)
 
 
 class Layers(unittest.TestCase):
@@ -347,6 +496,30 @@ class Layers(unittest.TestCase):
         with self.assertRaises(TypeError):
             Binary("mul", B, Var("x", Vector("f")))
 
+    def test_condition_per_matrix(self):
+        B = Var("B", BLOCKS.sort)
+        for reader in (capture, from_source):
+            found = reader(symmetric_of, (B,)).body
+            self.assertEqual(found.sort, Mask("f"))
+            with self.assertRaisesRegex(TypeError, "use anp.all"):
+                reader(symmetric_entries, (B,))
+
+    def test_size_of_identity(self):
+        def literal(x):
+            return anp.eye(3) @ x
+
+        def total(x):
+            return anp.eye(anp.sum(x)) @ x
+
+        x = Var("x", Vector("d"))
+        for reader in (capture, from_source):
+            for fn in (literal, total):
+                with (
+                    self.subTest(fn.__name__, reader=reader.__name__),
+                    self.assertRaises((TypeError, ValueError)),
+                ):
+                    reader(fn, (x,))
+
     def test_index_stays_in_range(self):
         B, k = Var("B", BLOCKS.sort), Var("k", Below("f"))
         for op in ("add", "sub", "mul"):
@@ -399,6 +572,66 @@ class Execution(unittest.TestCase):
             kernel(np.ones((3, 3)), np.ones((3, 3, 3)), np.ones((3, 3)))
         with self.assertRaisesRegex(TypeError, "only a matrix"):
             kernel(lambda x: x, C, x)
+
+    def test_conditions(self):
+        """The same truth values in NumPy, JAX and exact arithmetic."""
+        import numpy as np
+
+        @claim(ensures=lambda B, C, out: (out >= 0, out <= 1))
+        def each(B: BLOCKS, C: BLOCKS):
+            """1 where a matrix is symmetric and has the inverse."""
+            both = ax.vmap(
+                lambda M, N: anp.all(M == M.T) & anp.all(M @ N == anp.eye(M.shape[0]))
+            )(B, C)
+            return anp.where(both, 1, 0)
+
+        @claim(ensures=lambda x, out: out >= 0)
+        def entries(x: ROWS):
+            return anp.where(ax.vmap(lambda r: r > 0)(x), 1, 0)
+
+        swap = ((0, 1), (1, 0))
+        B = (swap, ((1, 1), (0, 1)), ((2, 0), (0, 2)))
+        C = (swap, ((1, -1), (0, 1)), ((1, 0), (0, 1)))
+        x = ((1, -1), (0, 2))
+        for fn, args in ((each, (B, C)), (entries, (x,))):
+            source = source_contract(fn.__axiom__).implementation
+            exact = evaluate(source.body, dict(zip(source.inputs, args, strict=True)))
+            arrays = [np.array(a, "float32") for a in args]
+            for found in (exact, ax.jit(fn)(*arrays)):
+                np.testing.assert_array_equal(found, fn(*arrays))
+        self.assertEqual(exact, ((1, 0), (0, 1)))
+        empty = np.zeros((0, 2, 2), "float32")
+        self.assertEqual(ax.jit(each)(empty, empty).shape, (0,))
+        self.assertEqual(ax.jit(entries)(empty[:, 0]).shape, (0, 2))
+
+    def test_condition_as_result(self):
+        import numpy as np
+
+        @claim(ensures=lambda x, out: anp.all(anp.where(out, 1, 0) >= 0))
+        def positive_entries(x: ROWS):
+            return ax.vmap(lambda r: r > 0)(x)
+
+        found = ax.jit(positive_entries)(np.array([[1.0, -1.0], [0.0, 2.0]]))
+        self.assertEqual(found.dtype, bool)
+        self.assertEqual(found.tolist(), [[True, False], [False, True]])
+
+    def test_identity_operator(self):
+        """The identity on a space, whose size is not that of an array."""
+        import numpy as np
+
+        X = ax.Space("X")
+        A = ax.LinearOperator("A", X, X)
+        kernel = ax.capture(lambda A: A + ax.identity(X), A).to_jax()
+        found = kernel(np.ones((3, 3)))
+        np.testing.assert_allclose(found, np.ones((3, 3)) + np.eye(3))
+
+    def test_identity(self):
+        import numpy as np
+
+        M, x = np.arange(9.0).reshape(3, 3), np.arange(3.0)
+        np.testing.assert_allclose(identity(M, x), M @ x + x)
+        np.testing.assert_allclose(ax.jit(identity)(M, x), M @ x + x)
+        self.assertEqual(anp.eye(2).tolist(), [[1, 0], [0, 1]])
 
     def test_real_kernel(self):
         """The fixed-size builder takes real arrays, so also only real stacks."""

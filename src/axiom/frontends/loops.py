@@ -122,7 +122,9 @@ def scan(f, init, xs, length=None):
     def body(i, carry):
         return f(carry, xs[i] if entries is None else tuple(a[i] for a in entries))
 
-    return _loop(outer, Length(outer.expression(arrays[0])), body, init)
+    final, each = _loop(outer, Length(outer.expression(arrays[0])), body, init)
+    check_outputs(e._var for e in _leaves(each))
+    return final, each
 
 
 def vmap(fun, in_axes=0):
@@ -130,7 +132,7 @@ def vmap(fun, in_axes=0):
 
     As ``jax.vmap``. ``in_axes`` is 0 for the entries of a vector or the rows of a
     matrix, 1 for columns, None for an argument used whole, or a tuple with one of
-    these per argument. Each result is a number or a vector.
+    these per argument. Each result is a number, a vector or a condition.
     """
 
     def batched(*args):
@@ -211,11 +213,22 @@ def check_mapped(sorts, axes) -> None:
         raise TypeError("vmap needs arguments with the same number of rows")
 
 
+def check_outputs(outputs) -> None:
+    """The outputs per step of scan. As the output of a loop with states, a condition
+    would mean that it holds at every step."""
+    if any(e.sort is BOOL or isinstance(e.sort, Mask) for e in outputs):
+        raise TypeError(
+            "scan returns numbers at each step: write anp.where(condition, 1, 0)"
+        )
+
+
 def rows_of(index: Var, stop: Length, output):
     """The result of vmap whose row at the index is this output."""
-    if output.sort not in NUMBERS and not (
-        isinstance(output.sort, Vector) and named(output.sort)
-    ):
+    sort = output.sort
+    if isinstance(sort, Mask) and sort.cols is not None:
+        raise TypeError("a function under vmap returns one condition: use anp.all")
+    row = isinstance(sort, Vector | Mask) and isinstance(shape_of(sort)[0], str)
+    if sort not in (*NUMBERS, BOOL) and not row:
         raise TypeError("a function under vmap returns numbers and vectors")
     return Loop(index, (), stop, (), Tuple(()), output, True)
 

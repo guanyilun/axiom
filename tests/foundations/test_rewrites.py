@@ -3,13 +3,14 @@
 import os
 import unittest
 
+import axiom.numpy as anp
 from axiom.backends.rewrites import certificate, check
-from axiom.core import REAL, Binary, Constant, Var
+from axiom.core import REAL, Binary, Constant, Matrix, Var, Vector
 from axiom.frontends.tracing import capture
 from axiom.lean import run_lean
 from axiom.program import Program
 from axiom.transforms import simplify
-from axiom.transforms.exact import ExactStep, transform
+from axiom.transforms.exact import UNRESTRICTED, ExactStep, transform
 
 
 class Rewrites(unittest.TestCase):
@@ -37,6 +38,29 @@ class Rewrites(unittest.TestCase):
         step = transform(self.ratio, simplify)
         with self.assertRaisesRegex(ValueError, "disconnected"):
             certificate(step, ExactStep(self.ratio, self.one, self.nonzero))
+
+    def matrix_chain(self):
+        """A step that assumes a symmetric matrix, then one that assumes nothing."""
+        M, x = Var("M", Matrix("d", "d")), Var("x", Vector("d"))
+        programs = [
+            capture(fn, (M, x))
+            for fn in (lambda M, x: M.T @ x, lambda M, x: M @ x, lambda M, x: M.T.T @ x)
+        ]
+        symmetric = capture(lambda M, x: anp.all(M == M.T), (M, x)).body
+        first = ExactStep(*programs[:2], symmetric)
+        return first, ExactStep(*programs[1:], UNRESTRICTED)
+
+    def test_equations_stay_in_their_step(self):
+        text = certificate(*self.matrix_chain())
+        first, second = text.split("theorem edge1")
+        self.assertIn("have given :=", first)
+        self.assertNotIn(", given", first.split("theorem edge0")[1].split("macro")[-1])
+        self.assertNotIn("given", second)
+
+    @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
+    def test_matrix_chain(self):
+        report = run_lean(certificate(*self.matrix_chain()), "preserved")
+        self.assertEqual(report.status, "PROVED", report.diagnostics[-900:])
 
     @unittest.skipUnless(os.getenv("AXIOM_LEAN"), "requires Lean")
     def test_unrestricted(self):

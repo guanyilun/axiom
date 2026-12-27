@@ -5,7 +5,18 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Fourier, Full, Get, Index, Length, Put, Reduce, Transpose, Tuple
+from .arrays import (
+    Eye,
+    Fourier,
+    Full,
+    Get,
+    Index,
+    Length,
+    Put,
+    Reduce,
+    Transpose,
+    Tuple,
+)
 from .expressions import (
     Binary,
     Cond,
@@ -104,6 +115,8 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return At(a, b)
         case PutAt(), (a, b, c):
             return PutAt(a, b, c)
+        case Eye(), (a,):
+            return Eye(a)
         case Full(), (a,):
             return replace(expr, value=a)
         case While(), (condition, *init, step, output):

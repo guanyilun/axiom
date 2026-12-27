@@ -14,6 +14,7 @@ from .lean import (
     domain_tactic,
     entrywise_proofs,
     function_proofs,
+    given_equations,
     imports_for,
     matrix_proofs,
     row_sum_proofs,
@@ -75,6 +76,8 @@ def composed(step, names):
     simplify = ", ".join(dict.fromkeys(rules))
     # Facts of the functions in the programs, for definedness and the value.
     text = "".join(parts) + conditions + definitions(step.target.body, inputs)
+    given = given_equations(definitions(step.guard, inputs), text)
+    text += given
     domain_alt = f" | {domain_tactic(ops.lemmas_for(text), text)}"
     sums += (
         row_sum_proofs(text)
@@ -96,7 +99,7 @@ namespace G0
 theorem programCorrect {params} (hg : G0.result{args}) :
     P0.defined{args} ∧ P1.defined{args} ∧ P0.result{args} = P1.result{args} := by
   unfold G0.result at hg
-{"".join(proof)}  unfold P0.defined P1.defined P0.result P1.result
+{given}{"".join(proof)}  unfold P0.defined P1.defined P0.result P1.result
   refine ⟨?_, ?_, ?_⟩
   · repeat' first | assumption | apply And.intro
     all_goals first | trivial | (simp_all only [{simplify}] <;> grind){domain_alt}

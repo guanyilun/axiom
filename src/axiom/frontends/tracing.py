@@ -15,6 +15,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -280,6 +281,9 @@ class _Proxy:
         """The length of an array that this number was recorded as, or None."""
         found = self._recorder.lookup(self._var)
         return found if isinstance(found, Length) else None
+
+    def _axiom_eye(self, length):
+        return self._recorder.record(Eye(length))
 
     def _axiom_size(self, axis):
         axes = len(shape_of(self._var.sort))

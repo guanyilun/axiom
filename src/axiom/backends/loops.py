@@ -48,6 +48,7 @@ from .lean import (
     domain_tactic,
     entrywise_proofs,
     function_proofs,
+    given_equations,
     has_complex,
     imports_for,
     index_proofs,
@@ -359,6 +360,8 @@ def certificate(step, hints=NO_HINTS) -> str:
     ):
         parts.append(f"namespace {name}\n{definitions(body, inputs)}end {name}\n")
     text = "".join(parts)
+    given = given_equations(parts[-1], text)
+    text += given
     body = step.source.body
     if any(isinstance(node, While) for node in walk(body)):
         # The start of a loop can be a name for the end of an earlier one.
@@ -414,7 +417,7 @@ def certificate(step, hints=NO_HINTS) -> str:
 theorem programCorrect {params} (hg : G0.result{args}) :
     P0.defined{args} ∧ P1.defined{args} ∧ P0.result{args} = P1.result{args} := by
   unfold G0.result at hg
-  unfold P0.defined P1.defined P0.result P1.result
+{given}  unfold P0.defined P1.defined P0.result P1.result
   first{attempts}
 #print axioms programCorrect
 """)

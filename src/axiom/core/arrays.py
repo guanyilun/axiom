@@ -258,6 +258,24 @@ class Length(Expr):
 
 
 @dataclass(frozen=True)
+class Eye(Expr):
+    """The identity matrix with as many rows and columns as a named size."""
+
+    length: Length
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.length,)
+
+    def __post_init__(self):
+        if not isinstance(self.length, Length) or not isinstance(self.length.size, str):
+            raise TypeError("an identity matrix takes the length of a named axis")
+        self._inherit_space(self.length)
+        object.__setattr__(self, "sort", Matrix(self.length.size, self.length.size))
+
+
+@dataclass(frozen=True)
 class Transpose(Expr):
     """Swap the axes of a matrix or operator. A vector is its own transpose."""
 
