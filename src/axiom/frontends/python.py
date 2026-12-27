@@ -25,6 +25,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Fourier,
     Full,
     Get,
     Index,
@@ -196,6 +197,9 @@ class _Recorded:
             raise TypeError(f"{reduction.name} of a matrix needs an axis")
         return self._wrap(reduce(reduction.op, array, axis, reduction.running))
 
+    def _axiom_fourier(self, inverse):
+        return self._wrap(Fourier(complex_of(self.pair), inverse))
+
     @property
     def T(self):
         return self._wrap(self._build(Transpose, {}, [self.pair]))
@@ -223,6 +227,8 @@ class _Recorded:
         return _At(self)
 
     def _axiom_axes(self):
+        if not isinstance(self.pair, Expr):
+            raise TypeError("this function expects an array with named sizes")
         return len(shape_of(self.pair.sort))
 
     def _axiom_get(self, k):

@@ -142,9 +142,69 @@ complex numbers. Other functions take real ones. See
   `tile`, `pad`, `diag`, `diagonal`, `tril`, `triu`, `trace`, `outer`, `kron`,
   `diff`, `ediff1d`, `trapezoid`, `convolve`, `correlate`.
 
+## Fourier transforms
+
+`anp.fft.fft(x)` and `anp.fft.ifft(y)` transform a vector or each row of a matrix, with
+named sizes. `axis=0` transforms each column. The result is
+[complex](programs.md#use-complex-numbers) and has the same shape.
+
+```text
+fft:   y[k] = sum over j of x[j] * exp(-2 pi i j k / n)
+ifft:  x[j] = sum over k of y[k] * exp(+2 pi i j k / n) / n
+```
+
+Lean proves claims from these sums, for every length:
+
+- `fft` and `ifft` undo each other and are linear, so claims about
+  [solvers](loops.md#prove-a-loop-that-stops-on-a-condition) can contain them.
+- The filter `ifft(w * fft(x))` can be undone if no weight is zero.
+- The filter `ifft(w * fft(x)).real` of real data is symmetric for real `w` and positive
+  semidefinite for `w >= 0`. Its transpose has the weights `conj(w)`.
+- `sum(abs(fft(x)) ** 2) == n * sum(abs(x) ** 2)`, and `fft(x)[0] == sum(x)` if `n > 0`.
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(
+    requires=lambda x, y, w, tau, rate: anp.all(w >= 0),
+    ensures=lambda x, y, w, tau, rate, out: (
+        out[0] == x,
+        out[1] == out[2],
+        out[3] >= 0,
+    ),
+)
+def filters(
+    x: ax.Vector["n"],
+    y: ax.Vector["n"],
+    w: ax.Vector["n"],
+    tau: ax.Real,
+    rate: ax.Vector["n"],
+):
+    response = 1 / (1 + 1j * rate * tau)
+    slow = anp.fft.ifft(response * anp.fft.fft(x))
+    undone = anp.fft.ifft(anp.fft.fft(slow) / response).real
+    of_x = anp.fft.ifft(w * anp.fft.fft(x)).real
+    of_y = anp.fft.ifft(w * anp.fft.fft(y)).real
+    return undone, y @ of_x, of_y @ x, x @ of_x
+
+
+print(ax.verify(filters).status)  # PROVED
+```
+
+- Entries `k` and `n - k` of the transform of real data are conjugates. A filter keeps
+  real data real if entries `k` and `n - k` of its weights are conjugates as well.
+  Otherwise `.real` changes the result, and dividing by the weights no longer undoes the
+  filter: take the real part last, as above.
+- That the FFT of JAX computes these sums is assumed, as for `sin` and `@`. In `float32`
+  it spreads rounding errors over all entries.
+- The transform of an empty array is empty; NumPy raises an error.
+- `n`, other values of `norm` than the default, other transforms such as `rfft`, and
+  arrays of fixed size are not supported.
+
 ## Linear algebra
 
 `@` and `.T` work on all matrices. Inverses and solves are available for
 [symbolic linear operators](operators.md) only, as `ax.inv` and `ax.solve`.
-Eigenvalues, decompositions, Fourier transforms and random numbers are not
-available.
+Eigenvalues, decompositions and random numbers are not available.

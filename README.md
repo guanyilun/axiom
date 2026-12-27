@@ -124,7 +124,7 @@ array does not exist.
 |---|---|
 | Prove that two formulas agree for all real inputs and all array sizes | Prove that rounding errors are small. It measures them on your inputs. |
 | Read arithmetic, about 100 [functions of NumPy, JAX and SciPy](docs/functions.md), array updates and the loops of `jax.lax` | Read any Python: no `if`, `for`, classes or calls to other libraries |
-| Prove claims about [matrices, inverses and solves](docs/operators.md) of any dimension | Compute eigenvalues, Fourier transforms or random numbers |
+| Prove claims about [matrices, inverses and solves](docs/operators.md) of any dimension | Compute eigenvalues or random numbers |
 | Compile the proved program [with JAX](docs/jax.md) | Prove that JAX or your hardware runs it correctly |
 
 A proof covers the program as Axiom read it. That reading is trusted, not proved.

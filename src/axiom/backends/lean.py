@@ -16,6 +16,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Fourier,
     Full,
     Get,
     Length,
@@ -284,6 +285,12 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
             return f"({child(node.base)} ^ {node.exponent})"
         case Length():
             return f"({size_text(node.size)} : ℝ)"
+        case Fourier():
+            name = "ifft" if node.inverse else "fft"
+            matrix = f"(AxiomFourier.{name} {size_text(node.size)})"
+            if isinstance(node.sort, Vector):
+                return f"(AxiomMatrix.mulVec {matrix} {child(node.arg)})"
+            return f"(AxiomMatrix.mul {child(node.arg)} {matrix})"
         case Transpose():
             return (
                 child(node.arg)
@@ -516,14 +523,7 @@ def domain_tactic(lemmas=(), text="") -> str:
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
         " ((Nat.cast_pos (α := ℝ)).mp (by assumption)))"
     )
-    # A complex number is not zero if one of its parts is not.
-    nonzero = (
-        " | (intros; intro hz; have hre := congrArg Complex.re hz;"
-        f" have him := congrArg Complex.im hz; simp only [{_COMPLEX_FORMS}] at hre him;"
-        " first | linarith | nlinarith | grind)"
-        if "ℂ" in text
-        else ""
-    )
+    nonzero = f" | {complex_nonzero()}" if "ℂ" in text else ""
     # The same for each row of vmap.
     rows = f" | (intro _; {positive})" if "(∀ m" in text else ""
     return (
@@ -710,9 +710,50 @@ _COMPLEX_FORMS = ", ".join(
 )
 
 
+# The transforms are symmetric matrices, inverse to each other.
+_FOURIER_FORMS = ", ".join(
+    f"AxiomFourier.{name}"
+    for name in [
+        "T_fft",
+        "T_ifft",
+        "conj_fft",
+        "conj_ifft",
+        "ifft_fft_mulVec",
+        "fft_ifft_mulVec",
+        "ifft_fft_mul",
+        "fft_ifft_mul",
+        "mul_ifft_fft",
+        "mul_fft_ifft",
+    ]
+)
+
+
 def matrix_forms(text: str) -> str:
     """The rules for products of the arrays in a program."""
-    return _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if "ℂ" in text else "")
+    forms = _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if "ℂ" in text else "")
+    return forms + (f", {_FOURIER_FORMS}" if "AxiomFourier." in text else "")
+
+
+# The same for sums of such terms.
+_SIGNS = (
+    "(try ring_nf);"
+    " (repeat' first | positivity | apply add_nonneg | apply mul_nonneg) <;> grind"
+)
+
+
+def complex_nonzero() -> str:
+    """A complex number is not zero if one of its parts is not. A product or a
+    quotient is not zero if its factors are not."""
+    parts = (
+        "(intro hz; have hre := congrArg Complex.re hz;"
+        f" have him := congrArg Complex.im hz; simp only [{_COMPLEX_FORMS}] at hre him;"
+        " first | linarith | nlinarith | grind)"
+    )
+    factors = "exact one_ne_zero | apply div_ne_zero | apply mul_ne_zero"
+    return (
+        f"(intros; first | {parts} | ((try dsimp only);"
+        f" (repeat' first | {factors} | apply inv_ne_zero) <;> {parts}))"
+    )
 
 
 def complex_entries(text: str) -> str:
@@ -741,6 +782,92 @@ def complex_proofs(text: str, proofs: str) -> str:
         f" | ({ready}; ({entries}); refine Complex.ext ?_ ?_ <;>"
         f" (simp only [{_COMPLEX_FORMS}] <;> first | done | ring1 | linarith))"
         f" | ({push}; first | done | rfl{rest})"
+    )
+
+
+def fourier_proofs(text: str) -> str:
+    """Equality alternatives for transforms: weights divided out between a transform
+    and its inverse, and transforms moved across sums over all entries."""
+    if "AxiomFourier." not in text:
+        return ""
+    start = "(try dsimp only at *); (try refine if_pos ?_)"
+    entries = "first | (funext i j) | (intro i j) | (funext i) | (intro i) | skip"
+    rules = matrix_forms(text)
+    divide = "mul_div_cancel_left₀, mul_div_cancel_right₀, div_mul_cancel₀"
+    # An array cancels only in the form f, not fun i => f i.
+    rows = "AxiomFourier.mul_fft_apply, AxiomFourier.mul_ifft_apply"
+    nonzero = f"first | grind | {complex_nonzero()}"
+
+    def undone(forms):
+        undo = (
+            f"(try simp (disch := ({nonzero})) only [{forms}, {divide}]);"
+            " (try eta_reduce)"
+        )
+        return (
+            f" | ({start}; ({entries}); {undo}; {undo}; {undo};"
+            f" (try simp only [{rows}]);"
+            " first | done | rfl | trivial | ring1 | (simp <;> done)"
+            f" | (field_simp (disch := ({nonzero})); (try eta_reduce); {undo};"
+            " first | done | rfl | ring1))"
+        )
+
+    # Without moving conjugates, which these rules look for.
+    cancel = ", ".join(f for f in _FOURIER_FORMS.split(", ") if ".conj_" not in f)
+    squares = "pow_two" + ", AxiomFn.hypot_mul_self" * ("AxiomFn.hypot" in text)
+    across = ", ".join(
+        f"AxiomFourier.{name}"
+        for name in [
+            "sum_squares",
+            "dot_re_ifft",
+            "re_ifft_dot",
+            "dot_ifft",
+            "dot_fft",
+            "ifft_dot",
+            "fft_dot",
+        ]
+    )
+    moved = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
+    parts = (
+        "Complex.mul_re, Complex.mul_im, Complex.conj_re, Complex.conj_im,"
+        " Complex.ofReal_re, Complex.ofReal_im, Complex.re_sum, Complex.im_sum,"
+        " Complex.natCast_re, Complex.natCast_im, AxiomFourier.inv_re,"
+        " AxiomFourier.inv_im, MulZeroClass.zero_mul, MulZeroClass.mul_zero, sub_zero,"
+        " add_zero, zero_add, neg_mul, mul_neg, sub_neg_eq_add"
+    )
+    real = (
+        "Complex.ofReal_sum, Complex.ofReal_mul, Complex.ofReal_natCast,"
+        " Complex.conj_ofReal, map_mul, Complex.conj_conj, Finset.mul_sum"
+    )
+    signs = " | ".join(
+        "(refine Finset.sum_nonneg fun i _ => "
+        + "Finset.sum_nonneg fun j _ => " * (axes - 1)
+        + f"?_; {_SIGNS})"
+        for axes in (2, 1)
+    )
+    each = " | ".join(
+        "(refine Finset.sum_congr rfl fun i _ => "
+        + "Finset.sum_congr rfl fun j _ => " * (axes - 1)
+        + "?_; first | ring1 | (field_simp <;> done) | (field_simp <;> ring1))"
+        for axes in (1, 2)
+    )
+    first_entry = (
+        "(unfold AxiomLoop.get; split_ifs with h0 <;> first"
+        " | exact AxiomFourier.fft_zero _ h0 _"
+        " | (simp only [AxiomFourier.fft_zero]; ring1)"
+        " | exact absurd ((Nat.cast_pos (α := ℝ)).mp (by assumption)) h0)"
+    )
+    zero = f" | ({start}; {first_entry})" if "AxiomLoop.get" in text else ""
+    return (
+        # First with the weights as they are, then with sums taken apart.
+        f"{zero}{undone(f'{_COMPLEX_FORMS}, {_FOURIER_FORMS}')}{undone(rules)}"
+        f" | ({start}; (try simp only [{rows}, {cancel}, {moved}]);"
+        f" (try simp only [{squares}]);"
+        f" (simp only [{across}, {cancel}, {moved}]);"
+        f" (try simp only [{across}, {cancel}, {real}]); (try eta_reduce);"
+        f" (try simp only [{cancel}]);"
+        f" first | done | rfl | ring1 | {each} | ((try simp only [{parts}]);"
+        f" first | done | {each} | {signs} | (simp only [← Finset.mul_sum];"
+        " first | ring1 | (field_simp <;> done) | (field_simp <;> ring1))))"
     )
 
 
@@ -813,6 +940,7 @@ def matrix_proofs(text: str) -> str:
             " AxiomMatrix.sum_weight_mul_left]);"
             f" ({match} | {SUM_ALGEBRA} | {nonnegative}))"
         )
+    proofs += fourier_proofs(text)
     proofs += (
         f" | ({start}; ({entries}); (try simp only [{_MATRIX_SUMS}]) <;> ({match}))"
     )
@@ -951,6 +1079,7 @@ REDUCTION_IMPORTS = (
 
 
 COMPLEX_IMPORTS = ("Mathlib.Basic.Complex.BigOperators",)
+FOURIER_IMPORTS = ("Mathlib.RingTheory.RootsOfUnity.Complex",)
 
 
 def imports_for(parameters):
@@ -991,10 +1120,16 @@ def with_function_imports(source: str) -> str:
         if "loops" not in wanted and "namespace AxiomLoop" not in source:
             wanted.append("loops")
         wanted.append("indexing")
-    if "AxiomComplex." in source and "namespace AxiomComplex" not in source:
+    # Together, since a proof added later could mention only one of them.
+    products = "AxiomMatrix." in source and "ℂ" in source
+    if (
+        products or "AxiomComplex." in source
+    ) and "namespace AxiomComplex" not in source:
         if "matrices" not in wanted and "namespace AxiomMatrix" not in source:
             wanted.append("matrices")
         wanted.append("complex")
+    if "AxiomFourier." in source and "namespace AxiomFourier" not in source:
+        wanted.append("fourier")
     if "Finset.Iic" in source:
         module = "Mathlib.Order.Interval.Finset.Fin"
         if f"import {module}\n" not in source + extra:
@@ -1004,6 +1139,7 @@ def with_function_imports(source: str) -> str:
         for module in (
             *LIBRARY_IMPORTS,
             *REDUCTION_IMPORTS * (name in ("reductions", "indexing")),
+            *FOURIER_IMPORTS * (name == "fourier"),
         ):
             if f"import {module}\n" not in source + extra:
                 extra += f"import {module}\n"

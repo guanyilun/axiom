@@ -15,6 +15,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Fourier,
     Full,
     Get,
     Length,
@@ -263,6 +264,13 @@ class _Proxy:
             reduction.op, self._recorder.operand(self), axis, reduction.running
         )
         return self._recorder.record(node)
+
+    def _axiom_axes(self):
+        return len(shape_of(self._var.sort))
+
+    def _axiom_fourier(self, inverse):
+        arg = complex_of(self._recorder.operand(self))
+        return self._recorder.record(Fourier(arg, inverse))
 
     def _axiom_size(self, axis):
         axes = len(shape_of(self._var.sort))

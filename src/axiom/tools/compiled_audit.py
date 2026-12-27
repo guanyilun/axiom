@@ -77,6 +77,14 @@ def compiled_audit(kernel, cases, rtol, atol):
             "an audit compares with a reference, and this function has none. Use"
             " ax.check_against to compare it with other code"
         )
+    if (
+        isinstance(kernel.ir, ArrayProgram)
+        and (kernel.ir.reference, False) not in kernel.ir.programs
+    ):
+        raise TypeError(
+            "an audit does not support this program, such as one with a loop or with"
+            " complex numbers. Use ax.check_against to compare it with other code"
+        )
     formal = kernel.proof if kernel.proof.status == "PROVED" else kernel._verify()
     rewrite = kernel.rewrite_proof
     if kernel.plan is not None and rewrite.status != "PROVED":

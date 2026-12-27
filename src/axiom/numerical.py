@@ -26,6 +26,7 @@ from .core import (
     Entry,
     Entrywise,
     Expr,
+    Fourier,
     Full,
     Get,
     Index,
@@ -358,6 +359,8 @@ def lower(
             case Reduce():
                 how = (node.op, node.axis, node.running)
                 return append("reduce", (emit(node.arg, scope),), how)
+            case Fourier():
+                return append("fourier", (emit(node.arg, scope),), node.inverse)
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

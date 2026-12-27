@@ -13,6 +13,7 @@ import operator
 from .. import ops
 from ..core import COMPLEX, ONE, DirectSum, entry_of
 from ..numerical import NumericalProgram
+from ..ops import fourier
 
 _OPERATORS = {
     "add": operator.add,
@@ -507,6 +508,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 value = flat[jnp.asarray(positions)].reshape(shape)
             elif op == "transpose":
                 value = operands[0].T
+            elif op == "fourier":
+                value = fourier.transform(operands[0], step.literal, jnp)
             elif op == "entry":
                 value = operands[0][0, 0]
             elif op == "eye":

@@ -168,6 +168,8 @@ class Composite:
     # Names of literal keyword arguments, such as axis, which every frontend
     # passes to the definition.
     options: tuple = ()
+    # Where users find it under axiom, if neither the name nor numpy.<name>.
+    path: str | None = None
 
     def __call__(self, *args, **options):
         extra = args[self.arity :]
