@@ -78,7 +78,8 @@ For a symbolically sized real vector, use `ax.vector("x", space)`. The result
 is a linear expression with a fixed one-dimensional domain. For a quadratic
 form, `ax.scalar(x.T @ W @ x)` extracts a real value for comparison.
 `ax.positive_definite(W)` includes symmetry. `ax.injective(P)` requires full
-column rank. `ax.positive_semidefinite(H)` allows `x.T @ H @ x` to be zero. These
+column rank. A premise `ax.equal(P.T @ P, ax.identity(X))`, for orthonormal columns,
+implies it. `ax.positive_semidefinite(H)` allows `x.T @ H @ x` to be zero. These
 predicates support exact rational checks and Lean translation.
 
 A scalar times an operator is `2 * A`, `Fraction(1, 10) * A` or `ax.scalar(c) * A`.

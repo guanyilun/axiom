@@ -73,6 +73,8 @@ TRUE = {
     ),
     "gram": (P @ P.T, (), semidefinite),
     "injective": (P.T @ (W @ P), (definite(W), ax.injective(P)), definite),
+    "orthonormal": (P.T @ W @ P, (definite(W), equal(one, P.T @ P)), definite),
+    "left_inverse": (P.T @ P, (equal(A @ (U @ P), one),), definite),
     "damped": (
         A + ax.scalar(c) * ax.identity(X),
         (semidefinite(A), ax.scalar(c) > 0),
@@ -150,6 +152,11 @@ FALSE = {
         invertible,
     ),
     "not_injective": (P.T @ W @ P, (definite(W),), definite),
+    "right_inverse": (
+        P.T @ W @ P,
+        (definite(W), equal(P @ P.T, ax.identity(Y))),
+        definite,
+    ),
     "difference": (H - K, (definite(H), definite(K)), semidefinite),
     "damped_zero": (
         A + ax.scalar(c) * ax.identity(X),

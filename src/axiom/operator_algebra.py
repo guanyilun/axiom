@@ -438,13 +438,34 @@ class Signs:
         proof = f"(show Matrix.{sign} {self.emit(inner)} from {proof})"
         if inside == self.definite:
             # Only an injective P keeps the form positive.
-            injective = self.known("injective", last)
+            injective = self.injective(last)
             if not injective:
                 return None
             term = f"Matrix.PosDef.conjTranspose_mul_mul_same {proof} {injective}"
         else:
             term = f"AxiomProof.congruence {proof} {self.emit(last)}"
         return f"(by simpa only [{_GROUPING}] using {term})"
+
+    def injective(self, expr) -> str | None:
+        """Stated, or from a premise G @ P = I for some G, as for orthonormal columns."""
+        if found := self.known("injective", expr):
+            return found
+        for p, proof in self.premises.items():
+            if p.op != "=" or not all(isinstance(a, Operator) for a in p.args):
+                continue
+            for one, product in (p.args, p.args[::-1]):
+                *rest, last = _factors(product)
+                if one.op != "id" or last != expr or not rest:
+                    continue
+                left = self.emit(word([(f, False) for f in rest]))
+                equation = f"{left} * {self.emit(expr)} = 1"
+                if one is p.args[0]:
+                    proof = f"({proof}).symm"
+                return (
+                    "(AxiomProof.injective_of_left_inverse"
+                    f" (show {equation} from by simpa only [{_GROUPING}] using {proof}))"
+                )
+        return None
 
     def unit(self, expr) -> str | None:
         if found := self.known("unit", expr):

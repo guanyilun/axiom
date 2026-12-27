@@ -545,20 +545,41 @@ _MATRIX_FORMS = ", ".join(
         "mulVec_smul_right",
         "smul_mulVec",
         "smul_mulVec_right",
-        "mulVec_mul_zero",
-        "mulVec_zero_mul",
         "mulVec_mul_add",
         "mulVec_add_mul",
         "mulVec_mul_sub",
         "mulVec_sub_mul",
         "mulVec_mul_smul",
         "mulVec_smul_mul",
+        "mul_zero",
+        "zero_mul",
+        "mul_weight_add",
+        "mul_add_weight",
+        "mul_weight_sub",
+        "mul_sub_weight",
+        "mul_weight_smul",
+        "mul_smul_weight",
+        "weight_add_mul",
+        "add_weight_mul",
+        "weight_sub_mul",
+        "sub_weight_mul",
+        "weight_smul_mul",
+        "smul_weight_mul",
     ]
 )
+# Entries that are zero, such as those of W * 0.
+_MATRIX_FORMS += ", MulZeroClass.mul_zero, MulZeroClass.zero_mul"
 _MATRIX_SUMS = (
     "AxiomMatrix.mul, AxiomMatrix.mulVec, AxiomMatrix.T, Finset.sum_mul,"
     " Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_sub_distrib,"
     " Finset.sum_neg_distrib"
+)
+
+
+# A term such as a * (a * w i j), from conditions on every entry of w.
+_NONNEGATIVE = (
+    "(try ring_nf); first | positivity | grind"
+    " | (apply mul_nonneg <;> first | positivity | grind)"
 )
 
 
@@ -580,7 +601,9 @@ def matrix_proofs(text: str) -> str:
     then the sums they stand for, exchanging the order of summation."""
     if "AxiomMatrix." not in text and " j" not in text:
         return ""
-    entries = "first | (funext i j) | (funext i) | skip"
+    # A claim is a condition, 1 where it holds. If it is about every entry, take one.
+    start = "(try dsimp only at *); (try refine if_pos ?_)"
+    entries = "first | (funext i j) | (intro i j) | (funext i) | (intro i) | skip"
     match = (
         "first | rfl | ring1 | exact Finset.sum_comm"
         " | (apply Finset.sum_congr rfl; intro _ _; ring1)"
@@ -608,13 +631,29 @@ def matrix_proofs(text: str) -> str:
             f"{_MATRIX_FORMS}, {across}",
         ):
             proofs += (
-                f" | ((try dsimp only at *); (simp only [{forms}]) <;> ({entries}) <;>"
+                f" | ({start}; (simp only [{forms}]) <;> ({entries}) <;>"
                 f" (try simp only [AxiomMatrix.T_apply]) <;> ({match} | {SUM_ALGEBRA}"
                 f" | {ordered}))"
             )
+        # A condition that products return an array, such as F.T @ F @ x == x.
+        proofs += (
+            f" | ({start}; (simp only [{_MATRIX_FORMS}] at *); ({entries});"
+            " first | (simp only [*] <;> done) | grind)"
+        )
+        # Sums over the entries of a product with weights: symmetry and signs.
+        nonnegative = (
+            "(refine Finset.sum_nonneg fun i _ => Finset.sum_nonneg fun j _ => ?_;"
+            f" {_NONNEGATIVE}) | (refine Finset.sum_nonneg fun i _ => ?_; {_NONNEGATIVE})"
+        )
+        proofs += (
+            f" | ({start}; (try simp only [AxiomMatrix.T_T, AxiomMatrix.sum_mul_weight,"
+            f" {without}, AxiomMatrix.sum_mul_weight_left]);"
+            " (try simp only [AxiomMatrix.T_T, AxiomMatrix.sum_weight_mul,"
+            " AxiomMatrix.sum_weight_mul_left]);"
+            f" ({match} | {SUM_ALGEBRA} | {nonnegative}))"
+        )
     proofs += (
-        f" | ((try dsimp only at *); ({entries});"
-        f" (try simp only [{_MATRIX_SUMS}]) <;> ({match}))"
+        f" | ({start}; ({entries}); (try simp only [{_MATRIX_SUMS}]) <;> ({match}))"
     )
     return proofs
 

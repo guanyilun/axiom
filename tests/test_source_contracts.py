@@ -102,6 +102,79 @@ def weighted(
     return x, i
 
 
+@ax.verified(
+    requires=lambda X, Y, F, W: anp.all(W >= 0),
+    ensures=lambda X, Y, F, W, out: (
+        out[0] == out[1],
+        out[2] >= 0,
+        out[2] == anp.sum(W * (X @ F.T) ** 2),
+    ),
+)
+def filtered(
+    X: ax.Matrix["d", "n"],
+    Y: ax.Matrix["d", "n"],
+    F: ax.Matrix["f", "n"],
+    W: ax.Matrix["d", "f"],
+):
+    """A filter with weights for each row is symmetric and never negative."""
+    of_x, of_y = ((X @ F.T) * W) @ F, ((Y @ F.T) * W) @ F
+    return anp.sum(Y * of_x), anp.sum(of_y * X), anp.sum(X * of_x)
+
+
+@ax.verified(ensures=lambda X, F, W, out: (out[0] == out[1], out[2] == X @ F.T))
+def by_row(X: ax.Matrix["d", "n"], F: ax.Matrix["f", "n"], W: ax.Matrix["d", "f"]):
+    rows = ax.vmap(lambda x, w: F.T @ (w * (F @ x)))(X, W)
+    return rows, ((X @ F.T) * W) @ F, ax.vmap(lambda x: x @ F.T)(X)
+
+
+@ax.verified(requires=lambda x, F: F.T @ F @ x == x, ensures=lambda x, F, out: out == x)
+def round_trip(x: ax.Vector["n"], F: ax.Matrix["f", "n"]):
+    return F.T @ (F @ x)
+
+
+def filtered_residual(s, P, F, W, D, tol, limit):
+    b = (((D @ F.T) * W) @ F) @ P
+    return s[2] == b - ((((s[1] @ P.T) @ F.T) * W) @ F) @ P
+
+
+@ax.verified(
+    ensures=lambda P, F, W, D, tol, limit, out: (
+        (out[1] >= limit)
+        | (
+            anp.sum(
+                ((((D @ F.T) * W) @ F) @ P - ((((out[0] @ P.T) @ F.T) * W) @ F) @ P)
+                ** 2
+            )
+            <= tol
+        )
+    )
+)
+def filtered_fit(
+    P: ax.Matrix["t", "n"],
+    F: ax.Matrix["f", "t"],
+    W: ax.Matrix["d", "f"],
+    D: ax.Matrix["d", "t"],
+    tol: ax.Real,
+    limit: ax.Real,
+):
+    """Steepest descent for one fit per row, with weights after a transform."""
+
+    def step(s):
+        i, x, r = s
+        q = ((((r @ P.T) @ F.T) * W) @ F) @ P
+        curve = anp.sum(r * q)
+        size = anp.where(curve > 0, anp.sum(r * r) / anp.where(curve > 0, curve, 1), 0)
+        return i + 1, x + size * r, r - size * q
+
+    b = (((D @ F.T) * W) @ F) @ P
+    i, x, _ = lax.while_loop(
+        lambda s: (s[0] < limit) & (anp.sum(s[2] * s[2]) > tol),
+        step,
+        (0, anp.zeros_like(b), b),
+    )
+    return x, i
+
+
 @ax.verified(requires=lambda x, c: c > 0, ensures=lambda x, c, y: anp.sum(y**2) <= c)
 def shrinking(x: ax.Vector["n"], c: ax.Real):
     return lax.while_loop(lambda s: anp.sum(s**2) > c, lambda s: s / 2, x)
@@ -146,6 +219,37 @@ CLAIMS = {
         "UNKNOWN",
     ),
     "weighted": (weighted, {"invariant": weighted_residual}, "PROVED"),
+    "filtered": (filtered, {}, "PROVED"),
+    "filtered, any sign": (
+        filtered,
+        {
+            "requires": lambda X, Y, F, W: anp.all(W <= 1),
+            "ensures": lambda X, Y, F, W, out: out[2] >= 0,
+        },
+        "UNKNOWN",
+    ),
+    "filtered, wrong form": (
+        filtered,
+        {"ensures": lambda X, Y, F, W, out: out[0] == out[2]},
+        "UNKNOWN",
+    ),
+    "by row": (by_row, {}, "PROVED"),
+    "round trip": (round_trip, {}, "PROVED"),
+    "round trip, not orthonormal": (
+        round_trip,
+        {"requires": lambda x, F: anp.sum(x) == 0},
+        "UNKNOWN",
+    ),
+    "filtered fit": (filtered_fit, {"invariant": filtered_residual}, "PROVED"),
+    "filtered fit, wrong sign": (
+        filtered_fit,
+        {
+            "invariant": lambda s, P, F, W, D, tol, limit: (
+                s[2] == (((D @ F.T) * W) @ F) @ P + s[1]
+            )
+        },
+        "UNKNOWN",
+    ),
     "shrinking": (
         shrinking,
         {"decreases": lambda s, x, c: 4 * anp.sum(s**2) / (3 * c)},
