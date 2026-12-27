@@ -39,6 +39,7 @@ print(ax.verify(scaled).status)  # PROVED
   |---|---|
   | `ax.Real` | One real number |
   | `ax.Vector["n"]`, `ax.Matrix["m", "n"]` | Any size, including 0. Equal names mean equal sizes. |
+  | `ax.Vector["n // 2 + 1"]` | [A size computed from another](#use-a-size-computed-from-another) |
   | `ax.Vector[3]`, `ax.Matrix[2, 3]` | A fixed size |
   | `ax.SymmetricMatrix[3]` | A fixed size, equal to its transpose |
   | `ax.Complex`, `ax.ComplexVector["n"]`, `ax.ComplexMatrix["m", "n"]` | [Complex numbers](#use-complex-numbers), any size |
@@ -335,6 +336,33 @@ out of range.
 - Shapes do not broadcast, except scalars.
 - Symmetric matrices and the linear algebra of operators, such as inverses, do not
   mix with named sizes. Use operator contracts for those.
+
+## Use a size computed from another
+
+A size can be written `n // k + c`, with whole numbers `k` from 1 and `c`
+from 0, such as `n // 2 + 1`, `n // 4` or `n + 1`:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+from axiom import lax
+
+
+@ax.verified(ensures=lambda x, w, out: (out[0] == anp.sum(w), out[1] == w[0]))
+def total(x: ax.Vector["n"], w: ax.Vector["n // 2 + 1"]):
+    return lax.fori_loop(0, w.shape[-1], lambda i, s: s + w[i], 0.0), w[0]
+
+
+print(ax.verify(total).status)  # PROVED
+```
+
+- The proof covers every `n`. Division rounds down, as in Python.
+- Two sizes are equal only if they have the same name and numbers. `n // 2 + 1` and
+  `m` are different even if you know that `m` is `n // 2 + 1`.
+- Axiom does not work out `n` from such an axis: 3 entries fit both `n = 4` and `n = 5`.
+  To run, the function also needs an axis of size `n` in its inputs. A wrong length is
+  an error.
+- An array of size `n // 2 + 1` is never empty, so `w[0]` needs no condition.
 
 ## Apply a function to every row
 

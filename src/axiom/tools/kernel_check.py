@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..backends.kernels import STEP, THEOREM, kernel_source
-from ..core import shape_of, size_names
+from ..core import shape_of, size_names, size_value
 from ..equivalence import source_claim
 from ..frontends.loops import loop_hints
 from ..lean import Report, run_lean
@@ -87,13 +87,17 @@ def check_kernel(
     if set(names) != set(sizes):
         raise ValueError(f"supply one size for each of {list(names)}")
     sizes = {name: sizes[name] for name in names}
-    shapes = tuple(tuple(sizes[d] for d in shape_of(v.sort)) for v in variables)
+    shapes = tuple(
+        tuple(size_value(d, sizes) for d in shape_of(v.sort)) for v in variables
+    )
     kernel = jit(fn, *inputs, dtype=dtype)
     traced = jax.jit(kernel).trace(
         *(jax.ShapeDtypeStruct(shape, dtype) for shape in shapes)
     )
     status, reason, program, report = "UNSUPPORTED", "", None, None
     try:
+        for size in {d for v in variables for d in shape_of(v.sort)} - set(names):
+            raise Unsupported(f"an array of size {size}")
         # The jaxpr does not show a tuple or dictionary around the result.
         if traced.out_tree != jax.tree.structure(0):
             raise Unsupported("a result that is not one array")

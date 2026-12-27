@@ -11,7 +11,7 @@ numbers this holds for each part.
 import operator
 
 from .. import ops
-from ..core import COMPLEX, ONE, DirectSum, entry_of
+from ..core import COMPLEX, ONE, DirectSum, entry_of, size_parts, size_value
 from ..numerical import NumericalProgram
 from ..ops import fourier
 
@@ -638,14 +638,25 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         ):
             raise TypeError("a function can replace a real matrix only")
         lengths = {}
+        derived = {}
         kind = _dtype(args)
+
+        def learn(size, found):
+            """The size of an axis, which must agree with the others."""
+            sizes = lengths if size.isidentifier() else derived
+            return sizes.setdefault(size, found)
+
+        def known(size):
+            found = size_value(size, lengths)
+            return derived.get(size) if found is None else found
+
         for arg, shape in zip(args, shapes, strict=True):
             if callable(arg):
                 continue
             dims = shape.dims
             if arg.ndim == len(dims):
                 dims = tuple(
-                    lengths.setdefault(d, k) if isinstance(d, str) else d
+                    learn(d, k) if isinstance(d, str) else d
                     for d, k in zip(dims, arg.shape, strict=True)
                 )
             if arg.shape != dims:
@@ -653,10 +664,20 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         args = matrix_functions(
             args,
             [shape.dims for shape in shapes],
-            lambda d: lengths.get(d) if isinstance(d, str) else d,
-            lengths.__setitem__,
+            known,
+            learn,
             kind,
         )
+        for size, found in derived.items():
+            expected = size_value(size, lengths)
+            if expected is None:
+                raise ValueError(
+                    f"no array shows the size {size_parts(size)[0]} in {size}"
+                )
+            if found != expected:
+                raise ValueError(
+                    f"an axis has {found} entries, not {size} = {expected}"
+                )
         n = lengths.pop("n", None)
         plan = lower(program, _policy(kind), n=n, programs=programs, lengths=lengths)
         result = run(plan, args, check=check)

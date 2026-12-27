@@ -83,6 +83,9 @@ from .types import (
     named,
     shape_of,
     size_names,
+    size_parts,
+    size_text,
+    size_value,
     sort_named,
 )
 
@@ -163,6 +166,9 @@ __all__ = [
     "scalar",
     "shape_of",
     "size_names",
+    "size_parts",
+    "size_text",
+    "size_value",
     "solve",
     "sort_named",
     "sort_of",

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 from .backends.lean import with_function_imports
 from .claims import Theorem
-from .core import COMPLEX, REAL, Operator, Var, array_of
+from .core import COMPLEX, REAL, Operator, Var, array_of, size_text
 from .frontends.python import from_source, lower_program
 from .frontends.python import program as _program
 from .helpers import helper
@@ -33,8 +33,9 @@ class _Shape:
         if self.complex and not all(isinstance(n, str) for n in self.dims):
             raise ValueError("complex arrays have named sizes")
         if self.dims and all(isinstance(n, str) for n in self.dims):
-            if self.symmetric or not all(n.isidentifier() for n in self.dims):
-                raise ValueError("a named size is an identifier of a plain array")
+            if self.symmetric:
+                raise ValueError("a symmetric matrix has a fixed size")
+            object.__setattr__(self, "dims", tuple(map(size_text, self.dims)))
             return
         if any(type(n) is not int or n <= 0 for n in self.dims):
             raise ValueError("dimensions must be all positive integers or all names")

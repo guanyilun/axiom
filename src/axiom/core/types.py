@@ -1,5 +1,6 @@
 """Mathematical sorts. Probability spaces compare by identity, not display name."""
 
+import re
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 
@@ -16,10 +17,43 @@ REAL, INT, BOOL, COMPLEX = Scalar
 NUMBERS = (REAL, COMPLEX)
 
 
+_SIZE = re.compile(r"\s*([^\s/+]+)\s*(?://\s*([0-9]+)\s*)?(?:\+\s*([0-9]+)\s*)?")
+
+
+def size_parts(size: str) -> tuple[str, int, int]:
+    """The name n, the divisor k and the addend c of the size n // k + c."""
+    found = _SIZE.fullmatch(size)
+    if found is None or not found[1].isidentifier() or int(found[2] or 1) == 0:
+        raise ValueError(
+            f"a named size is an identifier or such as 'n // 2 + 1', not {size!r}"
+        )
+    return found[1], int(found[2] or 1), int(found[3] or 0)
+
+
+def size_text(size: str) -> str:
+    """The one way to write this size, so that equal text means an equal size."""
+    name, divisor, addend = size_parts(size)
+    text = name if divisor == 1 else f"{name} // {divisor}"
+    return f"{text} + {addend}" if addend else text
+
+
+def size_value(size: int | str, lengths) -> int | None:
+    """A size where ``lengths`` gives the names, or None if it lacks the name."""
+    if not isinstance(size, str):
+        return size
+    name, divisor, addend = size_parts(size)
+    n = lengths.get(name)
+    return None if n is None else n // divisor + addend
+
+
 def _dimension(n: int | str) -> None:
-    """A positive size, or the name of a size that may be any natural number."""
-    if isinstance(n, str) and n.isidentifier():
-        return
+    """A positive size, or a named size that may be any natural number."""
+    if isinstance(n, str):
+        try:
+            if size_text(n) == n:
+                return
+        except ValueError:
+            pass
     if type(n) is not int or n <= 0:
         raise TypeError("expected a positive fixed dimension or the name of a size")
 
@@ -167,10 +201,10 @@ def entry_of(sort: Sort) -> Scalar | None:
 
 
 def size_names(sorts) -> tuple[str, ...]:
-    """The named sizes of these sorts, in order of appearance."""
+    """The names in the sizes of these sorts, in order of appearance."""
     return tuple(
         dict.fromkeys(
-            d
+            size_parts(d)[0]
             for s in sorts
             if isinstance(s, Vector | Matrix | Mask)
             for d in shape_of(s)

@@ -41,6 +41,7 @@ from ..core import (
     obligations,
     shape_of,
     size_names,
+    size_parts,
 )
 
 IMPORTS = "import Mathlib.Basic.Real.Basic\n"
@@ -59,9 +60,17 @@ _SYMBOLS = {
 }
 
 
-def size_text(size: int | str) -> str:
+def lean_size(size: int | str) -> str:
     """A size as Lean text. Other names than n cannot clash with n_..."""
-    return size if size == "n" else f"n_{size}" if isinstance(size, str) else str(size)
+    if not isinstance(size, str):
+        return str(size)
+    name, divisor, addend = size_parts(size)
+    name = name if name == "n" else f"n_{name}"
+    if (divisor, addend) == (1, 0):
+        return name
+    # The type keeps this a division of natural numbers, which rounds down.
+    text = name if divisor == 1 else f"{name} / {divisor}"
+    return f"({text} + {addend} : ℕ)" if addend else f"({text} : ℕ)"
 
 
 _NUMBER = {REAL: "ℝ", COMPLEX: "ℂ"}
@@ -91,7 +100,7 @@ def _sort(sort):
     if sort is BOOL:
         return "Prop"
     if _is_array(sort):
-        axes = " → ".join(f"Fin {size_text(d)}" for d in shape_of(sort))
+        axes = " → ".join(f"Fin {lean_size(d)}" for d in shape_of(sort))
         return f"{axes} → {'Prop' if isinstance(sort, Mask) else _NUMBER[sort.entry]}"
     if isinstance(sort, Below):
         return "ℕ"
@@ -113,7 +122,7 @@ def _states_sort(sorts) -> str:
 def _bound(sort) -> list[str]:
     """A variable per axis of an array, with its range."""
     axes = zip("ij", shape_of(sort), strict=False)
-    return [f"{i} : Fin {size_text(d)}" for i, d in axes]
+    return [f"{i} : Fin {lean_size(d)}" for i, d in axes]
 
 
 def _entries(sort, body: str) -> str:
@@ -151,7 +160,7 @@ def loop_terms(node: Loop, env: dict[Var, str], depth: int = 0) -> tuple[str, ..
     stop = (
         _term(node.stop, env)
         if isinstance(node.stop, Var)
-        else size_text(node.stop.size)
+        else lean_size(node.stop.size)
     )
     init = ", ".join(_term(e, env, depth) for e in node.init)
     kind = _states_sort(s.sort for s in node.states)
@@ -194,7 +203,7 @@ def _rows(node: Loop, env, depth) -> str:
     """Independent steps: a function of the index, or a condition at each."""
     m = _Row(f"m{depth}")
     output = _term(node.output, {**env, node.index: m}, depth + 1)
-    bound = f"{m} : Fin {size_text(node.stop.size)}"
+    bound = f"{m} : Fin {lean_size(node.stop.size)}"
     return (
         f"(∀ {bound}, {output})" if node.sort is BOOL else f"(fun {bound} => {output})"
     )
@@ -284,10 +293,10 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Power():
             return f"({child(node.base)} ^ {node.exponent})"
         case Length():
-            return f"({size_text(node.size)} : ℝ)"
+            return f"({lean_size(node.size)} : ℝ)"
         case Fourier():
             name = "ifft" if node.inverse else "fft"
-            matrix = f"(AxiomFourier.{name} {size_text(node.size)})"
+            matrix = f"(AxiomFourier.{name} {lean_size(node.size)})"
             if isinstance(node.sort, Vector):
                 return f"(AxiomMatrix.mulVec {matrix} {child(node.arg)})"
             return f"(AxiomMatrix.mul {child(node.arg)} {matrix})"
@@ -344,7 +353,7 @@ def _position(node: Get | Put) -> str:
     """A literal index as a natural number, counted from the start."""
     if node.index >= 0:
         return str(node.index)
-    return f"({size_text(shape_of(node.arg.sort)[0])} - {-node.index})"
+    return f"({lean_size(shape_of(node.arg.sort)[0])} - {-node.index})"
 
 
 def _reduce(node: Reduce, array: str) -> str:
@@ -353,12 +362,12 @@ def _reduce(node: Reduce, array: str) -> str:
 
     def combined(bound: str, size, body: str) -> str:
         if node.op in ("max", "min"):
-            return f"(AxiomReduce.{node.op} (fun {bound} : Fin {size_text(size)} => {body}))"
+            return f"(AxiomReduce.{node.op} (fun {bound} : Fin {lean_size(size)} => {body}))"
         symbol = {"sum": "∑", "prod": "∏"}[node.op]
         if node.running:
             last = "i" if len(shape) == 1 or node.axis == 0 else "j"
             return f"({symbol} {bound} ∈ Finset.Iic {last}, {body})"
-        return f"({symbol} {bound} : Fin {size_text(size)}, {body})"
+        return f"({symbol} {bound} : Fin {lean_size(size)}, {body})"
 
     if len(shape) == 1:
         text = combined("k", shape[0], f"({array} k)")
@@ -386,7 +395,7 @@ def _product(node, child, entry) -> str:
 def size_arguments(parameters) -> str:
     """The sizes a definition over these parameters takes before them."""
     names = size_names(p.sort for p in parameters)
-    return "".join(f" {size_text(d)}" for d in names)
+    return "".join(f" {lean_size(d)}" for d in names)
 
 
 def binders(parameters):
