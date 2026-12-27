@@ -362,7 +362,8 @@ def lower(
                 how = (node.op, node.axis, node.running)
                 return append("reduce", (emit(node.arg, scope),), how)
             case Fourier():
-                return append("fourier", (emit(node.arg, scope),), node.inverse)
+                literal = node.kind, size_value(node.size, actual)
+                return append("fourier", (emit(node.arg, scope),), literal)
             case Transpose():
                 return append("transpose", (emit(node.arg, scope),))
             case Entry():

@@ -268,9 +268,16 @@ class _Proxy:
     def _axiom_axes(self):
         return len(shape_of(self._var.sort))
 
-    def _axiom_fourier(self, inverse):
-        arg = complex_of(self._recorder.operand(self))
-        return self._recorder.record(Fourier(arg, inverse))
+    def _axiom_fourier(self, kind, length=None):
+        arg = self._recorder.operand(self)
+        arg = arg if kind == "rfft" else complex_of(arg)
+        size = None if length is None else length.size
+        return self._recorder.record(Fourier(arg, kind, size))
+
+    def _axiom_known_length(self):
+        """The length of an array that this number was recorded as, or None."""
+        found = self._recorder.lookup(self._var)
+        return found if isinstance(found, Length) else None
 
     def _axiom_size(self, axis):
         axes = len(shape_of(self._var.sort))

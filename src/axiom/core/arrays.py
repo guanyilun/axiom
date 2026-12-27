@@ -280,14 +280,18 @@ class Transpose(Expr):
 
 @dataclass(frozen=True)
 class Fourier(Expr):
-    """The discrete Fourier transform of a complex vector or of each row.
+    """A discrete Fourier transform of a vector or of each row, named as in NumPy.
 
-    Entry k is the sum over j of x[j] * exp(-2 pi i j k / n). The inverse has the
-    other sign and divides by n.
+    Entry k of fft is the sum over j of x[j] * exp(-2 pi i j k / n). The inverse,
+    ifft, has the other sign and divides by n. For a real x, rfft has the entries of
+    fft up to k = n // 2. Its inverse, irfft, needs the length of the result: it is
+    the real part of ifft with the entries after n // 2 given by the conjugates of
+    those before.
     """
 
     arg: Expr
-    inverse: bool = False
+    kind: str
+    length: str | None = None
     sort: Sort = field(init=False)
 
     @property
@@ -296,18 +300,34 @@ class Fourier(Expr):
 
     @property
     def size(self) -> str:
-        return shape_of(self.arg.sort)[-1]
+        """The number n of entries that the whole transform has."""
+        return self.length or shape_of(self.arg.sort)[-1]
 
     def __post_init__(self):
         self._inherit_space(self.arg)
-        a = self.arg.sort
+        a, kind = self.arg.sort, self.kind
+        if type(kind) is not str or kind not in ("fft", "ifft", "rfft", "irfft"):
+            raise TypeError("expected the name of a Fourier transform")
         if not isinstance(a, Vector | Matrix) or not named(a):
             raise TypeError("a Fourier transform expects an array with named sizes")
-        if entry_of(a) is not COMPLEX:
-            raise TypeError("a Fourier transform expects complex numbers")
-        if type(self.inverse) is not bool:
-            raise TypeError("expected whether the transform is the inverse")
-        object.__setattr__(self, "sort", a)
+        if entry_of(a) is not (REAL if kind == "rfft" else COMPLEX):
+            wanted = "real" if kind == "rfft" else "complex"
+            raise TypeError(f"{kind} expects {wanted} numbers")
+        if (self.length is None) != (kind != "irfft"):
+            raise TypeError("irfft, and no other transform, takes a length")
+        if kind in ("fft", "ifft"):
+            object.__setattr__(self, "sort", a)
+            return
+        *rows, last = shape_of(a)
+        if not self.size.isidentifier():
+            raise ValueError(f"{kind} needs a size that is a name, not {self.size}")
+        half = f"{self.size} // 2 + 1"
+        if kind == "irfft" and last != half:
+            raise ValueError(
+                f"irfft to the length {self.size} takes {half} entries, not {last}"
+            )
+        last, entry = (self.size, REAL) if kind == "irfft" else (half, COMPLEX)
+        object.__setattr__(self, "sort", array_of((*rows, last), entry))
 
 
 @dataclass(frozen=True)

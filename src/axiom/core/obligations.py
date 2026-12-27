@@ -31,7 +31,7 @@ from .expressions import (
 )
 from .loops import At, Loop, PutAt, While
 from .traversal import fold
-from .types import BOOL, NUMBERS, Mask, Matrix, Vector, named
+from .types import BOOL, NUMBERS, Mask, Matrix, Vector, named, size_parts
 
 
 def obligations(expr: Expr) -> tuple[Expr, ...]:
@@ -99,6 +99,11 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return tuple(c for child in children for c in child)
     if isinstance(expr, Get | Put):
         k, size = expr.index, Length(expr.arg)
+        if isinstance(size.size, str) and size_parts(size.size)[2] >= (
+            -k if k < 0 else k + 1
+        ):
+            # A size n // 2 + 1 is at least 1.
+            return tuple(c for child in children for c in child)
         inside = (
             Binary("le", Constant(-k), size)
             if k < 0

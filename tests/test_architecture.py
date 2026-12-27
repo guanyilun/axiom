@@ -74,6 +74,8 @@ EXCEPTIONS = {
     ("contracts", "lean"): "Contract.lean()",
     ("frontends.python", ""): "recognizes the decorator @ax.jit",
     ("ops", "backends.exact"): "a function called on exact numbers",
+    ("ops.fourier", "backends.exact"): "a function called on exact numbers",
+    ("ops.fourier", "frontends.tracing"): "a function called on exact numbers",
     ("ops", "frontends.tracing"): "a function called on exact numbers",
     ("reductions", "backends.exact"): "a function called on exact numbers",
 }

@@ -47,6 +47,7 @@ from .lean import (
     domain_tactic,
     entrywise_proofs,
     function_proofs,
+    has_complex,
     imports_for,
     index_proofs,
     lean_size,
@@ -504,7 +505,7 @@ def _attempt(chosen, text, conditional=(), tests=False) -> str:
     if names:
         final = at(None, "le_rfl")
         rewrite = ", ".join(f"e_{m}" for m in names)
-        if "ℂ" in text:
+        if has_complex(text):
             entries += f" <;> {complex_entries(text)}"
         last = (
             f" | ({final}{entries} <;> first | assumption | linarith | {grind}"
