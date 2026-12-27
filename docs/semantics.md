@@ -134,6 +134,9 @@ every call. A function defined inside the body is part of its source: a call bin
 computed argument with a strict `Let` and then reads the function's body. In the
 `@spec`/`@implements` route an undecorated Python helper from outside the body, a method,
 an external function or an opaque call is unsupported; it is not guessed or inlined.
+An `@ax.verified` program on numbers and arrays may call an undecorated function whose
+source is available. Its body is read in the scope of its own module and closure, with the
+same rules as a function defined inside the program.
 Recursive calls are rejected unless a future induction rule is supplied.
 
 The Axiom construct `ax.sum` is recognized only when it resolves to the

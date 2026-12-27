@@ -8,6 +8,7 @@ from collections import ChainMap
 from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
+from types import ModuleType
 
 from .. import ops
 from ..array_ops import CONDITIONS
@@ -515,17 +516,35 @@ def _check_bound(names, body):
 @dataclass(frozen=True, eq=False)
 class _Closure:
     """A local function with the scope that defines it, where Python looks up
-    the names it does not bind, at the time of the call."""
+    the names it does not bind, at the time of the call. The outer function is
+    the one whose globals and source it has."""
 
     node: ast.AST
     scope: ChainMap
+    outer: object = None
 
 
-def _function(node, env):
+def _function(node, env, outer=None):
     """The function an expression stands for, with the scope of its free names."""
     if isinstance(node, ast.Name) and isinstance(env.get(node.id), _Closure):
         return env[node.id]
-    return _Closure(node, env)
+    return _Closure(node, env, outer)
+
+
+def _outside(fn):
+    """An ordinary function defined outside the program, with its source."""
+    try:
+        source, _, _ = _parse(fn)
+        node = ast.parse(source).body[0]
+        if node.decorator_list:
+            raise ValueError("it has a decorator")
+    except (OSError, SyntaxError, ValueError) as error:
+        raise ValueError(f"cannot read {fn.__name__}: {error}") from error
+    # Python evaluated its annotations when it defined the function.
+    node.returns = None
+    for argument in (*node.args.posonlyargs, *node.args.args):
+        argument.annotation = None
+    return _Closure(node, ChainMap(), fn), source
 
 
 def _local_call(node, env):
@@ -537,11 +556,11 @@ def _local_call(node, env):
     )
 
 
-def _passed(node, env):
+def _passed(node, env, outer=None):
     """What an argument already stands for: a function, or a name's value."""
     if isinstance(node, ast.Lambda):
         _local(node)
-        return _Closure(node, env)
+        return _Closure(node, env, outer)
     return env.get(node.id) if isinstance(node, ast.Name) else None
 
 
@@ -752,7 +771,8 @@ def from_source(fn, parameters: tuple[Var, ...]) -> Program:
 
 
 def outputs_from_source(fn, parameters: tuple[Var, ...]) -> Program:
-    """As from_source, for a function that can also return a tuple of values."""
+    """As from_source, for a function that can also return a tuple of values and
+    call ordinary Python functions, which are read from their source too."""
     return Program(parameters, _read(fn, parameters, None, several=True).expr)
 
 
@@ -804,7 +824,10 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
     if len(set(parameters)) != len(parameters):
         raise ValueError("parameters must have distinct identities")
     env = ChainMap(dict(zip(names, parameters, strict=True)))
-    source_id = sha256(source.encode()).hexdigest()
+    # The function whose source is being read: fn, or one that it calls.
+    outer = fn
+    source_ids = {fn: sha256(source.encode()).hexdigest()}
+    scopes, helpers = {}, {}
     spans = []
 
     def mark(node, path):
@@ -812,7 +835,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             (
                 path,
                 Span(
-                    source_id,
+                    source_ids[outer],
                     node.lineno,
                     node.col_offset,
                     node.end_lineno,
@@ -824,15 +847,43 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
     def target(func):
         # Resolve by identity without executing arbitrary attribute lookups.
         # getclosurevars omits globals used only inside a lambda, as in cond.
-        bindings = {**fn.__globals__, **inspect.getclosurevars(fn).nonlocals}
+        if outer not in scopes:
+            nonlocals = inspect.getclosurevars(outer).nonlocals
+            scopes[outer] = ChainMap(nonlocals, outer.__globals__)
         match func:
             case ast.Name(id=name) if name not in env:
-                return bindings.get(name)
+                return scopes[outer].get(name)
             case ast.Attribute(value=value, attr=attr):
                 owner = target(value)
                 if ops.public_namespace(owner):
                     return vars(owner).get(attr)
         return None
+
+    def member(node):
+        """What a name from outside stands for, also in an imported module."""
+        if isinstance(node, ast.Attribute):
+            owner = member(node.value)
+            if type(owner) is ModuleType:
+                return vars(owner).get(node.attr)
+        return target(node)
+
+    def helper(node):
+        """The ordinary Python function from outside that a name stands for."""
+        if not several or isinstance(node, ast.Name) and node.id in env:
+            return None
+        found = member(node)
+        if not inspect.isfunction(found) or _ours(found) or _declared(found):
+            return None
+        if found not in helpers:
+            helpers[found], text = _outside(found)
+            source_ids[found] = sha256(text.encode()).hexdigest()
+        return helpers[found]
+
+    def is_call(node):
+        """Whether this calls a local function or one from outside."""
+        return _local_call(node, env) or (
+            isinstance(node, ast.Call) and helper(node.func) is not None
+        )
 
     def is_sum(func):
         return target(func) is vector_sum
@@ -862,10 +913,12 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
 
     def apply(node, operands, path, decorated=False, last=()):
         """Assignments and result of a function applied to these operands."""
-        nonlocal env
+        nonlocal env, outer
         statements = []
-        function = _function(node, env)
+        known = helper(node)
+        function = known or _function(node, env, outer)
         node = function.node
+        label = known.outer.__name__ if known else f"function at line {node.lineno}"
         if isinstance(node, ast.Lambda | ast.FunctionDef):
             names, statements, body = _local(node)
         elif decorated and _declared(target(node)):
@@ -884,30 +937,38 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 + " or an Axiom function"
             )
         if len(names) != len(operands):
-            raise ValueError(
-                f"function at line {node.lineno} expects {len(names)} operands"
-            )
+            raise ValueError(f"{label} expects {len(names)} operands")
         if node in active:
-            raise ValueError(f"recursive call of the function at line {node.lineno}")
-        saved, env = env, function.scope.new_child(dict(zip(names, operands)))
+            raise ValueError(f"recursive call: {label}")
+        saved = env, outer
+        env = function.scope.new_child(dict(zip(names, operands)))
+        outer = function.outer
         active.append(node)
         try:
             bound = []
             for stmt in statements:
                 path += assign(stmt, bound, path)
             return bound, outcome(body, bound, path, last)
+        except (TypeError, ValueError) as error:
+            if outer is saved[1]:
+                raise
+            # The line in the message is one of this function.
+            kind = ValueError if isinstance(error, ValueError) else TypeError
+            raise kind(f"{outer.__name__}: {error}") from error
         finally:
             active.pop()
-            env = saved
+            env, outer = saved
 
     def outcome(node, bound, path, last=()):
         """An expression's value, where a call of a local function adds the
         assignments it makes to those before it. The value is at path + last."""
-        if on_call is not None or not _local_call(node, env):
+        if on_call is not None or not is_call(node):
             return evaluate(node, path + last)
         before, operands = len(bound), []
         for arg in _call_arguments(node):
-            value = _passed(arg, env)
+            value = _passed(arg, env, outer)
+            if value is None:
+                value = helper(arg)
             if value is None:
                 at = path + (1,) * (len(bound) - before)
                 value = outcome(arg, bound, at, (0,))
@@ -980,7 +1041,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                     return repeated(node, path)
                 case ast.Call(func=ast.Call()) if _vmap_call(node, target):
                     return mapped(node, path)
-                case ast.Call() if _local_call(node, env):
+                case ast.Call() if is_call(node):
                     bound = []
                     value = outcome(node, bound, path)
                     if not bound:
@@ -1071,7 +1132,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
 
     def counted(node, path):
         lower, upper, body, init = _loop_arguments(node, 4)
-        if _local_call(body, env):
+        if is_call(body):
             # A loop without steps would not read it.
             raise ValueError(f"the loop's body at line {node.lineno} is a call")
         start = evaluate(init, path + (1,))
@@ -1198,11 +1259,11 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         """Bind one statement's values, giving the path to what follows."""
         if isinstance(stmt, ast.FunctionDef) and on_call is None:
             _local(stmt)
-            env[stmt.name] = _Closure(stmt, env)
+            env[stmt.name] = _Closure(stmt, env, outer)
             return ()
         if _named_lambda(stmt) and on_call is None:
             _local(stmt.value)
-            env[stmt.targets[0].id] = _Closure(stmt.value, env)
+            env[stmt.targets[0].id] = _Closure(stmt.value, env, outer)
             return ()
         if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1:
             raise ValueError(f"expected a local assignment at line {stmt.lineno}")
@@ -1257,7 +1318,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 isinstance(node, ast.Subscript)
                 or target(node.func) in (fori_loop, scan, while_loop)
                 or _vmap_call(node, target)
-                or _local_call(node, env)
+                or is_call(node)
             ):
                 return scalar(evaluate(node, path), node)
             case ast.Call(func=func) if (
@@ -1446,7 +1507,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         path += assign(stmt, bindings, path)
     if body[-1].value is None:
         raise ValueError("expected a return value")
-    if several or (on_call is None and _local_call(body[-1].value, env)):
+    if several or (on_call is None and is_call(body[-1].value)):
         result = outcome(body[-1].value, bindings, path)
     else:
         result = read(body[-1].value, path)

@@ -50,7 +50,8 @@ print(ax.verify(scaled).status)  # PROVED
   `lax` loops and `x.at[i].set(v)`.
 - **Call functions from Axiom,** such as `anp.sqrt`, not `np.sqrt`. Your own
   functions need `@ax.spec` or `@ax.implements`, or must be
-  [defined inside the program](#define-a-function-inside-a-program).
+  [defined inside the program](#define-a-function-inside-a-program). Programs with
+  `@ax.verified` can [call others too](#share-a-function-with-the-claim).
 - **Put conditions on the inputs in `requires=`.** It takes a function of the first
   inputs, or of all of them, that returns comparisons. A guard must be defined
   everywhere, so it cannot divide by an input.
@@ -158,9 +159,47 @@ print(ax.verify(least_squares, invariant=residual).status)  # PROVED
 - The function is a `def` or a lambda. Assign the names it uses before you define it. It can use names from the program around it,
   return a tuple, call other local functions and take one as an argument.
 - It takes positional inputs without defaults, and it cannot call itself.
-- A function defined outside the program is rejected, unless Axiom knows it.
-  `requires`, `ensures` and invariants can call any Python function, but not one that is
-  local to the program.
+- `requires`, `ensures` and invariants cannot call a function that is local to the program.
+
+### Share a function with the claim
+
+A program with `@ax.verified` can also call an ordinary function outside it. The claim can
+then use the same function:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def low_modes(U, x):
+    """Keep the part of x that the columns of U span at each frequency."""
+    y = ax.vmap(lambda M, r: M @ (M.T.conj() @ r))(U, anp.fft.rfft(x).T)
+    return anp.fft.irfft(y.T, x.shape[-1])
+
+
+def symmetric(U, x, y, out):
+    return out[0] == anp.sum(low_modes(U, x) * y), out[1] >= 0
+
+
+@ax.verified(ensures=symmetric)
+def products(
+    U: ax.ComplexMatrix["n // 2 + 1", "d", "m"],
+    x: ax.Matrix["d", "n"],
+    y: ax.Matrix["d", "n"],
+):
+    return anp.sum(x * low_modes(U, y)), anp.sum(x * low_modes(U, x))
+
+
+print(ax.verify(products).status)  # PROVED
+```
+
+- Axiom reads the source of the function, so it follows the same rules as the program. It
+  can be in an imported module, as in `filters.low_modes(U, x)`. It cannot have a decorator.
+- A claim is only as good as the functions it uses. The one above would also hold if
+  `low_modes` returned 0. If a mistake in a shared function matters, state what the function
+  should do in a claim of its own.
+- Programs with `@ax.spec` and `@ax.implements` cannot do this. Give the function `@ax.spec`
+  there.
 
 ## Use complex numbers
 
