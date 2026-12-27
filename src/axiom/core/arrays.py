@@ -279,6 +279,38 @@ class Transpose(Expr):
 
 
 @dataclass(frozen=True)
+class Fourier(Expr):
+    """The discrete Fourier transform of a complex vector or of each row.
+
+    Entry k is the sum over j of x[j] * exp(-2 pi i j k / n). The inverse has the
+    other sign and divides by n.
+    """
+
+    arg: Expr
+    inverse: bool = False
+    sort: Sort = field(init=False)
+
+    @property
+    def children(self):
+        return (self.arg,)
+
+    @property
+    def size(self) -> str:
+        return shape_of(self.arg.sort)[-1]
+
+    def __post_init__(self):
+        self._inherit_space(self.arg)
+        a = self.arg.sort
+        if not isinstance(a, Vector | Matrix) or not named(a):
+            raise TypeError("a Fourier transform expects an array with named sizes")
+        if entry_of(a) is not COMPLEX:
+            raise TypeError("a Fourier transform expects complex numbers")
+        if type(self.inverse) is not bool:
+            raise TypeError("expected whether the transform is the inverse")
+        object.__setattr__(self, "sort", a)
+
+
+@dataclass(frozen=True)
 class Apply(Expr):
     """A call to a Python function, interpreted by the verifier that resolves it.
 

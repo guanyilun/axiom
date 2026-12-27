@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Full, Get, Index, Length, Put, Reduce, Transpose, Tuple
+from .arrays import Fourier, Full, Get, Index, Length, Put, Reduce, Transpose, Tuple
 from .expressions import (
     Binary,
     Cond,
@@ -114,7 +114,7 @@ def rebuild(expr: Expr, children: tuple[Expr, ...]) -> Expr:
             return replace(expr, stop=stop, init=tuple(init), step=step, output=output)
         case Put(), (a, b):
             return replace(expr, arg=a, value=b)
-        case Get() | Index() | Length() | Reduce() | Transpose(), (a,):
+        case Fourier() | Get() | Index() | Length() | Reduce() | Transpose(), (a,):
             return replace(expr, arg=a)
         case Tuple(), _:
             return Tuple(tuple(children))

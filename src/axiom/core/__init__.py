@@ -2,6 +2,7 @@
 
 from .arrays import (
     Apply,
+    Fourier,
     Full,
     Get,
     Index,
@@ -102,6 +103,7 @@ __all__ = [
     "Entry",
     "Entrywise",
     "Expr",
+    "Fourier",
     "Full",
     "Function",
     "Get",

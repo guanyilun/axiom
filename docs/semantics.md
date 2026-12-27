@@ -33,6 +33,8 @@ except those whose name starts with `Complex`.
   complex numbers. Dimensions are names of sizes. A complex input denotes an
   arbitrary complex number, and an operation on a real and a complex operand
   first converts the real one.
+- `anp.fft.fft` and `ifft` denote the sums in [Fourier transforms](functions.md#fourier-transforms).
+  That the FFT which runs computes them is assumed, as for `sin` and `@`.
 
 Any other `dims` value, including zero or negative dimensions, is rejected before
 verification. Counts must be positive integers; booleans

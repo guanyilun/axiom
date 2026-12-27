@@ -182,6 +182,24 @@ REDUCTIONS = {
             ("anp.dot(x, x)", "anp.vdot(x, 1j * x).imag * c", None, {"UNKNOWN"}),
         ],
     },
+    "fft": {
+        "call": "anp.sum(anp.real(anp.fft.fft(x)))",
+        "points": [((F(1), F(2)), F(0), 2), ((F(3),), F(0), 3), ((), F(0), 0)],
+        "empty_undefined": False,
+        "claims": [
+            ("x", "anp.fft.ifft(anp.fft.fft(x)).real", None, {"PROVED"}),
+            ("x", "anp.fft.fft(x).real", None, {"UNKNOWN"}),
+        ],
+    },
+    "ifft": {
+        "call": "c * anp.sum(anp.real(anp.fft.ifft(x)))",
+        "points": [((F(1), F(2)), F(3), 3), ((F(3),), F(1), 3), ((), F(1), 0)],
+        "empty_undefined": False,
+        "claims": [
+            ("c * x", "anp.fft.fft(c * anp.fft.ifft(x)).real", None, {"PROVED"}),
+            ("x", "anp.fft.ifft(x).real", None, {"UNKNOWN"}),
+        ],
+    },
     "norm": {
         "call": "anp.norm(x)",
         "points": [

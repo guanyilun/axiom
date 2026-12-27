@@ -58,6 +58,7 @@ jobs:
             Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
             Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
             Mathlib.Basic.Complex.BigOperators \
+            Mathlib.RingTheory.RootsOfUnity.Complex \
             $FUNCTIONS
       - run: uv run --locked --extra jax python tests/run_part.py ${{ matrix.part }} 4
         env:

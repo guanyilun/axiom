@@ -18,6 +18,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Fourier,
     Full,
     Get,
     Length,
@@ -49,8 +50,8 @@ _BINARY = {
     "sub": operator.sub,
     "mul": operator.mul,
     "div": operator.truediv,
-    "eq": operator.eq,
-    "ne": operator.ne,
+    "eq": lambda a, b: _equal(a, b),
+    "ne": lambda a, b: not _equal(a, b),
     "lt": operator.lt,
     "le": operator.le,
     "and": operator.and_,
@@ -81,6 +82,29 @@ def _exact_number(value):
     raise TypeError("expected an exact number")
 
 
+def _equal(a, b) -> bool:
+    """Whether two exact values are equal, also in different forms, such as
+    (1 + sqrt(2)) ** 2 and 3 + 2 * sqrt(2)."""
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(map(_equal, a, b))
+    if isinstance(a, _Complex) or isinstance(b, _Complex):
+        a, b = _complex(a), _complex(b)
+        return _equal(a.real, b.real) and _equal(a.imag, b.imag)
+    if a == b:
+        return True
+    if all(isinstance(v, bool | int | Fraction) for v in (a, b)):
+        return False
+    import sympy as sp
+
+    gap = sp.sympify(a) - sp.sympify(b)
+    if gap.is_Rational:
+        return bool(gap == 0)
+    known = gap.equals(0)
+    if known is None:
+        raise TypeError(f"cannot decide whether {a} and {b} are equal")
+    return bool(known)
+
+
 class _Complex:
     """An exact complex number, as its two parts, so equal numbers compare equal."""
 
@@ -91,8 +115,7 @@ class _Complex:
         self.real, self.imag = real, imag
 
     def __eq__(self, other):
-        other = _complex(other)
-        return bool(self.real == other.real) and bool(self.imag == other.imag)
+        return _equal(self, other)
 
     __hash__ = None
 
@@ -153,6 +176,23 @@ def _exact_part(value):
     value = _exact_number(value)
     rational = getattr(value, "is_Rational", False)
     return Fraction(int(value.p), int(value.q)) if rational else value
+
+
+def _fourier(x, inverse):
+    """The transform of one row, with cosines and sines as numbers of SymPy."""
+    import sympy as sp
+
+    n = len(x)
+    # Angles that differ by whole turns have the same factor.
+    turn = 2 * sp.pi * (1 if inverse else -1)
+    angles = [turn * sp.Rational(k, n) for k in range(n)]
+    factors = [_Complex(_exact_part(sp.cos(a)), _exact_part(sp.sin(a))) for a in angles]
+    scale = Fraction(1, n) if inverse and n else Fraction(1)
+    start = _Complex(Fraction(0))
+    return tuple(
+        scale * sum((_complex(v) * factors[j * k % n] for j, v in enumerate(x)), start)
+        for k in range(n)
+    )
 
 
 def _shown(value):
@@ -262,6 +302,11 @@ def evaluate(
             case Length():
                 visit(node.arg, scope)
                 return Fraction(size_of(node.size))
+            case Fourier():
+                value = visit(node.arg, scope)
+                if isinstance(node.sort, Matrix):
+                    return tuple(_fourier(row, node.inverse) for row in value)
+                return _fourier(value, node.inverse)
             case Transpose():
                 return transpose(visit(node.arg, scope), node.arg.sort)
             case Binary(op="matmul"):
@@ -313,7 +358,7 @@ def evaluate(
                 return not visit(node.left, scope) or visit(node.right, scope)
             case Binary() | Entrywise():
                 a, b = visit(node.left, scope), visit(node.right, scope)
-                if node.op == "div" and 0 in _flat(b):
+                if node.op == "div" and any(_equal(v, 0) for v in _flat(b)):
                     raise DomainError("division by zero")
                 op = _BINARY[node.op]
                 return op(a, b) if node.sort is BOOL else _map(op, a, b)

@@ -389,6 +389,9 @@ class _Prefix:
 
     conjugate = conj
 
+    def _axiom_axes(self):
+        raise ValueError("a Fourier transform needs a whole array, not x[:i]")
+
     def _axiom_sum(self):
         def add(i, s):
             entry = self._entry(i)
