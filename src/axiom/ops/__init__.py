@@ -14,7 +14,15 @@ from fractions import Fraction
 from types import ModuleType
 
 from ..array_ops import symbolic
-from ..core import REAL, Expr, register_function
+from ..core import (
+    COMPLEX,
+    REAL,
+    Expr,
+    Pointwise,
+    alike,
+    entry_of,
+    register_function,
+)
 from ..recording import capturing, record_constant_call
 
 
@@ -68,6 +76,10 @@ class Elementwise:
     # Text that marks the function in rendered goals, when a render does not
     # show `lean` (x ^ y for Real.rpow); by default `lean` and a space.
     mark: str | None = None
+    # For functions of complex numbers too: True if the same definition holds
+    # with complex numbers for all real parameters, as for where, or what the
+    # function is for them in terms of others.
+    complex: bool | Callable[..., Expr] = False
 
     def mentioned(self, text: str) -> bool:
         return (self.mark or self.lean + " ") in text
@@ -184,16 +196,18 @@ class Composite:
     def evaluate(self, *args, **options):
         """Exact value at tuples of exact reals and exact scalars."""
         from ..backends.exact import evaluate
-        from ..core import Matrix, Var, Vector
+        from ..core import Var, array_of
         from ..frontends.tracing import capture
 
         dynamic = [k for k in range(len(args)) if k not in self.static]
 
         def sort(value):
-            if not isinstance(value, tuple | list):
-                return REAL
-            rows = value and isinstance(value[0], tuple | list)
-            return Matrix("m", "n") if rows else Vector("n")
+            axes, entries = 0, [value]
+            while entries and isinstance(entries[0], tuple | list):
+                axes, entries = axes + 1, [x for part in entries for x in part]
+            real = all(getattr(x, "is_real", True) is not False for x in entries)
+            shape = ("m", "n")[2 - axes :] if axes else ()
+            return array_of(shape, REAL if real else COMPLEX)
 
         inputs = tuple(Var(f"a{k}", sort(args[k])) for k in dynamic)
 
@@ -326,7 +340,7 @@ def public_parts() -> frozenset[str]:
 
 
 def register(op: Elementwise) -> Elementwise:
-    register_function(op.name, op.params, op.domain)
+    register_function(op.name, op.params, op.domain, op.complex is True)
     _REGISTRY[op.name] = op
     return op
 
@@ -338,6 +352,19 @@ def get(name: str) -> Elementwise | None:
 def of(fn) -> Elementwise | None:
     """The definition a function object in ``axiom.numpy`` stands for."""
     return fn if isinstance(fn, Elementwise) and _REGISTRY.get(fn.name) is fn else None
+
+
+def pointwise(name: str, args: tuple[Expr, ...]) -> Expr:
+    """A registered function of these arguments, which may be complex if the
+    function has a meaning for them."""
+    numbers = [a for a in args if entry_of(a.sort) is not None]
+    if any(entry_of(a.sort) is COMPLEX for a in numbers):
+        meaning = _REGISTRY[name].complex
+        if callable(meaning):
+            return meaning(*alike(*args))
+        if meaning:
+            args = tuple(alike(*args))
+    return Pointwise(name, tuple(args))
 
 
 def names() -> tuple[str, ...]:

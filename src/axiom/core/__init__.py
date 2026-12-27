@@ -34,7 +34,10 @@ from .expressions import (
     Require,
     Unary,
     Var,
+    alike,
+    complex_of,
     condition,
+    part_of,
 )
 from .loops import At, Loop, PutAt, While
 from .obligations import obligations
@@ -56,7 +59,9 @@ from .predicates import Int, Predicate, integer
 from .traversal import fold, operands, sort_of, walk
 from .types import (
     BOOL,
+    COMPLEX,
     INT,
+    NUMBERS,
     ONE,
     REAL,
     Below,
@@ -72,6 +77,7 @@ from .types import (
     Space,
     Vector,
     array_of,
+    entry_of,
     kind_of,
     named,
     shape_of,
@@ -81,7 +87,9 @@ from .types import (
 
 __all__ = [
     "BOOL",
+    "COMPLEX",
     "INT",
+    "NUMBERS",
     "ONE",
     "REAL",
     "Apply",
@@ -128,10 +136,13 @@ __all__ = [
     "Var",
     "Vector",
     "While",
+    "alike",
     "array_of",
     "columns",
+    "complex_of",
     "condition",
     "diagonal",
+    "entry_of",
     "fold",
     "free_vars",
     "function",
@@ -142,6 +153,7 @@ __all__ = [
     "named",
     "obligations",
     "operands",
+    "part_of",
     "rebuild",
     "reduce",
     "register_function",

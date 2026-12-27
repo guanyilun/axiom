@@ -57,6 +57,7 @@ jobs:
             Mathlib.Algebra.Order.Archimedean.Real.Basic Mathlib.Tactic.CasesM \
             Mathlib.Order.ConditionallyCompleteLattice.Finset Mathlib.Order.Interval.Finset.Fin \
             Mathlib.Algebra.Order.Star.Real Mathlib.Tactic.LinearCombination Mathlib.Tactic.Module \
+            Mathlib.Basic.Complex.BigOperators \
             $FUNCTIONS
       - run: uv run --locked --extra jax python tests/run_part.py ${{ matrix.part }} 4
         env:

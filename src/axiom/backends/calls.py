@@ -9,6 +9,7 @@ from .lean import (
     _term,
     binders,
     branch_proofs,
+    complex_proofs,
     definitions,
     domain_tactic,
     entrywise_proofs,
@@ -76,6 +77,7 @@ def composed(step, names):
     domain_alt = f" | {domain_tactic(ops.lemmas_for(text), text)}"
     sums += function_proofs(text) + branch_proofs(text) + entrywise_proofs(text)
     sums += matrix_proofs(text)
+    sums += complex_proofs(text, sums)
     parts.append(f"""
 namespace P0
 def defined {params} : Prop := {conditions}

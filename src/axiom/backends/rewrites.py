@@ -11,6 +11,7 @@ from .lean import (
     _term,
     binders,
     branch_proofs,
+    complex_proofs,
     definitions,
     domain_tactic,
     entrywise_proofs,
@@ -65,6 +66,7 @@ def value_proofs(text: str, inputs) -> str:
         + reduction_proofs(text)
         + index_proofs(text)
     )
+    proofs += complex_proofs(text, proofs)
     return proofs + row_proofs(text, proofs)
 
 

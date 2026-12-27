@@ -1,8 +1,17 @@
-"""The absolute value, defined for every real."""
+"""The absolute value of a real number, or the modulus of a complex one."""
 
 import sympy as sp
 
-from . import Elementwise, register
+from ..core import Let, Unary, Var
+from . import Elementwise, pointwise, register
+
+
+def _modulus(z):
+    """|z| is hypot of the real and imaginary parts."""
+    var = Var("z", z.sort)
+    parts = Unary("real_part", var), Unary("imag_part", var)
+    return Let(var, z, pointwise("hypot", parts))
+
 
 abs = register(
     Elementwise(
@@ -16,5 +25,6 @@ abs = register(
         defined=lambda x: True,
         numpy="abs",
         jax="abs",
+        complex=_modulus,
     )
 )

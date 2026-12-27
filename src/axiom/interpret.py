@@ -275,6 +275,13 @@ def value_sort(value):
         return Vector("n")
     if isinstance(value, bool):
         return BOOL
+    if isinstance(value, complex) or getattr(value, "dtype", None) in (
+        "complex64",
+        "complex128",
+    ):
+        raise TypeError("arrays of fixed size are real")
+    if getattr(value, "is_number", False) and value.is_real is False:
+        raise TypeError("expected a real number")
     if isinstance(value, str | Number) or hasattr(value, "as_numer_denom"):
         return REAL
     if isinstance(value, tuple) and value:

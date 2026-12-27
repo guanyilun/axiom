@@ -131,6 +131,8 @@ def analyze(plan: NumericalProgram, *inputs) -> Analysis:
         op = step.op
         args = tuple(slots[i] for i in step.args)
         if op == "literal":
+            if type(step.literal) is complex:
+                raise Inconclusive("no rounding rule for complex numbers")
             if step.exact_literal is None:
                 result = step.literal
             else:

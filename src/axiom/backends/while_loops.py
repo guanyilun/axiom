@@ -7,8 +7,6 @@ since a count i < b that ends at i = b does so only for whole numbers. Lean
 proves all of this, so a wrong hint only fails the proof.
 """
 
-from fractions import Fraction
-
 from .. import ops
 from ..core import (
     REAL,
@@ -23,6 +21,7 @@ from ..core import (
     Unary,
     Var,
     While,
+    named,
     rebuild,
     substitute,
 )
@@ -45,8 +44,8 @@ def _integer(expr: Expr, known: dict) -> str | None:
             return known.get(expr)
         case While(kind="value", output=Var()):
             return known.get((expr.states, expr.output))
-        case Constant() if Fraction(expr.value).denominator == 1:
-            value = Fraction(expr.value).numerator
+        case Constant() if expr.sort is REAL and expr.value.denominator == 1:
+            value = expr.value.numerator
             return f"({_INTEGER}.const ({value}) (by norm_num))"
         case Length():
             return f"({_INTEGER}.natCast _)"
@@ -237,7 +236,7 @@ have {name}_skip := AxiomLoop.final_init (c := {condition}) (init := {init}) (f 
 
 
 def is_array(state: Var) -> bool:
-    return state.sort is not REAL
+    return named(state.sort)
 
 
 def _tuple(proofs) -> str:

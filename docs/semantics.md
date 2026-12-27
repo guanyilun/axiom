@@ -19,7 +19,8 @@ exact value. There is no rounding, overflow, NaN or infinity in this sort.
 
 ### 1.2 Shapes
 
-A shape is a pair `(dims, symmetric)` with the following constructors.
+A shape is `(dims, symmetric, complex)` with the following constructors. All are real
+except those whose name starts with `Complex`.
 
 - `Real`: `dims = ()`, not symmetric.
 - `Vector[n]`: `dims = (n,)`. `n` is either a positive Python integer or the
@@ -28,6 +29,10 @@ A shape is a pair `(dims, symmetric)` with the following constructors.
   integers, or both are names of sizes.
 - `SymmetricMatrix[n]`: `dims = (n, n)`, symmetric. `n` must be a positive
   Python integer; symbolic symmetric matrices are not admitted.
+- `Complex`, `ComplexVector[n]`, `ComplexMatrix[m, n]`: as the real ones, with
+  complex numbers. Dimensions are names of sizes. A complex input denotes an
+  arbitrary complex number, and an operation on a real and a complex operand
+  first converts the real one.
 
 Any other `dims` value, including zero or negative dimensions, is rejected before
 verification. Counts must be positive integers; booleans
@@ -289,7 +294,8 @@ an implementation or coverage failure.
 
 The public import surface remains those names documented in `LIBRARY.md`,
 including: `theorem`; `spec`, `Theorem`,
-`implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `sum`; `verify`,
+`implements`, `Real`, `Vector`, `Matrix`, `SymmetricMatrix`, `Complex`,
+`ComplexVector`, `ComplexMatrix`, `sum`; `verify`,
 `Session`, `Report`, `PipelineReport`; `Int`, `contract`, `verified`,
 `Component`, `equal`, `invertible`; `Space`, `LinearOperator`, `trace`,
 `identity`, `zero`, `columns`, `inv`, `solve`; `evaluate`,

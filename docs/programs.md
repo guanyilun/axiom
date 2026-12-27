@@ -41,6 +41,7 @@ print(ax.verify(scaled).status)  # PROVED
   | `ax.Vector["n"]`, `ax.Matrix["m", "n"]` | Any size, including 0. Equal names mean equal sizes. |
   | `ax.Vector[3]`, `ax.Matrix[2, 3]` | A fixed size |
   | `ax.SymmetricMatrix[3]` | A fixed size, equal to its transpose |
+  | `ax.Complex`, `ax.ComplexVector["n"]`, `ax.ComplexMatrix["m", "n"]` | [Complex numbers](#use-complex-numbers), any size |
 
 - **Write a body as assignments and one final `return`.** Python's `if`, `for`,
   `while`, `+=` and changes in place are not read. Use `anp.where`, `lax.cond`, the
@@ -90,7 +91,7 @@ for goal in report.obligations:
     print(goal.status, goal.expression)
 ```
 
-- The function returns a real, an array with named sizes or a tuple of them.
+- The function returns a number, an array with named sizes or a tuple of them.
 - `ensures` takes the inputs, then the result. It returns one condition or a tuple. A
   comparison of arrays holds if it holds for every entry. `requires` takes the inputs.
 - Axiom proves that every result is defined, and one theorem per condition. The report
@@ -103,6 +104,46 @@ for goal in report.obligations:
 - A weak claim is easy to prove. `residual + center == x` also holds for a center of 0.
   Ask what a wrong function could still satisfy.
 - Another function that is read from its source cannot call such a function yet.
+
+## Use complex numbers
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(ensures=lambda x, w, tau, out: out == x)
+def undo(x: ax.Vector["n"], w: ax.Vector["n"], tau: ax.Real):
+    """Apply a filter with a time constant to each entry, then divide it out."""
+    response = 1 / (1 + 1j * w * tau)
+    y = response * x
+    return (y / response).real
+
+
+@ax.verified(ensures=lambda A, x, y, out: out == anp.vdot(A.T.conj() @ y, x))
+def adjoint(
+    A: ax.ComplexMatrix["m", "n"], x: ax.ComplexVector["n"], y: ax.ComplexVector["m"]
+):
+    return anp.vdot(y, A @ x)
+
+
+print(ax.verify(undo).status, ax.verify(adjoint).status)  # PROVED PROVED
+```
+
+- A real operand becomes complex next to a complex one, as in NumPy. The way back is
+  `.real`, `.imag` or `anp.abs`. An array of real numbers cannot hold a complex one.
+- `x @ y` does not conjugate. `anp.vdot(x, y)` conjugates `x`, so `anp.vdot(z, z).real`
+  is the sum of `abs(z) ** 2`.
+- Complex numbers have no order: compare them with `==` and `!=`, and compare their
+  parts with `<`. A loop carries them if its first state is complex, such as `0j`.
+- [These functions](functions.md#complex-numbers) take complex numbers. Others, such as
+  `anp.exp`, do not yet. Neither do operators, rounding bounds, audits and
+  `ax.optimize`.
+- A function can replace a real matrix, also in products with complex arrays. It cannot
+  replace a complex matrix.
+- `ax.jit` runs `complex64` with `float32` inputs and `complex128` with `float64`.
+  `jax.grad` of a real result with respect to a complex input is the conjugate of the
+  direction of steepest ascent. Axiom proves values, not gradients.
 
 ## Use elementwise functions
 

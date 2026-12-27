@@ -20,7 +20,7 @@ from .expressions import (
 )
 from .loops import At, Loop, PutAt, While
 from .traversal import fold
-from .types import BOOL, REAL, Mask, Matrix, Vector, named
+from .types import BOOL, NUMBERS, Mask, Matrix, Vector, named
 
 
 def obligations(expr: Expr) -> tuple[Expr, ...]:
@@ -134,13 +134,13 @@ def _lift(expr: Expr, arrays: dict) -> Expr:
 def _entrywise(domain, expr: Pointwise) -> tuple[Expr, ...]:
     """A function's condition on scalar arguments, or at each array entry."""
     sort = expr.sort
-    if sort is REAL:
+    if sort in NUMBERS:
         indices = (None,)
     elif named(sort):
         # State the condition on scalars, then at every entry at once.
         entries = tuple(
-            Var(f"t{k}", BOOL if isinstance(a.sort, Mask) else REAL)
-            if a.sort is not BOOL and a.sort is not REAL
+            Var(f"t{k}", BOOL if isinstance(a.sort, Mask) else a.sort.entry)
+            if a.sort is not BOOL and a.sort not in NUMBERS
             else a
             for k, a in enumerate(expr.args)
         )

@@ -20,29 +20,29 @@ theorem get_lt {α : Type} [Zero α] {n : ℕ} (x : Fin n → α) (k : ℕ) (h :
   simp [get, h]
 
 /-- A loop that adds a term per step is a sum. -/
-theorem run_add (k : ℕ) (init : ℝ) (f : ℕ → ℝ → ℝ) (h : ∀ j s, f j s = s + f j 0) :
+theorem run_add {R : Type} [CommRing R] (k : ℕ) (init : R) (f : ℕ → R → R) (h : ∀ j s, f j s = s + f j 0) :
     run k init f = init + ∑ j ∈ Finset.range k, f j 0 := by
   induction k with
   | zero => simp [run_zero]
   | succ k ih => rw [run_succ, h, ih, Finset.sum_range_succ]; ring
 
 /-- A loop that multiplies by a factor per step is a product. -/
-theorem run_mul (k : ℕ) (init : ℝ) (f : ℕ → ℝ → ℝ) (h : ∀ j s, f j s = s * f j 1) :
+theorem run_mul {R : Type} [CommRing R] (k : ℕ) (init : R) (f : ℕ → R → R) (h : ∀ j s, f j s = s * f j 1) :
     run k init f = init * ∏ j ∈ Finset.range k, f j 1 := by
   induction k with
   | zero => simp [run_zero]
   | succ k ih => rw [run_succ, h, ih, Finset.prod_range_succ]; ring
 
 /-- A loop that adds a vector per step is a sum at every entry. -/
-theorem run_add_vector {n : ℕ} (k : ℕ) (init : Fin n → ℝ) (f : ℕ → (Fin n → ℝ) → Fin n → ℝ)
+theorem run_add_vector {R : Type} [CommRing R] {n : ℕ} (k : ℕ) (init : Fin n → R) (f : ℕ → (Fin n → R) → Fin n → R)
     (h : ∀ j s i, f j s i = s i + f j (fun _ => 0) i) :
     run k init f = fun i => init i + ∑ j ∈ Finset.range k, f j (fun _ => 0) i := by
   induction k with
   | zero => simp [run_zero]
   | succ k ih => funext i; rw [run_succ, h, ih, Finset.sum_range_succ]; ring
 
-theorem run_add_matrix {n m : ℕ} (k : ℕ) (init : Fin n → Fin m → ℝ)
-    (f : ℕ → (Fin n → Fin m → ℝ) → Fin n → Fin m → ℝ)
+theorem run_add_matrix {R : Type} [CommRing R] {n m : ℕ} (k : ℕ) (init : Fin n → Fin m → R)
+    (f : ℕ → (Fin n → Fin m → R) → Fin n → Fin m → R)
     (h : ∀ j s i l, f j s i l = s i l + f j (fun _ _ => 0) i l) :
     run k init f = fun i l => init i l + ∑ j ∈ Finset.range k, f j (fun _ _ => 0) i l := by
   induction k with

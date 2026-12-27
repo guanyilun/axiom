@@ -5,14 +5,26 @@ from math import prod
 from typing import Literal
 
 from .expressions import Expr, Unary
-from .types import REAL, Linear, Matrix, Product, Sort, Vector, named, shape_of
+from .types import (
+    COMPLEX,
+    REAL,
+    Linear,
+    Matrix,
+    Product,
+    Sort,
+    Vector,
+    array_of,
+    entry_of,
+    named,
+    shape_of,
+)
 
 _INDEX = "expected an in-bounds, nonnegative literal index"
 
 
 @dataclass(frozen=True)
 class Index(Expr):
-    """A literal subscript. A matrix row is a vector; an entry is real."""
+    """A literal subscript. A matrix row is a vector; an entry is a number."""
 
     arg: Expr
     index: int | tuple[int, ...]
@@ -32,9 +44,9 @@ class Index(Expr):
             if type(i) is not int or i < 0:
                 raise ValueError(_INDEX)
             if isinstance(sort, Matrix) and not named(sort) and i < sort.rows:
-                sort = Vector(sort.cols)
+                sort = Vector(sort.cols, sort.entry)
             elif isinstance(sort, Vector) and not named(sort) and i < sort.length:
-                sort = REAL
+                sort = sort.entry
             else:
                 raise ValueError(_INDEX)
         object.__setattr__(self, "sort", sort)
@@ -63,8 +75,8 @@ class Rearrange(Expr):
         for arg in self.args:
             shape = shape_of(arg.sort)
             if (
-                arg.sort is not REAL
-                and not isinstance(arg.sort, Vector | Matrix)
+                entry_of(arg.sort) is None
+                or entry_of(arg.sort) is not entry_of(self.args[0].sort)
                 or any(isinstance(d, str) for d in shape)
             ):
                 raise TypeError(f"expected arrays of fixed size, not {arg.sort}")
@@ -74,7 +86,8 @@ class Rearrange(Expr):
                 raise ValueError("rearrangement refers to a missing entry")
         if prod(self.shape) != len(self.entries) or len(self.shape) not in (1, 2):
             raise ValueError("expected a vector or matrix with one source per entry")
-        sort = Vector(*self.shape) if len(self.shape) == 1 else Matrix(*self.shape)
+        entry = entry_of(self.args[0].sort) if self.args else REAL
+        sort = array_of(self.shape, entry)
         object.__setattr__(self, "sort", sort)
 
 
@@ -110,6 +123,8 @@ class Reduce(Expr):
             raise TypeError(f"unknown reduction {self.op}")
         if not isinstance(a, Vector | Matrix) or not named(a):
             raise TypeError(f"expected an array with named sizes, not {a}")
+        if self.op in ("max", "min") and a.entry is not REAL:
+            raise TypeError("complex numbers have no order")
         shape = shape_of(a)
         if self.axis is not None and (
             type(self.axis) is not int or not 0 <= self.axis < len(shape)
@@ -118,11 +133,11 @@ class Reduce(Expr):
         if self.running:
             if self.op not in ("sum", "prod") or self.axis is None:
                 raise TypeError("expected a running sum or product along an axis")
-            sort = a if isinstance(a, Vector) else Matrix(*shape)
+            sort = array_of(shape, a.entry)
         elif self.axis is None or len(shape) == 1:
-            sort = REAL
+            sort = a.entry
         else:
-            sort = Vector(shape[1 - self.axis])
+            sort = Vector(shape[1 - self.axis], a.entry)
         object.__setattr__(self, "sort", sort)
 
 
@@ -160,7 +175,7 @@ class Get(Expr):
 
 @dataclass(frozen=True)
 class Put(Expr):
-    """The array with the entry or row at a literal index replaced. A real
+    """The array with the entry or row at a literal index replaced. A number
     fills a whole row."""
 
     arg: Expr
@@ -175,14 +190,16 @@ class Put(Expr):
     def __post_init__(self):
         self._inherit_space(self.arg, self.value)
         row = _row(self.arg.sort, self.index)
-        if self.value.sort not in (REAL, row):
-            raise TypeError(f"expected {row} or a real, not {self.value.sort}")
+        if self.arg.sort.entry is REAL and entry_of(self.value.sort) is COMPLEX:
+            raise TypeError("an array of real numbers cannot hold a complex one")
+        if self.value.sort not in (self.arg.sort.entry, row):
+            raise TypeError(f"expected {row} or a number, not {self.value.sort}")
         object.__setattr__(self, "sort", self.arg.sort)
 
 
 @dataclass(frozen=True)
 class Full(Expr):
-    """The array with named sizes whose every entry is one real."""
+    """The array with named sizes whose every entry is one number."""
 
     value: Expr
     sort: Sort
@@ -193,8 +210,10 @@ class Full(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.value)
-        if self.value.sort is not REAL or not named(self.sort):
-            raise TypeError("expected a real and the sort of an array with named sizes")
+        if not named(self.sort) or self.value.sort is not self.sort.entry:
+            raise TypeError(
+                "expected a number and the sort of an array with named sizes"
+            )
 
 
 def _row(sort: Sort, index) -> Sort:
@@ -202,7 +221,7 @@ def _row(sort: Sort, index) -> Sort:
         raise TypeError(f"expected an array with named sizes, not {sort}")
     if type(index) is not int:
         raise TypeError("expected a literal integer index")
-    return Vector(sort.cols) if isinstance(sort, Matrix) else REAL
+    return array_of(shape_of(sort)[1:], sort.entry)
 
 
 @dataclass(frozen=True)
@@ -249,7 +268,7 @@ class Transpose(Expr):
         self._inherit_space(self.arg)
         a = self.arg.sort
         if isinstance(a, Matrix):
-            sort = Matrix(a.cols, a.rows, a.symmetric)
+            sort = Matrix(a.cols, a.rows, a.symmetric, a.entry)
         elif isinstance(a, Vector):
             sort = a
         elif isinstance(a, Linear):

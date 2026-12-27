@@ -111,6 +111,17 @@ These are the functions above under the names of `jax.lax`: `abs`, `acos`,
 
 For a vector of any length, `anp.size(x) > 0` says that there is at least one entry.
 
+## Complex numbers
+
+| Function | Arguments |
+|---|---|
+| `anp.conj`, `real`, `imag`, also `z.conj()`, `z.real`, `z.imag` | a number or an array |
+| `anp.vdot(x, y)` | vectors; conjugates `x`, while `x @ y` and `dot` do not |
+
+`abs`, `where`, `sum`, `prod`, `mean`, `cumsum`, `cumprod` and `square` also take
+complex numbers. Other functions take real ones. See
+[use complex numbers](programs.md#use-complex-numbers).
+
 ## Rows
 
 `ax.vmap(f, in_axes=0)` applies a function of one row to

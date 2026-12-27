@@ -202,7 +202,7 @@ class _Reader:
             return integers(array, dtype)
         if dtype == "bool":
             return Value(Constant(bool(value), BOOL), (), (), dtype)
-        if not math.isfinite(value):
+        if type(value) is complex or not math.isfinite(value):
             raise Unsupported(f"the constant {value}")
         return Value(Constant(Fraction(value)), (), (), dtype)
 

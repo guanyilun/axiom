@@ -3,11 +3,12 @@
 from fractions import Fraction
 from itertools import count
 
-from .. import indexing
+from .. import indexing, ops
 from ..array_ops import symbolic
 from ..core import (
     BOOL,
-    REAL,
+    COMPLEX,
+    NUMBERS,
     At,
     Below,
     Binary,
@@ -20,7 +21,6 @@ from ..core import (
     Let,
     Mask,
     Matrix,
-    Pointwise,
     Power,
     Put,
     PutAt,
@@ -28,9 +28,13 @@ from ..core import (
     Tuple,
     Unary,
     Var,
+    alike,
+    complex_of,
     condition,
+    entry_of,
     named,
     obligations,
+    part_of,
     reduce,
     shape_of,
 )
@@ -70,7 +74,7 @@ class _Tape:
                     "cannot combine values from different traces or branches"
                 )
             return value._var
-        if type(value) in (int, float, Fraction):
+        if type(value) in (int, float, complex, Fraction):
             return Constant(value)
         raise TypeError(f"unsupported scalar operand: {type(value).__name__}")
 
@@ -143,14 +147,19 @@ class _Proxy:
     def _axiom_put(self, index, value):
         tape = self._recorder
         array, new = tape.operand(self), tape.operand(value)
+        if entry_of(array.sort) is COMPLEX:
+            new = complex_of(new)
         if type(index) is int:
             return tape.record(Put(array, index, new))
         return tape.record(PutAt(array, self._loop_index(index), new))
 
     def _axiom_full(self, value):
-        """An array like this one whose every entry is a real."""
+        """An array like this one whose every entry is one number."""
         tape = self._recorder
-        return tape.record(Full(tape.operand(value), tape.operand(self).sort))
+        value, sort = tape.operand(value), tape.operand(self).sort
+        if entry_of(sort) is COMPLEX:
+            value = complex_of(value)
+        return tape.record(Full(value, sort))
 
     def _axiom_get(self, index):
         tape = self._recorder
@@ -177,13 +186,34 @@ class _Proxy:
         """The transpose, as in NumPy."""
         return self._recorder.record(Transpose(self._recorder.operand(self)))
 
+    def _part(self, op):
+        """A part of complex numbers; real ones are their own real part."""
+        arg = self._recorder.operand(self)
+        return self._recorder.record(part_of(op, arg))
+
+    @property
+    def real(self):
+        """The real part, as in NumPy."""
+        return self._part("real_part")
+
+    @property
+    def imag(self):
+        """The imaginary part, as in NumPy."""
+        return self._part("imag_part")
+
+    def conj(self):
+        """The complex conjugate, as in NumPy."""
+        return self._part("conj")
+
+    conjugate = conj
+
     def _binary(self, op, other, reverse=False):
         if hasattr(other, "_axiom_prefix"):
             return NotImplemented
         a, b = self._recorder.operand(self), self._recorder.operand(other)
         if reverse:
             a, b = b, a
-        return self._recorder.record(Binary(op, a, b))
+        return self._recorder.record(Binary(op, *alike(a, b)))
 
     def _condition(self, op, other, reverse=False):
         """A comparison or connective, entrywise when an operand is a vector."""
@@ -259,20 +289,20 @@ class _Proxy:
                 return arg._axiom_apply(name, args)
         operands = tuple(map(self._recorder.operand, args))
         if any(
-            a.sort not in (REAL, BOOL)
+            a.sort not in (*NUMBERS, BOOL)
             and not named(a.sort)
             and not isinstance(a.sort, Mask)
             for a in operands
         ):
             # Captured programs apply functions to scalars and to named sizes.
             raise TypeError(f"{name} expects scalars or arrays with named sizes")
-        return self._recorder.record(Pointwise(name, operands))
+        return self._recorder.record(ops.pointwise(name, operands))
 
     def __matmul__(self, other):
         a, b = self._recorder.operand(self), self._recorder.operand(other)
         if isinstance(a.sort, Matrix) or isinstance(b.sort, Matrix):
-            return self._recorder.record(Binary("matmul", a, b))
-        if not named(a.sort) or b.sort != a.sort:
+            return self._recorder.record(Binary("matmul", *alike(a, b)))
+        if not named(a.sort) or shape_of(b.sort) != shape_of(a.sort):
             raise TypeError("dot product expects two vectors of the same length")
         return (self * other)._axiom_sum()
 
@@ -280,9 +310,9 @@ class _Proxy:
         if named(self._var.sort) and type(exponent) is int and exponent == 2:
             return self * self
         base = self._recorder.operand(self)
-        if base.sort is not REAL:
-            # Backends of captured programs support only real powers.
-            raise TypeError("expected a real base and a natural exponent")
+        if base.sort not in NUMBERS:
+            # Backends of captured programs support only powers of numbers.
+            raise TypeError("expected a number as base and a natural exponent")
         return self._recorder.record(Power(base, exponent))
 
     def __and__(self, other):
@@ -401,8 +431,8 @@ def capture(fn, inputs: tuple[Var, ...]) -> Program:
     ordinary Python helpers are inlined and carry no independent contract.
     """
     validate_inputs(inputs)
-    if any(x.sort is not REAL and not named(x.sort) for x in inputs):
-        raise TypeError("capture expects real scalars or arrays with named sizes")
+    if any(x.sort not in NUMBERS and not named(x.sort) for x in inputs):
+        raise TypeError("capture expects numbers or arrays with named sizes")
     tape = _Tape()
     token = _active.set(tape)
     try:

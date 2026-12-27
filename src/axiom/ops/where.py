@@ -16,6 +16,7 @@ where = register(
         domain_text=lambda c, a, b: None,
         exact=lambda c, a, b: a if c else b,
         defined=lambda c, a, b: True,
+        complex=True,
         numpy="where",
         jax="where",
         params=(BOOL, REAL, REAL),

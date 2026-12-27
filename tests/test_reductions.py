@@ -139,6 +139,49 @@ REDUCTIONS = {
             ("anp.square(c)", "c", None, {"UNKNOWN"}),
         ],
     },
+    # Of real numbers here; tests/test_complex.py has complex ones.
+    "conj": {
+        "call": "c * anp.sum(anp.conj(x))",
+        "points": [((F(1), F(-2), F(6)), F(3), F(15)), ((), F(3), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("x + c", "anp.conj(x) + c", None, {"PROVED"}),
+            ("c - x", "c + anp.conj(x)", None, {"UNKNOWN"}),
+        ],
+    },
+    "real": {
+        "call": "c * anp.sum(anp.real(x))",
+        "points": [((F(1), F(-2), F(6)), F(3), F(15)), ((), F(3), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("x + c", "anp.real(x + 1j * c) + c", None, {"PROVED"}),
+            ("x", "anp.real(1j * x)", None, {"UNKNOWN"}),
+        ],
+    },
+    "imag": {
+        "call": "c + anp.sum(anp.imag(x))",
+        "points": [((F(1), F(-2), F(6)), F(3), F(3)), ((), F(3), F(3))],
+        "empty_undefined": False,
+        "claims": [
+            ("c * x", "anp.imag(c + 1j * c * x)", None, {"PROVED"}),
+            ("x", "anp.imag(x)", None, {"UNKNOWN"}),
+        ],
+    },
+    "vdot": {
+        "call": "c * anp.vdot(x, x)",
+        "points": [((F(1), F(2), F(6)), F(2), F(82)), ((), F(1), F(0))],
+        "empty_undefined": False,
+        "claims": [
+            ("anp.sum(x * x)", "anp.vdot(x, x)", None, {"PROVED"}),
+            (
+                "c * anp.dot(x, x)",
+                "anp.vdot(1j * x, 1j * c * x).real",
+                None,
+                {"PROVED"},
+            ),
+            ("anp.dot(x, x)", "anp.vdot(x, 1j * x).imag * c", None, {"UNKNOWN"}),
+        ],
+    },
     "norm": {
         "call": "anp.norm(x)",
         "points": [

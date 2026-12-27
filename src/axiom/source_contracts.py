@@ -7,7 +7,6 @@ from .backends.lean import describe
 from .backends.programs import verify_program
 from .backends.while_loops import inline
 from .core import (
-    REAL,
     Binary,
     Constant,
     Expr,
@@ -16,7 +15,6 @@ from .core import (
     Pointwise,
     Tuple,
     Var,
-    array_of,
     obligations,
 )
 from .equivalence import input_shapes
@@ -87,7 +85,7 @@ class SourceContract:
 
 
 def is_source_contract(fn, inputs=()) -> bool:
-    """Whether this is an @ax.verified function on annotated reals and arrays, and
+    """Whether this is an @ax.verified function on annotated numbers and arrays, and
     not used with operators as its inputs."""
     component = getattr(fn, "__axiom__", None)
     return (
@@ -109,12 +107,9 @@ def source_contract(component) -> SourceContract:
         raise TypeError("packages support claims about operators")
     if any(isinstance(d, int) for s in shapes for d in s.dims):
         raise ValueError(
-            "a claim about results takes reals and arrays with named sizes"
+            "a claim about results takes numbers and arrays with named sizes"
         )
-    inputs = tuple(
-        Var(k, array_of(s.dims) if s.dims else REAL)
-        for k, s in zip(labels, shapes, strict=True)
-    )
+    inputs = tuple(Var(k, s.sort) for k, s in zip(labels, shapes, strict=True))
     implementation = outputs_from_source(component.fn, inputs)
     result = implementation.expression
     # Goals show variables by name, so an input keeps its own.
