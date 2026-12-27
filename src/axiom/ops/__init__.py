@@ -170,8 +170,12 @@ class Composite:
     options: tuple = ()
     # Where users find it under axiom, if neither the name nor numpy.<name>.
     path: str | None = None
+    # The name of the last operand, if a call may give it by name: irfft(y, n=n).
+    last: str | None = None
 
     def __call__(self, *args, **options):
+        if self.last in options and len(args) == self.arity - 1:
+            args = (*args, options.pop(self.last))
         extra = args[self.arity :]
         if len(extra) <= len(self.options):
             args = args[: self.arity]

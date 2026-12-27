@@ -37,6 +37,7 @@ from ..core import (
     Var,
     Vector,
     While,
+    complex_of,
     named,
     obligations,
     shape_of,
@@ -295,11 +296,20 @@ def _term(node: Expr, env: dict[Var, str], depth: int = 0) -> str:
         case Length():
             return f"({lean_size(node.size)} : ℝ)"
         case Fourier():
-            name = "ifft" if node.inverse else "fft"
-            matrix = f"(AxiomFourier.{name} {lean_size(node.size)})"
+            real = node.kind in ("rfft", "irfft")
+            library = "AxiomRealFourier" if real else "AxiomFourier"
+            matrix = f"({library}.{node.kind} {lean_size(node.size)})"
+            arg = child(complex_of(node.arg))
             if isinstance(node.sort, Vector):
-                return f"(AxiomMatrix.mulVec {matrix} {child(node.arg)})"
-            return f"(AxiomMatrix.mul {child(node.arg)} {matrix})"
+                product = f"(AxiomMatrix.mulVec {matrix} {arg})"
+            else:
+                # The other transforms are symmetric matrices.
+                matrix = f"(AxiomMatrix.T {matrix})" if real else matrix
+                product = f"(AxiomMatrix.mul {arg} {matrix})"
+            if node.kind != "irfft":
+                return product
+            entry = f"({product} {'i j'[: 2 * len(shape_of(node.sort)) - 1]})"
+            return _entries(node.sort, _PARTS["real_part"].format(entry))
         case Transpose():
             return (
                 child(node.arg)
@@ -519,6 +529,11 @@ def index_domain(text: str) -> str:
     )
 
 
+def has_complex(text: str) -> bool:
+    """Whether a program uses complex numbers, perhaps only between real ones."""
+    return "ℂ" in text or "Complex." in text
+
+
 def domain_tactic(lemmas=(), text="") -> str:
     """Definedness: unfold lets, write a * a as a square and use the facts of the
     functions involved, split conjunctions, then positivity (sums of squares,
@@ -532,7 +547,7 @@ def domain_tactic(lemmas=(), text="") -> str:
         " exact Finset.univ_nonempty_iff.mpr (Fin.pos_iff_nonempty.mp"
         " ((Nat.cast_pos (α := ℝ)).mp (by assumption)))"
     )
-    nonzero = f" | {complex_nonzero()}" if "ℂ" in text else ""
+    nonzero = f" | {complex_nonzero()}" if has_complex(text) else ""
     # The same for each row of vmap.
     rows = f" | (intro _; {positive})" if "(∀ m" in text else ""
     return (
@@ -737,10 +752,34 @@ _FOURIER_FORMS = ", ".join(
 )
 
 
+# irfft undoes rfft for all real data.
+_REAL_FOURIER_FORMS = ", ".join(
+    f"AxiomRealFourier.{name}"
+    for name in [
+        "undo",
+        "undo_mulVec",
+        "undo_row",
+        "undo_rows",
+        "undo_columns",
+        "undo_matrix",
+        "undo_matrix_rows",
+    ]
+)
+
+
+def fourier_forms(text: str) -> str:
+    """The rules for the transforms in a program."""
+    return ", ".join(
+        [_FOURIER_FORMS] * ("AxiomFourier." in text)
+        + [_REAL_FOURIER_FORMS] * ("AxiomRealFourier." in text)
+    )
+
+
 def matrix_forms(text: str) -> str:
     """The rules for products of the arrays in a program."""
-    forms = _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if "ℂ" in text else "")
-    return forms + (f", {_FOURIER_FORMS}" if "AxiomFourier." in text else "")
+    forms = _MATRIX_FORMS + (f", {_COMPLEX_FORMS}" if has_complex(text) else "")
+    transforms = fourier_forms(text)
+    return forms + (f", {transforms}" if transforms else "")
 
 
 # The same for sums of such terms.
@@ -767,7 +806,7 @@ def complex_nonzero() -> str:
 
 def complex_entries(text: str) -> str:
     """Moves conversions and conjugates to the entries of arrays."""
-    if "ℂ" not in text:
+    if not has_complex(text):
         return "skip"
     return f"((try simp only [{_COMPLEX_FORMS}] at *); (try eta_reduce at *))"
 
@@ -775,7 +814,7 @@ def complex_entries(text: str) -> str:
 def complex_proofs(text: str, proofs: str) -> str:
     """Equality alternatives for complex numbers: these proofs after moving
     conversions and conjugates to the entries, and equal parts."""
-    if "ℂ" not in text:
+    if not has_complex(text):
         return ""
     entries = "first | (funext i j) | (intro i j) | (funext i) | (intro i) | skip"
     ready = "(try dsimp only at *); (try refine if_pos ?_)"
@@ -794,11 +833,45 @@ def complex_proofs(text: str, proofs: str) -> str:
     )
 
 
+def _real_ends() -> str:
+    """rfft undoes irfft if the first entry and, for an even length, the last are
+    real. This proves it from the parts of an expression, and that the length is
+    not zero from an entry or an assumption."""
+    kept = " | ".join(
+        f"apply AxiomRealFourier.ends_{name}"
+        for name in ("mul", "div", "add", "sub", "neg", "inv", "conj")
+    )
+    zero = "first | assumption | (simp <;> done) | (simp_all <;> done) | grind"
+    # From what the program assumes about w[0] and w[-1].
+    given = "Nat.add_sub_cancel, AxiomRealFourier.get_first, AxiomRealFourier.get_last"
+    ends = (
+        "exact AxiomRealFourier.ends_real _ _ | exact AxiomRealFourier.ends_rfft _ _"
+        # Before simp_all, which takes long on a product with a transform.
+        " | refine AxiomRealFourier.ends_mul ?_ (AxiomRealFourier.ends_rfft _ _)"
+        " | refine AxiomRealFourier.ends_mul (AxiomRealFourier.ends_rfft _ _) ?_"
+        f" | assumption | (refine AxiomRealFourier.ends_of _ _ ?_ ?_ <;> simp_all [{given}] <;> done)"
+        f" | (refine AxiomRealFourier.ends_get _ _ ?_ ?_ <;> {zero})"
+        f" | {kept}"
+        f" | (refine AxiomRealFourier.ends_rfft_of _ _ (fun j => ?_); {zero})"
+        f" | (refine AxiomRealFourier.ends_rfft_row _ _ _ (fun j => ?_); {zero})"
+        f" | (refine AxiomRealFourier.ends_const _ _ ?_; {zero})"
+    )
+    return (
+        "(show (0 : ℕ) < _; first | exact Fin.pos (by assumption)"
+        " | exact Nat.cast_pos.mp (by assumption)"
+        " | exact (Nat.cast_pos (α := ℝ)).mp (by grind))"
+        " | ((try intro _); show AxiomRealFourier.Ends _ _;"
+        f" (repeat' first | {ends}); done)"
+    )
+
+
 def fourier_proofs(text: str) -> str:
     """Equality alternatives for transforms: weights divided out between a transform
     and its inverse, and transforms moved across sums over all entries."""
-    if "AxiomFourier." not in text:
+    forms = fourier_forms(text)
+    if not forms:
         return ""
+    real = "AxiomRealFourier." in text
     start = "(try dsimp only at *); (try refine if_pos ?_)"
     entries = "first | (funext i j) | (intro i j) | (funext i) | (intro i) | skip"
     rules = matrix_forms(text)
@@ -806,6 +879,18 @@ def fourier_proofs(text: str) -> str:
     # An array cancels only in the form f, not fun i => f i.
     rows = "AxiomFourier.mul_fft_apply, AxiomFourier.mul_ifft_apply"
     nonzero = f"first | grind | {complex_nonzero()}"
+    if real:
+        rows += (
+            ", AxiomRealFourier.mul_T_rfft_apply, AxiomRealFourier.mul_T_irfft_apply"
+        )
+        # Lean reports an error in the last alternative even if the proof goes on.
+        nonzero = (
+            f"first | {_real_ends()}"
+            " | (show _ ≠ _; first | assumption"
+            " | (simp only [ne_eq, Complex.ofReal_eq_zero]; grind)"
+            f" | grind | {complex_nonzero()}) | fail"
+        )
+        divide += ", AxiomRealFourier.redo, AxiomRealFourier.redo_rows"
 
     def undone(forms):
         undo = (
@@ -816,12 +901,13 @@ def fourier_proofs(text: str) -> str:
             f" | ({start}; ({entries}); {undo}; {undo}; {undo};"
             f" (try simp only [{rows}]);"
             " first | done | rfl | trivial | ring1 | (simp <;> done)"
+            " | (simp only [mul_comm, mul_left_comm, mul_assoc] <;> done)"
             f" | (field_simp (disch := ({nonzero})); (try eta_reduce); {undo};"
             " first | done | rfl | ring1))"
         )
 
     # Without moving conjugates, which these rules look for.
-    cancel = ", ".join(f for f in _FOURIER_FORMS.split(", ") if ".conj_" not in f)
+    cancel = ", ".join(f for f in forms.split(", ") if ".conj_" not in f)
     squares = "pow_two" + ", AxiomFn.hypot_mul_self" * ("AxiomFn.hypot" in text)
     across = ", ".join(
         f"AxiomFourier.{name}"
@@ -835,6 +921,14 @@ def fourier_proofs(text: str) -> str:
             "fft_dot",
         ]
     )
+    if real:
+        across += "".join(
+            f", AxiomRealFourier.{name}"
+            for name in [
+                "dot_undo",
+                "undo_dot",
+            ]
+        )
     moved = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
     parts = (
         "Complex.mul_re, Complex.mul_im, Complex.conj_re, Complex.conj_im,"
@@ -843,7 +937,7 @@ def fourier_proofs(text: str) -> str:
         " AxiomFourier.inv_im, MulZeroClass.zero_mul, MulZeroClass.mul_zero, sub_zero,"
         " add_zero, zero_add, neg_mul, mul_neg, sub_neg_eq_add"
     )
-    real = (
+    converted = (
         "Complex.ofReal_sum, Complex.ofReal_mul, Complex.ofReal_natCast,"
         " Complex.conj_ofReal, map_mul, Complex.conj_conj, Finset.mul_sum"
     )
@@ -863,20 +957,30 @@ def fourier_proofs(text: str) -> str:
         "(unfold AxiomLoop.get; split_ifs with h0 <;> first"
         " | exact AxiomFourier.fft_zero _ h0 _"
         " | (simp only [AxiomFourier.fft_zero]; ring1)"
+        " | exact AxiomRealFourier.rfft_zero _ h0 _"
+        " | (simp only [AxiomRealFourier.rfft_zero, Complex.ofReal_sum]; done)"
+        " | exact absurd (Nat.succ_pos _) h0"
         " | exact absurd ((Nat.cast_pos (α := ℝ)).mp (by assumption)) h0)"
     )
     zero = f" | ({start}; {first_entry})" if "AxiomLoop.get" in text else ""
+    parted = f"(try simp only [{parts}]); first | done | {each} | {signs}"
+    columns = (
+        f" | ({start}; (simp only [{rules}]);"
+        " (simp only [AxiomRealFourier.dot_undo_columns,"
+        f" AxiomRealFourier.undo_dot_columns]); {parted})"
+    )
     return (
         # First with the weights as they are, then with sums taken apart.
-        f"{zero}{undone(f'{_COMPLEX_FORMS}, {_FOURIER_FORMS}')}{undone(rules)}"
+        f"{zero}{undone(f'{_COMPLEX_FORMS}, {forms}')}{undone(rules)}"
         f" | ({start}; (try simp only [{rows}, {cancel}, {moved}]);"
         f" (try simp only [{squares}]);"
         f" (simp only [{across}, {cancel}, {moved}]);"
-        f" (try simp only [{across}, {cancel}, {real}]); (try eta_reduce);"
+        f" (try simp only [{across}, {cancel}, {converted}]); (try eta_reduce);"
         f" (try simp only [{cancel}]);"
         f" first | done | rfl | ring1 | {each} | ((try simp only [{parts}]);"
         f" first | done | {each} | {signs} | (simp only [← Finset.mul_sum];"
         " first | ring1 | (field_simp <;> done) | (field_simp <;> ring1))))"
+        f"{columns * real}"
     )
 
 
@@ -888,7 +992,7 @@ def linear_steps(text: str, grind: str, where: str = "h ⊢") -> str:
         return ""
     entries = "first | (intro i j) | (intro i) | skip"
     # A conversion inside a product leaves fun i => f i in place of f.
-    reduced = "(try eta_reduce at *) <;> " if "ℂ" in text else ""
+    reduced = "(try eta_reduce at *) <;> " if has_complex(text) else ""
     return (
         f"(simp only [{matrix_forms(text)}] at {where} <;> {reduced}({entries}) <;>"
         f" first | (simp <;> done) | linarith | {grind})"
@@ -925,7 +1029,7 @@ def matrix_proofs(text: str) -> str:
         )
         without = "AxiomMatrix.dot_T, AxiomMatrix.T_dot"
         rules = matrix_forms(text)
-        reduced = "(try eta_reduce at *) <;> " if "ℂ" in text else ""
+        reduced = "(try eta_reduce at *) <;> " if has_complex(text) else ""
         for forms in (rules, f"{rules}, {without}", f"{rules}, {across}"):
             proofs += (
                 f" | ({start}; (simp only [{forms}]) <;> {reduced}({entries}) <;>"
@@ -1106,12 +1210,27 @@ def imports_for(parameters):
     return imports
 
 
+_LIBRARY_ENDS = {
+    f"end Axiom{name}"
+    for name in (
+        "Fn",
+        "Loop",
+        "Matrix",
+        "Reduce",
+        "Index",
+        "Complex",
+        "Fourier",
+        "RealFourier",
+    )
+}
+
+
 def with_function_imports(source: str) -> str:
     """Add the modules of the registered functions and of the tactics the source
     uses after its imports, each once, then Axiom's own definitions of the
     functions Mathlib lacks."""
     wanted = [*ops.imports_for(source)]
-    if "ℂ" in source:
+    if has_complex(source):
         wanted += COMPLEX_IMPORTS
     wanted += [m for t, m in TACTIC_IMPORTS.items() if re.search(rf"\b{t}", source)]
     extra = "".join(
@@ -1119,7 +1238,10 @@ def with_function_imports(source: str) -> str:
     )
     library = ops.libraries_for(source) if "namespace AxiomFn" not in source else ""
     wanted = []
-    if "AxiomLoop." in source and "namespace AxiomLoop" not in source:
+    real = "AxiomRealFourier." in source and (
+        "namespace AxiomRealFourier" not in source
+    )
+    if (real or "AxiomLoop." in source) and "namespace AxiomLoop" not in source:
         wanted.append("loops")
     if "AxiomMatrix." in source and "namespace AxiomMatrix" not in source:
         wanted.append("matrices")
@@ -1130,15 +1252,17 @@ def with_function_imports(source: str) -> str:
             wanted.append("loops")
         wanted.append("indexing")
     # Together, since a proof added later could mention only one of them.
-    products = "AxiomMatrix." in source and "ℂ" in source
+    products = "AxiomMatrix." in source and has_complex(source)
     if (
         products or "AxiomComplex." in source
     ) and "namespace AxiomComplex" not in source:
         if "matrices" not in wanted and "namespace AxiomMatrix" not in source:
             wanted.append("matrices")
         wanted.append("complex")
-    if "AxiomFourier." in source and "namespace AxiomFourier" not in source:
+    if (real or "AxiomFourier." in source) and "namespace AxiomFourier" not in source:
         wanted.append("fourier")
+    if real:
+        wanted.append("real_fourier")
     if "Finset.Iic" in source:
         module = "Mathlib.Order.Interval.Finset.Fin"
         if f"import {module}\n" not in source + extra:
@@ -1156,8 +1280,12 @@ def with_function_imports(source: str) -> str:
         return source
     lines = source.splitlines(keepends=True)
     last = max(i for i, line in enumerate(lines) if line.startswith("import "))
-    head, rest = "".join(lines[: last + 1]) + extra, "".join(lines[last + 1 :])
-    return head + ("\n" + library if library else "") + rest
+    # After the definitions that an earlier call added, which these may use.
+    end = max(
+        (i for i, x in enumerate(lines) if x.rstrip() in _LIBRARY_ENDS), default=last
+    )
+    head = "".join(lines[: last + 1]) + extra + "".join(lines[last + 1 : end + 1])
+    return head + ("\n" + library if library else "") + "".join(lines[end + 1 :])
 
 
 def describe(expr: Expr) -> str:

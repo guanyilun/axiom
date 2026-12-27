@@ -91,6 +91,8 @@ class Documentation(unittest.TestCase):
             "fft",
             "ifft",
             "rfft",
+            "irfft",
+            "fft2",
             "float32",
             "k",
             "norm",

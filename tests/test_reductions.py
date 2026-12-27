@@ -200,6 +200,34 @@ REDUCTIONS = {
             ("x", "anp.fft.ifft(x).real", None, {"UNKNOWN"}),
         ],
     },
+    "rfft": {
+        "call": "anp.sum(anp.real(anp.fft.rfft(x)))",
+        "points": [((F(1), F(2)), F(0), 2), ((F(3),), F(0), 3), ((), F(0), 0)],
+        "empty_undefined": False,
+        "claims": [
+            ("x", "anp.fft.irfft(anp.fft.rfft(x), anp.size(x))", None, {"PROVED"}),
+            ("x", "2 * anp.fft.irfft(anp.fft.rfft(x), anp.size(x))", None, {"UNKNOWN"}),
+        ],
+    },
+    "irfft": {
+        "call": "c * anp.sum(anp.fft.irfft(anp.fft.rfft(x), anp.size(x)))",
+        "points": [((F(1), F(2)), F(3), 9), ((F(3),), F(1), 3), ((), F(1), 0)],
+        "empty_undefined": False,
+        "claims": [
+            (
+                "c * x",
+                "anp.fft.irfft(c * anp.fft.rfft(x), anp.size(x))",
+                None,
+                {"PROVED"},
+            ),
+            (
+                "x",
+                "anp.fft.irfft(c * anp.fft.rfft(x), anp.size(x))",
+                None,
+                {"UNKNOWN"},
+            ),
+        ],
+    },
     "norm": {
         "call": "anp.norm(x)",
         "points": [

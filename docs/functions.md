@@ -199,9 +199,48 @@ print(ax.verify(filters).status)  # PROVED
   filter: take the real part last, as above.
 - That the FFT of JAX computes these sums is assumed, as for `sin` and `@`. In `float32`
   it spreads rounding errors over all entries.
-- The transform of an empty array is empty; NumPy raises an error.
-- `n`, other values of `norm` than the default, other transforms such as `rfft`, and
-  arrays of fixed size are not supported.
+- `fft` and `ifft` of an empty array are empty; NumPy raises an error.
+- The argument `n` of `fft`, `ifft` and `rfft`, other values of `norm` than the default, other
+  transforms such as `fft2`, and arrays of fixed size are not supported.
+
+### Transforms of real data
+
+`anp.fft.rfft(x)` has the entries `k = 0` to `n // 2` of `fft(x)`, for a real `x`. The
+others are their conjugates. `anp.fft.irfft(y, n)` goes back to `n` real numbers.
+
+Weights per frequency have the size [`n // 2 + 1`](programs.md#use-a-size-computed-from-another):
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(
+    requires=lambda x, w: anp.all(w > 0),
+    ensures=lambda x, w, out: (out[0] == x, out[1] >= 0),
+)
+def real_filter(x: ax.Vector["n"], w: ax.Vector["n // 2 + 1"]):
+    n = x.shape[-1]
+    y = anp.fft.irfft(w * anp.fft.rfft(x), n)
+    return anp.fft.irfft(anp.fft.rfft(y) / w, n), x @ y
+
+
+print(ax.verify(real_filter).status)  # PROVED
+```
+
+- `irfft` needs `n`, because arrays of 4 and of 5 entries both have 3 frequencies. Write
+  the length of an array, such as `x.shape[-1]`.
+- `irfft(rfft(x), n) == x` for every length.
+- The filter `irfft(w * rfft(x), n)` is symmetric for real `w` and positive semidefinite
+  for `w >= 0`. Its transpose has the weights `conj(w)`.
+- `irfft` ignores the imaginary part of `y[0]` and, for an even `n`, of `y[-1]`. So
+  `rfft(irfft(y, n)) == y` needs `n > 0` and real numbers there.
+- For the same reason, dividing by complex weights undoes a filter only if `w[0]` and, for
+  an even `n`, `w[-1]` are real. For every `n`, require that no weight is zero and that
+  both are real: `anp.all(w != 0) & (w[0].imag == 0) & (w[-1].imag == 0)`. A time constant
+  `w = 1 / (1 + 1j * rate * tau)` is in general not real at the last frequency. Use `fft`
+  for it, and take the real part last.
+- For an empty `x`, `rfft(x)` is one zero. NumPy raises an error.
 
 ## Linear algebra
 

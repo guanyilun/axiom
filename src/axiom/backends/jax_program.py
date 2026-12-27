@@ -509,7 +509,7 @@ def run(program: NumericalProgram, args, *, check: bool):
             elif op == "transpose":
                 value = operands[0].T
             elif op == "fourier":
-                value = fourier.transform(operands[0], step.literal, jnp)
+                value = fourier.transform(operands[0], *step.literal, jnp)
             elif op == "entry":
                 value = operands[0][0, 0]
             elif op == "eye":

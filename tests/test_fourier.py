@@ -53,6 +53,11 @@ def linear(x: Z, y: X, c: ax.Complex):
     return fft(x + c * y)
 
 
+@claim(ensures=lambda x, y, c, out: out == fft(x) + c * fft(y))
+def linear_in_real(x: X, y: X, c: ax.Real):
+    return fft(x + c * y)
+
+
 @claim(lambda x, t: anp.all(t != 0), ensures=lambda x, t, out: out == x)
 def undone(x: X, t: Z):
     y = ifft(t * fft(x))
@@ -212,6 +217,7 @@ CLAIMS = [
     twice,
     rows,
     linear,
+    linear_in_real,
     undone,
     time_constant,
     undone_rows,
@@ -263,7 +269,7 @@ class Layers(unittest.TestCase):
             return anp.fft.fft(x)
 
         for fn, message in (
-            (length, "keeps the length"),
+            (length, "n is not supported"),
             (norm, "default norm"),
             (axis, "no axis 1"),
             (number, "a vector or a matrix"),

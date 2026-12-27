@@ -179,21 +179,28 @@ def _exact_part(value):
     return Fraction(int(value.p), int(value.q)) if rational else value
 
 
-def _fourier(x, inverse):
+def _fourier(x, kind, n):
     """The transform of one row, with cosines and sines as numbers of SymPy."""
     import sympy as sp
 
-    n = len(x)
+    inverse = kind in ("ifft", "irfft")
+    if kind == "irfft":
+        # The whole transform, whose other entries are conjugates. Entries that are
+        # their own conjugates count with their real parts.
+        x = [_complex(v) for v in x]
+        x += [x[n - k].conjugate() for k in range(len(x), n)]
+        x = [_Complex(v.real) if k in (0, n - k) else v for k, v in enumerate(x[:n])]
     # Angles that differ by whole turns have the same factor.
     turn = 2 * sp.pi * (1 if inverse else -1)
     angles = [turn * sp.Rational(k, n) for k in range(n)]
     factors = [_Complex(_exact_part(sp.cos(a)), _exact_part(sp.sin(a))) for a in angles]
     scale = Fraction(1, n) if inverse and n else Fraction(1)
     start = _Complex(Fraction(0))
-    return tuple(
+    found = tuple(
         scale * sum((_complex(v) * factors[j * k % n] for j, v in enumerate(x)), start)
-        for k in range(n)
+        for k in range(n // 2 + 1 if kind == "rfft" else n)
     )
+    return tuple(z.real for z in found) if kind == "irfft" else found
 
 
 def _shown(value):
@@ -309,9 +316,12 @@ def evaluate(
                 return Fraction(size_of(node.size))
             case Fourier():
                 value = visit(node.arg, scope)
+                if isinstance(node.sort, Matrix) and not value:
+                    return value
+                how = node.kind, size_of(node.size)
                 if isinstance(node.sort, Matrix):
-                    return tuple(_fourier(row, node.inverse) for row in value)
-                return _fourier(value, node.inverse)
+                    return tuple(_fourier(row, *how) for row in value)
+                return _fourier(value, *how)
             case Transpose():
                 return transpose(visit(node.arg, scope), node.arg.sort)
             case Binary(op="matmul"):

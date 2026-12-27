@@ -84,10 +84,12 @@ class _Recorded:
     composite written in Python lowers to the primitives it uses.
     """
 
-    __slots__ = ("_binary", "_build", "_table", "pair")
+    __slots__ = ("_binary", "_build", "_length", "_table", "pair")
 
-    def __init__(self, pair, build, binary, table):
+    def __init__(self, pair, build, binary, table, length=None):
         self.pair, self._build, self._binary, self._table = pair, build, binary, table
+        # The length of an array that a name for a number stands for.
+        self._length = length
 
     def _wrap(self, pair):
         return _Recorded(pair, self._build, self._binary, self._table)
@@ -197,8 +199,16 @@ class _Recorded:
             raise TypeError(f"{reduction.name} of a matrix needs an axis")
         return self._wrap(reduce(reduction.op, array, axis, reduction.running))
 
-    def _axiom_fourier(self, inverse):
-        return self._wrap(Fourier(complex_of(self.pair), inverse))
+    def _axiom_fourier(self, kind, length=None):
+        arg = self.pair if kind == "rfft" else complex_of(self.pair)
+        if length is None:
+            return self._wrap(Fourier(arg, kind))
+        # Python computes the array whose length this is, which can be undefined.
+        result = Fourier(arg, kind, length.size)
+        return self._wrap(Let(Var("unused", REAL), length, result))
+
+    def _axiom_known_length(self):
+        return self.pair if isinstance(self.pair, Length) else self._length
 
     @property
     def T(self):
@@ -347,17 +357,21 @@ def _options(function, node):
         count, names = function.arity, function.options
     else:
         return None
-    extra = node.args[count:]
+    args, extra = node.args[:count], node.args[count:]
     if len(extra) > len(names):
         raise TypeError("too many arguments")
     found = dict(zip(names, extra, strict=False))
+    last, named_last = getattr(function, "last", None), False
     for k in node.keywords:
+        if last is not None and k.arg == last and len(args) == count - 1:
+            args, named_last = [*args, k.value], True
+            continue
         if k.arg not in names or k.arg in found:
             raise TypeError(f"unexpected argument {k.arg}")
         found[k.arg] = k.value
-    if not found and not isinstance(function, Reduction):
+    if not found and not named_last and not isinstance(function, Reduction):
         return None
-    return node.args[:count], {k: ast.literal_eval(v) for k, v in found.items()}
+    return args, {k: ast.literal_eval(v) for k, v in found.items()}
 
 
 def _static_int(node):
@@ -952,6 +966,11 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 return Length(array)
         return None
 
+    def recorded_value(value):
+        """An operand of a composite, which may use what a name for a length is."""
+        length = lengths.get(value) if isinstance(value, Var) else None
+        return _Recorded(value, _core_build, _core_binary, _CORE, length)
+
     def counted(node, path):
         lower, upper, body, init = _loop_arguments(node, 4)
         start = evaluate(init, path + (1,))
@@ -1152,8 +1171,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
             ):
                 args, options = _options(target(func), node)
                 recorded = [
-                    _Recorded(read(a, path + (k,)), _core_build, _core_binary, _CORE)
-                    for k, a in enumerate(args)
+                    recorded_value(read(a, path + (k,))) for k, a in enumerate(args)
                 ]
                 token = constant_calls.set(_constant_call)
                 try:
@@ -1195,9 +1213,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 recorded = [
                     _static_int(a)
                     if k in defined.static
-                    else _Recorded(
-                        read(a, path + (k,)), _core_build, _core_binary, _CORE
-                    )
+                    else recorded_value(read(a, path + (k,)))
                     for k, a in enumerate(args)
                 ]
                 token = constant_calls.set(_constant_call)
