@@ -130,7 +130,9 @@ Only direct positional calls without keywords are supported. Calls in a
 `@spec` body may target `@spec` functions. Calls in an implementation may
 target `@spec` functions and decorated implementations. A decorated helper is
 compiled as a separate dependency and its precondition is an obligation at
-every call. In the `@spec`/`@implements` route an undecorated Python helper, a method,
+every call. A function defined inside the body is part of its source: a call binds each
+computed argument with a strict `Let` and then reads the function's body. In the
+`@spec`/`@implements` route an undecorated Python helper from outside the body, a method,
 an external function or an opaque call is unsupported; it is not guessed or inlined.
 Recursive calls are rejected unless a future induction rule is supplied.
 
@@ -455,8 +457,8 @@ def target_impl(x):
     return x + 1
 ```
 
-The call to `helper` is an undecorated Python function, not a `@spec` or a
-decorated implementation. It is not inlined or guessed. `ax.verify(target_impl)`
+The call to `helper` is an undecorated Python function from outside the body, not a
+`@spec` or a decorated implementation. It is not inlined or guessed. `ax.verify(target_impl)`
 returns `UNSUPPORTED` with the source diagnostic
 `call needs @ax.spec or @ax.implements`. An attribute or external call that
 does not resolve to a recognized direct Axiom function gives an unsupported

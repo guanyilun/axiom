@@ -69,7 +69,8 @@ never adds an assumption. `ax.jit(..., verify=True)` takes the same option.
 - A loop with literal bounds, such as `lax.fori_loop(0, 3, body, x)`, is written out.
   This works for arrays of fixed size too, where `a[i + 1]` is allowed, up to 1000
   steps.
-- In source programs a body is a lambda or a function defined inside the program.
+- In source programs a body is a lambda or a function defined inside the program. It can
+  [call other local functions](programs.md#define-a-function-inside-a-program).
 - A program that uses several of a loop's states or outputs runs the loop once for
   the states and once for each output under `ax.jit`.
 
