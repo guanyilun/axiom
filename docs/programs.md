@@ -59,6 +59,11 @@ print(ax.verify(scaled).status)  # PROVED
   in a Python prompt.
 - **Remember that a decimal is exact.** `0.1` means the number Python stores, which
   is not one tenth. Write `1 / 10` for one tenth.
+- **Numbers can have a name outside the function,** such as `STEPS = 50` at the top of the
+  file, `math.pi` or `settings.STEPS` from an imported module. Axiom reads the value when it
+  reads the program, so a proof holds for that value only. Make it an input to prove a claim
+  for every value. `math.pi` is the number Python stores, not π. The name must stand for a
+  Python `int`, `float` or `complex`, so convert a NumPy number with `float(...)`.
 
 To check a function that breaks these rules, trace it instead. See
 [captured programs](captured-programs.md).

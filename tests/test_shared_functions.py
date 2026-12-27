@@ -19,7 +19,7 @@ from axiom.frontends.tracing import capture
 
 sys.path.insert(0, str(Path(__file__).parent))
 import shared_steps
-from shared_steps import uses_a_constant, weighted
+from shared_steps import weighted
 
 
 def weight(c):
@@ -157,7 +157,6 @@ REJECTED = [
     (cached, "unsupported expression"),
     (decorated, "cannot read decorated: it has a decorator"),
     (without_source, "cannot read without_source"),
-    (uses_a_constant, "uses_a_constant: unsupported"),
     (both, "both expects 2 operands"),
 ]
 

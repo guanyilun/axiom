@@ -11,7 +11,6 @@ from ..equivalence import (
     _shapes,
     check_tasks,
     source_claim,
-    verify_equivalence,
 )
 from ..frontends.loops import loop_hints
 from ..lean import Report, check_contract
@@ -105,6 +104,10 @@ def _operators(fn, inputs, forall):
     return OperatorProgram(inputs, contract, reference), prove
 
 
+def _same(report, cache=None):
+    return report
+
+
 def jit(
     fn=None,
     *inputs,
@@ -191,11 +194,16 @@ def jit(
             )
         ref = fn.__axiom_impl__
         tasks, programs = {}, {}
-        prove = (
-            partial(verify_equivalence, fn, inputs, ref, hints=hints)
-            if hints
-            else partial(check_tasks, fn, tasks)
-        )
+        prove = partial(check_tasks, fn, tasks)
+        if hints:
+            # Read the source now, so a later proof is about the compiled program.
+            try:
+                prove = partial(source_claim(fn, ref, inputs).verify, hints=hints)
+            except (ValueError, TypeError) as error:
+                report = Report(
+                    "UNSUPPORTED", "", str(error), scope="source_equivalence"
+                )
+                prove = partial(_same, report)
         try:
             _compile(fn, ref, inputs, tasks, set(), programs)
         except (ValueError, TypeError) as error:
