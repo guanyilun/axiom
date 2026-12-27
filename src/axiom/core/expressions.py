@@ -11,6 +11,7 @@ from .types import (
     BOOL,
     COMPLEX,
     INT,
+    ONE_MATRIX,
     REAL,
     Below,
     Mask,
@@ -19,6 +20,7 @@ from .types import (
     Random,
     Scalar,
     Sort,
+    Stack,
     Vector,
     arithmetic,
     array_of,
@@ -244,6 +246,8 @@ def condition(op: str, left: Expr, right: Expr) -> Expr:
     left, right = alike(left, right)
     if op in ("gt", "ge"):
         op, left, right = {"gt": "lt", "ge": "le"}[op], right, left
+    if any(isinstance(e.sort, Stack) for e in (left, right)):
+        raise TypeError(ONE_MATRIX)
     if any(isinstance(e.sort, Vector | Matrix | Mask) for e in (left, right)):
         return Entrywise(op, left, right)
     return Binary(op, left, right)
@@ -305,6 +309,8 @@ class Unary(Expr):
     def __post_init__(self):
         self._inherit_space(self.arg)
         a = self.arg.sort
+        if isinstance(a, Stack):
+            raise TypeError(ONE_MATRIX)
         if self.op == "sum" and isinstance(a, Vector | Matrix):
             result = a.entry
         elif self.op == "sum" and isinstance(a, Random) and isinstance(a.value, Vector):

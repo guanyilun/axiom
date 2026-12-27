@@ -198,7 +198,8 @@ what `PROVED` means.
 `ax.vmap(f)(X)` is the array whose row `i` is `f(X[i])`. It is defined when `f` is
 defined at every row, so for no rows it always is. A function with `@ax.spec` or
 `@ax.implements` stands for its body: its guard is not assumed, and what the body
-needs must be proved for the rows.
+needs must be proved for the rows. A stack of matrices, such as
+`ax.Matrix["f", "m", "n"]`, is a function of three indices, and its row `i` is a matrix.
 
 `lax.while_loop(p, f, s)` is the first of `s`, `f(s)`, `f(f(s))`, ... at which `p`
 fails. It is defined when `s` is, when `p` fails after some finite number of

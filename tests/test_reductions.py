@@ -228,6 +228,15 @@ REDUCTIONS = {
             ),
         ],
     },
+    "eye": {
+        "call": "c * anp.sum(anp.eye(anp.size(x)) @ x)",
+        "points": [((F(1), F(2)), F(3), 9), ((F(3),), F(1), 3), ((), F(1), 0)],
+        "empty_undefined": False,
+        "claims": [
+            ("x", "anp.eye(anp.size(x)) @ x", None, {"PROVED"}),
+            ("c * x", "anp.eye(anp.size(x)) @ x", None, {"UNKNOWN"}),
+        ],
+    },
     "norm": {
         "call": "anp.norm(x)",
         "points": [
@@ -1460,7 +1469,8 @@ class Layers(unittest.TestCase):
             read = from_source(f, inputs)
             for vector, scalar, value in spec["points"]:
                 args = (vector, *_scalars(spec, scalar))
-                self.assertEqual(sp.simplify(f(*args) - value), 0)
+                # The entries of numpy.eye are floats, so this can be 0.0.
+                self.assertEqual(float(sp.simplify(f(*args) - value)), 0)
                 for program in (traced, read):
                     got = exact_evaluate(program.body, dict(zip(inputs, args)))
                     self.assertEqual(sp.simplify(got - value), 0)

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Literal
 
-from .arrays import Length
+from .arrays import Length, Tuple
 from .expressions import Expr, Var
 from .types import (
     BOOL,
@@ -15,10 +15,12 @@ from .types import (
     NUMBERS,
     REAL,
     Below,
+    Mask,
     Product,
     Vector,
     array_of,
     entry_of,
+    mappable,
     named,
     shape_of,
 )
@@ -26,7 +28,8 @@ from .types import (
 
 @dataclass(frozen=True)
 class At(Expr):
-    """The entry of a vector, or the row of a matrix, at a loop's index.
+    """The entry of a vector, the row of a matrix, or the matrix of a stack, at a
+    loop's index.
 
     The sort of an index names the size it stays below, which must be the size
     of the array, so the entry exists.
@@ -68,6 +71,8 @@ class PutAt(Expr):
 
     def __post_init__(self):
         self._inherit_space(self.arg, self.index, self.value)
+        if not named(self.arg.sort):
+            raise TypeError("expected a vector or a matrix with named sizes")
         _inside(self.arg.sort, self.index.sort)
         row = At(self.arg, self.index).sort
         if self.arg.sort.entry is REAL and entry_of(self.value.sort) is COMPLEX:
@@ -77,7 +82,7 @@ class PutAt(Expr):
 
 
 def _inside(array, index):
-    if not named(array) or not isinstance(index, Below):
+    if not mappable(array) or not isinstance(index, Below):
         raise TypeError("expected an array with named sizes and a loop index")
     size = shape_of(array)[0]
     if index.size != size:
@@ -97,7 +102,8 @@ class Loop(Expr):
     for a predicate whether it holds at all steps.
 
     With ``each`` a loop can have no states. Its steps are then independent, as in
-    ``vmap``, and an output can also be a vector: a row of the resulting matrix.
+    ``vmap``. An output can also be a vector, a row of the resulting matrix, and a
+    truth value per step stays one: the result is a Mask.
     """
 
     index: Var
@@ -130,13 +136,16 @@ class Loop(Expr):
             raise TypeError("a loop starts from one value of each state's sort")
         if self.step.sort != (sorts[0] if len(sorts) == 1 else Product(sorts)):
             raise TypeError("a loop's step returns the sorts of its states")
+        if not sorts and self.step != Tuple(()):
+            raise TypeError("a loop without states has an empty step")
         kind = self.output.sort
-        rows = not sorts and isinstance(kind, Vector)
-        if kind not in (*NUMBERS, BOOL) and (
-            not named(kind) or (self.each and not rows)
+        row = isinstance(kind, Vector) or isinstance(kind, Mask) and kind.cols is None
+        rows = not sorts and row and isinstance(shape_of(kind)[0], str)
+        if kind not in (*NUMBERS, BOOL) and not (
+            rows or (named(kind) and not self.each)
         ):
             raise TypeError("a loop returns numbers or, at the end, an array")
-        if self.each and kind is not BOOL and isinstance(self.stop, Var):
+        if isinstance(self.stop, Var) and self.each and not (sorts and kind is BOOL):
             raise TypeError("one value per step requires a loop over a vector")
         outside = [self.stop, *self.init] + ([] if self.each else [self.output])
         if any(self.index in e.free_variables for e in outside) or any(
@@ -147,9 +156,11 @@ class Loop(Expr):
     @property
     def sort(self):
         kind = self.output.sort
-        if not self.each or kind is BOOL:
+        if not self.each or (kind is BOOL and self.states):
             return kind
         size = self.index.sort.size
+        if kind is BOOL or isinstance(kind, Mask):
+            return Mask(size, *shape_of(kind))
         return array_of((size, *shape_of(kind)), entry_of(kind))
 
     @property

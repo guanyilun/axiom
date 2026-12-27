@@ -26,6 +26,7 @@ from .core import (
     Entry,
     Entrywise,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -45,6 +46,7 @@ from .core import (
     Rearrange,
     Reduce,
     Require,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -189,7 +191,7 @@ def lower(
     def shape(sort):
         if sort in (*NUMBERS, BOOL) or isinstance(sort, Below):
             return ()
-        if isinstance(sort, Vector | Matrix | Mask):
+        if isinstance(sort, Vector | Matrix | Stack | Mask):
             return tuple(size_value(d, actual) for d in shape_of(sort))
         if isinstance(sort, Linear):
             return (size(sort.codomain), size(sort.domain))
@@ -229,12 +231,11 @@ def lower(
         count = size_value(node.stop.size, actual)
         emit(node.stop, scope)
         body = block(node.output, (node.index,), scope)
-        result = append(
+        return append(
             "map",
             (),
             (body, (count, *shape(node.output.sort)), entry_of(node.output.sort)),
         )
-        return append("all", (result,)) if node.sort is BOOL else result
 
     def loop(node, scope) -> int:
         if not node.states:
@@ -312,6 +313,9 @@ def lower(
                 return append("at", [emit(c, scope) for c in node.children])
             case PutAt():
                 return append("put_at", [emit(c, scope) for c in node.children])
+            case Eye():
+                emit(node.length, scope)
+                return append("eye", (), shape(node.sort)[0])
             case Full():
                 return append("full", (emit(node.value, scope),), shape(node.sort))
             case Var():

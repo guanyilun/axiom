@@ -311,6 +311,17 @@ class Core(unittest.TestCase):
 class Capture(unittest.TestCase):
     x, y, c, _ = INPUTS
 
+    def test_conditions_per_step(self):
+        """They are an array in Python, not one condition on all steps."""
+        source = """
+def signs(x):
+    return anp.where(lax.scan(lambda s, a: (s + a, a > 0), 0, x)[1], 1, 0)
+"""
+        signs = load("signs", source)["signs"]
+        for reader in (capture, from_source):
+            with self.assertRaisesRegex(TypeError, "numbers at each step"):
+                reader(signs, (self.x,))
+
     def test_definitions(self):
         scope = load("definitions", DEFINITIONS)
         x = (F(1), F(4), F(-2))

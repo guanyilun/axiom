@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from .arrays import (
+    Eye,
     Fourier,
     Full,
     Get,
@@ -66,7 +67,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
         return (
             *(check for checks in outside for check in checks),
             *(replace(expr, output=check, each=True) for check in step),
-            *(replace(expr, output=check) for check in output),
+            *(_everywhere(replace(expr, output=check)) for check in output),
         )
     if isinstance(expr, While):
         test, *init, step, output = children
@@ -82,7 +83,7 @@ def _collect(expr: Expr, children: tuple[tuple[Expr, ...], ...]) -> tuple[Expr, 
             replace(expr, output=Constant(True, BOOL), kind="stops"),
             *(replace(expr, output=check) for check in output),
         )
-    if isinstance(expr, At | PutAt | Full | Tuple):
+    if isinstance(expr, At | PutAt | Eye | Full | Tuple):
         # A loop's index stays below the length of every vector.
         return tuple(check for checks in children for check in checks)
     if isinstance(expr, Require):

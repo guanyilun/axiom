@@ -15,6 +15,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -25,6 +26,7 @@ from ..core import (
     Power,
     Put,
     PutAt,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -33,6 +35,7 @@ from ..core import (
     complex_of,
     condition,
     entry_of,
+    mappable,
     named,
     obligations,
     part_of,
@@ -126,7 +129,7 @@ class _Proxy:
         in an invariant, x[:i]."""
         tape = self._recorder
         vector = tape.operand(self)
-        if not named(vector.sort):
+        if not mappable(vector.sort):
             raise TypeError("only arrays with named sizes have entries")
         if isinstance(index, slice) and not indexing.whole(index):
             from .loops import prefix
@@ -279,6 +282,9 @@ class _Proxy:
         found = self._recorder.lookup(self._var)
         return found if isinstance(found, Length) else None
 
+    def _axiom_eye(self, length):
+        return self._recorder.record(Eye(length))
+
     def _axiom_size(self, axis):
         axes = len(shape_of(self._var.sort))
         if type(axis) is not int or not -axes <= axis < axes:
@@ -295,6 +301,8 @@ class _Proxy:
         arg = self._recorder.operand(self)
         if axis is None and isinstance(arg.sort, Matrix):
             return self._axiom_length(0) * self._axiom_length(1)
+        if axis is None and isinstance(arg.sort, Stack):
+            raise TypeError("the size of a stack of matrices needs an axis")
         return self._recorder.record(Length(arg, axis or 0))
 
     def _axiom_apply(self, name, args):
@@ -315,7 +323,7 @@ class _Proxy:
 
     def __matmul__(self, other):
         a, b = self._recorder.operand(self), self._recorder.operand(other)
-        if isinstance(a.sort, Matrix) or isinstance(b.sort, Matrix):
+        if any(isinstance(x.sort, Matrix | Stack) for x in (a, b)):
             return self._recorder.record(Binary("matmul", *alike(a, b)))
         if not named(a.sort) or shape_of(b.sort) != shape_of(a.sort):
             raise TypeError("dot product expects two vectors of the same length")
@@ -446,7 +454,7 @@ def capture(fn, inputs: tuple[Var, ...]) -> Program:
     ordinary Python helpers are inlined and carry no independent contract.
     """
     validate_inputs(inputs)
-    if any(x.sort not in NUMBERS and not named(x.sort) for x in inputs):
+    if any(x.sort not in NUMBERS and not mappable(x.sort) for x in inputs):
         raise TypeError("capture expects numbers or arrays with named sizes")
     tape = _Tape()
     token = _active.set(tape)

@@ -18,6 +18,7 @@ from ..core import (
     Constant,
     Entrywise,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -33,6 +34,7 @@ from ..core import (
     PutAt,
     Reduce,
     Require,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -40,7 +42,7 @@ from ..core import (
     Vector,
     While,
     entry_of,
-    named,
+    mappable,
     shape_of,
     size_value,
 )
@@ -265,16 +267,20 @@ def evaluate(
     for var, value in values.items():
         if not isinstance(var, Var):
             raise TypeError("expected input variables")
-        number = _complex if entry_of(var.sort) is COMPLEX else _exact_number
+        entry = var.sort.entry if isinstance(var.sort, Stack) else entry_of(var.sort)
+        number = _complex if entry is COMPLEX else _exact_number
         if var.sort in NUMBERS:
             env[var] = number(value)
-        elif named(var.sort) and isinstance(value, tuple):
-            rows, *cols = shape_of(var.sort)
-            bind(rows, len(value))
-            if any(isinstance(row, tuple) != bool(cols) for row in value):
+        elif mappable(var.sort) and isinstance(value, tuple):
+            parts = [value]
+            for size in shape_of(var.sort):
+                if not all(isinstance(part, tuple) for part in parts):
+                    raise TypeError("expected scalar or tuple of exact rationals")
+                for part in parts:
+                    bind(size, len(part))
+                parts = [entry for part in parts for entry in part]
+            if any(isinstance(entry, tuple) for entry in parts):
                 raise TypeError("expected scalar or tuple of exact rationals")
-            for row in value if cols else ():
-                bind(cols[0], len(row))
             env[var] = _map(number, value)
         else:
             raise TypeError("expected scalar or tuple of exact rationals")
@@ -284,7 +290,7 @@ def evaluate(
     def visit(node, scope):
         if (
             node.sort not in (*NUMBERS, BOOL)
-            and not named(node.sort)
+            and not mappable(node.sort)
             and not isinstance(node.sort, Product | Below | Mask)
         ):
             raise TypeError("unsupported exact sort")
@@ -347,6 +353,9 @@ def evaluate(
             case PutAt():
                 value, k, new = (visit(c, scope) for c in node.children)
                 return replaced(value, k, new)
+            case Eye():
+                rows = range(int(visit(node.length, scope)))
+                return tuple(tuple(Fraction(i == j) for j in rows) for i in rows)
             case Full():
                 entry = visit(node.value, scope)
                 for size in reversed(shape_of(node.sort)):

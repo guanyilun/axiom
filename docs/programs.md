@@ -40,6 +40,7 @@ print(ax.verify(scaled).status)  # PROVED
   | `ax.Real` | One real number |
   | `ax.Vector["n"]`, `ax.Matrix["m", "n"]` | Any size, including 0. Equal names mean equal sizes. |
   | `ax.Vector["n // 2 + 1"]` | [A size computed from another](#use-a-size-computed-from-another) |
+  | `ax.Matrix["f", "m", "n"]` | A matrix for each of `f` rows. See [below](#use-a-different-matrix-for-every-row). |
   | `ax.Vector[3]`, `ax.Matrix[2, 3]` | A fixed size |
   | `ax.SymmetricMatrix[3]` | A fixed size, equal to its transpose |
   | `ax.Complex`, `ax.ComplexVector["n"]`, `ax.ComplexMatrix["m", "n"]` | [Complex numbers](#use-complex-numbers), any size |
@@ -401,8 +402,8 @@ must be defined on every row: a mean of each row needs `anp.size(X, axis=1) > 0`
 - The function is a lambda, a local function, an Axiom function such as `anp.var`,
   another `ax.vmap(...)`, or a function with `@ax.spec` or `@ax.implements`. Axiom
   reads the body of a decorated function again and does not use its proof.
-- It returns a real, a vector, or a tuple of them. Results are stacked as rows;
-  take `.T` for columns.
+- It returns a real, a vector, a condition on either, or a tuple of them. Results are stacked as rows;
+  take `.T` of numbers for columns.
 - Call the result at once, as in `ax.vmap(f)(X)`.
 - A loop inside the function is proved when each step adds a term or multiplies by
   a factor. A loop that needs an invariant is `UNKNOWN` here.
@@ -410,6 +411,93 @@ must be defined on every row: a mean of each row needs `anp.size(X, axis=1) > 0`
 `ax.jit` runs it with `jax.vmap`. The function also works without Axiom's kernel, on
 NumPy arrays and under `jax.jit` and `jax.grad`. To run a proved function on a batch without
 proving anything about the batch, [apply `jax.vmap` to the kernel](jax.md#jax-execution).
+
+### Use a different matrix for every row
+
+`ax.Matrix["f", "m", "n"]` is a stack of `f` matrices, and `ax.ComplexMatrix` takes three
+sizes too. The first axis counts the matrices, as in NumPy. `ax.vmap` gives the function
+one of them for every row:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+@ax.verified(
+    requires=lambda U, w, x, y: anp.all(w >= 0),
+    ensures=lambda U, w, x, y, out: (out[0] == out[1], out[2] >= 0),
+)
+def coupled(
+    U: ax.Matrix["f", "d", "m"],
+    w: ax.Matrix["f", "d"],
+    x: ax.Matrix["f", "d"],
+    y: ax.Matrix["f", "d"],
+):
+    of_x = ax.vmap(lambda M, v, r: v * r + M @ (M.T @ r))(U, w, x)
+    of_y = ax.vmap(lambda M, v, r: v * r + M @ (M.T @ r))(U, w, y)
+    return anp.sum(y * of_x), anp.sum(of_y * x), anp.sum(x * of_x)
+
+
+print(ax.verify(coupled).status)  # PROVED
+```
+
+- Axiom proves that such products are linear, how they combine, and that they are
+  symmetric or positive semidefinite if the form of each matrix shows it, as
+  `M @ M.T` and `M + M.T` do.
+- A condition on every matrix can also show this. See
+  [below](#put-conditions-on-matrices).
+- In a [loop](loops.md), `B[k]` is the matrix at the loop's index.
+- A stack is an input. Arithmetic on whole stacks and comparisons of them, stacks as states
+  of a loop, functions under `ax.vmap` that return a matrix, and stacks of fixed size are
+  not supported.
+- For one matrix per frequency, see [transforms of real data](functions.md#one-matrix-per-frequency).
+
+### Put conditions on matrices
+
+`anp.all(M == M.T)` says that a matrix is symmetric, and `anp.eye(n)` is the identity
+matrix. A function under `ax.vmap` can return such a condition, which then holds for every
+matrix of a stack:
+
+```python
+import axiom as ax
+import axiom.numpy as anp
+
+
+def inverses(M, N):
+    return anp.all(M @ N == anp.eye(M.shape[0]))
+
+
+@ax.verified(
+    requires=lambda M, N, x, y: (
+        ax.vmap(inverses)(M, N),
+        ax.vmap(lambda A: anp.all(A == A.T))(M),
+    ),
+    ensures=lambda M, N, x, y, out: (out[0] == x, out[1] == out[2]),
+)
+def solve_rows(
+    M: ax.Matrix["f", "d", "d"],
+    N: ax.Matrix["f", "d", "d"],
+    x: ax.Matrix["f", "d"],
+    y: ax.Matrix["f", "d"],
+):
+    back = ax.vmap(lambda A, B, r: B @ (A @ r))(M, N, x)
+    of_x = ax.vmap(lambda B, r: B @ r)(N, x)
+    of_y = ax.vmap(lambda B, r: B @ r)(N, y)
+    return back, anp.sum(y * of_x), anp.sum(of_y * x)
+
+
+print(ax.verify(solve_rows).status)  # PROVED
+```
+
+- Axiom rewrites with equations between matrices, such as `A.T == A`,
+  `A == A.T.conj()`, `A @ B == anp.eye(n)` and `A @ A == A`. This also works for one matrix.
+- From `A @ B == anp.eye(n)` for square matrices, it uses that `B @ A` is the identity too,
+  and that `B` is symmetric or Hermitian if `A` is.
+- `anp.eye` takes the length of an array, such as `x.shape[0]`.
+- A condition holds for real numbers. The rounded inverse of a matrix satisfies
+  `A @ B == anp.eye(n)` only approximately, so the claim is about the exact inverse.
+- That every matrix is positive semidefinite cannot be written as a condition. Build the
+  matrices from factors, such as `M @ M.T`.
 
 ## Read and replace entries
 

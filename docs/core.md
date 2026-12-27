@@ -85,12 +85,13 @@ array with named sizes. With `each=True` it
 returns `output` at the start of every step instead: a vector, or for a predicate
 whether it holds at all steps. The obligations of `step` are stated that way.
 With `each=True` it can have no states. Its steps are then independent, as in
-`ax.vmap`, and `output` can also be a vector, which is a row of the result. In Lean
-this is a function of the index.
-`At(x, index)` is an entry of a vector or a row of a matrix. The index has sort
+`ax.vmap`. `output` can also be a vector, which is a row of the result, and a predicate
+per step gives a `Mask`. In Lean this is a function of the index.
+`At(x, index)` is an entry of a vector, a row of a matrix, or a matrix of a `Stack`. The index has sort
 `Below(size)`, which must name the size of the axis it reads.
 `PutAt(x, index, value)` replaces that entry or row. `Full(value, sort)` is the
-array with named sizes whose every entry is one real. `Unary("real", index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
+array with named sizes whose every entry is one real. `Eye(length)` is the identity matrix
+of that size. `Unary("real", index)` is the index in arithmetic. `Rearrange(args, entries, shape)` builds a
 fixed-size array from entries of its operands, all of which are evaluated.
 `Length(array, axis=0)` is the size of an axis as a real. `Get(array, index)` and
 `Put(array, index, value)` read and replace the entry of a vector or the row of a

@@ -25,6 +25,7 @@ from ..core import (
     Cond,
     Constant,
     Expr,
+    Eye,
     Fourier,
     Full,
     Get,
@@ -39,6 +40,7 @@ from ..core import (
     Put,
     PutAt,
     Rearrange,
+    Stack,
     Transpose,
     Tuple,
     Unary,
@@ -48,6 +50,7 @@ from ..core import (
     complex_of,
     condition,
     entry_of,
+    mappable,
     named,
     part_of,
     reduce,
@@ -64,6 +67,7 @@ from ..reductions import REDUCTIONS, Reduction
 from ..shapes import SHAPINGS, Shaping, dims, flatten, nested, put, record, take
 from .loops import (
     check_mapped,
+    check_outputs,
     check_states,
     fori_loop,
     literal_steps,
@@ -210,6 +214,9 @@ class _Recorded:
     def _axiom_known_length(self):
         return self.pair if isinstance(self.pair, Length) else self._length
 
+    def _axiom_eye(self, length):
+        return self._wrap(Eye(length))
+
     @property
     def T(self):
         return self._wrap(self._build(Transpose, {}, [self.pair]))
@@ -315,6 +322,8 @@ class _Recorded:
         if isinstance(node, Expr) and isinstance(node.sort, Matrix):
             # The number of entries, as numpy.size.
             return self._wrap(Binary("mul", Length(node), Length(node, 1)))
+        if isinstance(node, Expr) and isinstance(node.sort, Stack):
+            raise TypeError("the size of a stack of matrices needs an axis")
         rows = self._wrap(self._build(Length, {}, [node]))
         array = None if isinstance(node, Expr) else node[0]
         if array is not None and len(shape_of(array.sort)) == 2:
@@ -751,7 +760,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
     if any(
         not isinstance(p, Var)
         or (
-            p.sort not in NUMBERS and not named(p.sort)
+            p.sort not in NUMBERS and not mappable(p.sort)
             if on_call is None
             else p.sort is not REAL
         )
@@ -961,7 +970,9 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 or _length_call(node, env, target) is not None
             ):
                 array = read(arg, path)
-                if target(func) is vector_size and isinstance(array.sort, Matrix):
+                if target(func) is vector_size and isinstance(
+                    array.sort, Matrix | Stack
+                ):
                     return None
                 return Length(array)
         return None
@@ -1072,6 +1083,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         results = tuple(scalar(e, node) for e in leaves(value))
         step = closed(bound, results[0] if len(results) == 1 else Tuple(results))
         outputs = [closed(bound, scalar(e, node)) for e in leaves(y)]
+        check_outputs(outputs)
         final = [Loop(index, states, stop, init, step, s) for s in states]
         each = [Loop(index, states, stop, init, step, e, True) for e in outputs]
         return rebuilt(start, iter(final)), rebuilt(y, iter(each))
@@ -1205,6 +1217,8 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 array = read(arg, path + (0,))
                 if isinstance(array.sort, Matrix):
                     return Binary("mul", Length(array), Length(array, 1))
+                if isinstance(array.sort, Stack):
+                    raise TypeError("the size of a stack of matrices needs an axis")
                 return Length(array)
             case ast.Call(func=func, args=args, keywords=[]) if (
                 on_call is None and ops.composite(target(func)) is not None
@@ -1265,7 +1279,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
                 mark(node, path + (0,))
                 left = read(a, path + (0, 0))
                 right = read(b, path + (0, 1))
-                if isinstance(left.sort, Matrix) or isinstance(right.sort, Matrix):
+                if any(isinstance(x.sort, Matrix | Stack) for x in (left, right)):
                     return Binary("matmul", *alike(left, right))
                 if not named(left.sort) or shape_of(right.sort) != shape_of(left.sort):
                     raise TypeError("dot product expects two symbolic vectors")

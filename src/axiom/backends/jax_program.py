@@ -11,7 +11,7 @@ numbers this holds for each part.
 import operator
 
 from .. import ops
-from ..core import COMPLEX, ONE, DirectSum, entry_of, size_parts, size_value
+from ..core import COMPLEX, ONE, REAL, DirectSum, entry_of, size_parts, size_value
 from ..numerical import NumericalProgram
 from ..ops import fourier
 
@@ -395,7 +395,8 @@ def run(program: NumericalProgram, args, *, check: bool):
                 body, shape, entry = step.literal
                 if shape[0] == 0:
                     # JAX would still trace a step, which reads an entry.
-                    value = jnp.zeros(shape, _entry_dtype(dtype, entry))
+                    kind = _entry_dtype(dtype, entry) if entry else bool
+                    value = jnp.zeros(shape, kind)
                 else:
                     good, (value,) = jax.vmap(
                         lambda k, before=tuple(slots), body=body, valid=valid: execute(
@@ -577,7 +578,8 @@ def build(program: NumericalProgram, *, jit: bool = True):
     if not isinstance(program, NumericalProgram):
         raise TypeError("lower a mathematical program before building a kernel")
     dtype = jnp.dtype(program.policy.dtype)
-    if any(entry_of(x.sort) is COMPLEX for x in program.source.inputs):
+    sorts = [x.sort for x in program.source.inputs]
+    if any(COMPLEX in (entry_of(s), getattr(s, "entry", None)) for s in sorts):
         raise TypeError("expected real inputs")
     arity = len(program.source.inputs)
 
@@ -631,7 +633,7 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
     program = programs[root, False]
 
     def execute(*inputs):
-        entries = tuple(entry_of(shape.sort) for shape in shapes)
+        entries = tuple(COMPLEX if shape.complex else REAL for shape in shapes)
         args = arrays(inputs, dtype, entries)
         if any(
             callable(a) and e is COMPLEX for a, e in zip(args, entries, strict=True)
@@ -685,6 +687,8 @@ def array_executor(root, programs, shapes, dtype, *, check=False):
         def typed(value):
             if isinstance(value, tuple):
                 return tuple(map(typed, value))
+            if jnp.asarray(value).dtype == bool:
+                return value
             entry = COMPLEX if jnp.iscomplexobj(value) else None
             return jnp.asarray(value, dtype=_entry_dtype(kind, entry))
 
