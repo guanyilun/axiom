@@ -1,6 +1,7 @@
 """Read the supported source subset without executing user functions."""
 
 import ast
+import cmath
 import inspect
 import math
 import textwrap
@@ -534,8 +535,7 @@ def _function(node, env, outer=None):
 def _outside(fn):
     """An ordinary function defined outside the program, with its source."""
     try:
-        source, _, _ = _parse(fn)
-        node = ast.parse(source).body[0]
+        source, node, _, _ = _parse(fn)
         if node.decorator_list:
             raise ValueError("it has a decorator")
     except (OSError, SyntaxError, ValueError) as error:
@@ -676,7 +676,55 @@ def _lacks_value(value) -> bool:
     return value is None
 
 
+_UNSET = object()  # What a deleted name of an enclosing function stands for.
+
+
+def _enclosing(fn):
+    """The names a function has from those around it."""
+    found = {}
+    for name, cell in zip(fn.__code__.co_freevars, fn.__closure__ or (), strict=True):
+        try:
+            found[name] = cell.cell_contents
+        except ValueError:
+            found[name] = _UNSET
+    return found
+
+
+class _Constants(ast.NodeTransformer):
+    """Write out the numbers that names from outside the function stand for."""
+
+    def __init__(self, free, names):
+        self.free = set(map(id, free))
+        self.names = names
+
+    def lookup(self, node):
+        if isinstance(node, ast.Name) and id(node) in self.free:
+            return self.names.get(node.id)
+        if isinstance(node, ast.Attribute):
+            owner = self.lookup(node.value)
+            if type(owner) is ModuleType:
+                return vars(owner).get(node.attr)
+        return None
+
+    def visit_Name(self, node):
+        value = self.lookup(node)
+        if type(value) is not int and (
+            type(value) not in (float, complex) or not cmath.isfinite(value)
+        ):
+            return self.generic_visit(node)
+        if type(value) is not complex and value < 0:
+            # As the parser reads a negative number.
+            written = ast.UnaryOp(ast.USub(), ast.Constant(-value))
+        else:
+            written = ast.Constant(value)
+        return ast.fix_missing_locations(ast.copy_location(written, node))
+
+    visit_Attribute = visit_Name
+
+
 def _parse(fn):
+    """The source, syntax tree, inputs and body of a function. Names of numbers
+    outside it are replaced by the numbers that they stand for now."""
     if hasattr(fn, "__wrapped__"):
         raise ValueError("wrapped functions are unsupported")
     source = textwrap.dedent(inspect.getsource(fn))
@@ -722,19 +770,23 @@ def _parse(fn):
     names = [a.arg for a in args.posonlyargs + args.args]
     for n in ast.walk(node):
         # Python renames such a name in a class, which the source does not show.
-        name = n.id if isinstance(n, ast.Name) else getattr(n, "attr", "")
+        name = next((getattr(n, k) for k in ("id", "attr", "arg") if hasattr(n, k)), "")
+        name = name or ""
         if name.startswith("__") and not name.endswith("__"):
             raise ValueError(f"unsupported private name {name} at line {n.lineno}")
     # Python scopes assignments across the entire function. In particular,
     # getclosurevars on 3.11 can report a global via an unrelated attribute
     # of the same name, even though the call itself uses an unbound local.
     _check_bound(names, body)
-    return source, names, body
+    around = ChainMap(_enclosing(fn), fn.__globals__)
+    node.body = body
+    _Constants(list(_loads(node)), around).visit(ast.Module(body, []))
+    return source, node, names, body
 
 
 def program(fn):
     """Shared source validation for array lowering."""
-    _, names, body = _parse(fn)
+    _, _, names, body = _parse(fn)
     return names, body
 
 
@@ -810,7 +862,7 @@ def lower_calls(fn, parameters, on_call) -> Expr:
 
 
 def _read(fn, parameters, on_call, several=False) -> SourceTree:
-    source, names, body = _parse(fn)
+    source, _, names, body = _parse(fn)
     if any(
         not isinstance(p, Var)
         or (
@@ -848,8 +900,7 @@ def _read(fn, parameters, on_call, several=False) -> SourceTree:
         # Resolve by identity without executing arbitrary attribute lookups.
         # getclosurevars omits globals used only inside a lambda, as in cond.
         if outer not in scopes:
-            nonlocals = inspect.getclosurevars(outer).nonlocals
-            scopes[outer] = ChainMap(nonlocals, outer.__globals__)
+            scopes[outer] = ChainMap(_enclosing(outer), outer.__globals__)
         match func:
             case ast.Name(id=name) if name not in env:
                 return scopes[outer].get(name)
@@ -1566,7 +1617,7 @@ def _walk(fn, params, body, predicate, operators, values, ctx):
         else {p: (x, v) for p, x, v in zip(params, inputs, values, strict=True)}
     )
     # getclosurevars omits globals used only inside a local function.
-    bindings = {**fn.__globals__, **inspect.getclosurevars(fn).nonlocals}
+    bindings = {**fn.__globals__, **_enclosing(fn)}
     statements = []
     from .. import ops
 

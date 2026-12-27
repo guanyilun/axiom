@@ -123,7 +123,9 @@ Parameters are bound by position to the lowered input values. Local
 assignments are evaluated in source order and bind the assigned name to the
 already-lowered expression. Later assignments to the same name shadow earlier
 ones. A name lookup uses the local environment first, then the function's
-global and nonlocal closure values. Annotation strings are data, not code, and
+global and nonlocal closure values. A global or nonlocal `int`, `float` or `complex`,
+also as an attribute of an imported module, is replaced by the number it stands for when
+the source is read if it is finite. Annotation strings are data, not code, and
 are never evaluated.
 
 Only direct positional calls without keywords are supported. Calls in a
