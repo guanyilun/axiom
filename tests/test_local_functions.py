@@ -233,7 +233,6 @@ def without_value(x):
 
 
 REJECTED = [
-    (calls_outside, "inside the program"),
     (recursive, "recursive"),
     (each_other, "recursive"),
     (before_definition, "unbound local"),
@@ -381,6 +380,11 @@ class Reading(unittest.TestCase):
                     for reader in (from_source, capture)
                 ]
                 self.assertEqual(*found)
+
+    def test_outside_needs_a_claim(self):
+        """Programs that are compared with a specification call only their own."""
+        with self.assertRaisesRegex(ValueError, "inside the program"):
+            from_source(calls_outside, (Var("x", REAL),))
 
     def test_index_of_no_value(self):
         with self.assertRaisesRegex(ValueError, "no value"):
